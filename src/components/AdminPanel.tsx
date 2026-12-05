@@ -706,10 +706,10 @@ function BrandIdentityManager({
           <div>
             <p className="text-[11px] font-bold text-[#5A2A45]">Cabeçalho da loja</p>
             <h3 className="font-display font-extrabold text-lg text-[#3b1f1c]">
-              Logo da empresa
+              Logo da empresa (250 × 100 px)
             </h3>
             <p className="text-xs text-[#3b1f1c]/75 mt-0.5">
-              Substitui o nome em texto no topo do aplicativo. Recomendado PNG ou WebP com fundo transparente.
+              Envie em <strong>PNG ou JPG</strong> no tamanho 250×100 px. Ela fica grande e encaixada no cabeçalho branco do app.
             </p>
           </div>
           {brand.logoUrl && (
@@ -723,23 +723,25 @@ function BrandIdentityManager({
           )}
         </div>
 
-        {/* Live Top-Bar Preview */}
-        <div className="rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE] px-3.5 py-2.5 flex items-center justify-between gap-3">
-          <div className="flex items-center min-h-[38px]">
+        {/* Live White Top-Bar Preview (exact 250x100 fitted proportion) */}
+        <div className="rounded-xl border-2 border-[#3b1f1c] bg-white px-3.5 py-2.5 flex items-center justify-between gap-3">
+          <div className="flex items-center">
             {resolvedLogo ? (
-              <img
-                src={resolvedLogo}
-                alt="Prévia da logo no topo"
-                referrerPolicy="no-referrer"
-                className="h-9 max-w-[165px] object-contain"
-              />
+              <span className="block w-[160px] h-[64px] sm:w-[250px] sm:h-[100px] overflow-hidden flex items-center">
+                <img
+                  src={resolvedLogo}
+                  alt="Prévia da logo no topo"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-contain object-left"
+                />
+              </span>
             ) : (
-              <span className="font-display font-extrabold text-2xl tracking-tight text-[#B3243F]">
+              <span className="font-display font-extrabold text-3xl tracking-tight text-[#B3243F]">
                 Neubas
               </span>
             )}
           </div>
-          <div className="px-3 py-1.5 rounded-lg bg-[#B3243F] text-[#FBF1DE] border border-[#3b1f1c] text-[11px] font-bold inline-flex items-center gap-1.5">
+          <div className="px-3 py-1.5 rounded-lg bg-[#B3243F] text-white border border-[#3b1f1c] text-[11px] font-bold inline-flex items-center gap-1.5 shrink-0">
             <ShoppingBag className="w-3.5 h-3.5" />
             <span>Sacola</span>
           </div>
@@ -757,11 +759,11 @@ function BrandIdentityManager({
             type="button"
             onClick={() => logoInputRef.current?.click()}
             disabled={uploading === "logo"}
-            className="min-h-[44px] px-4 rounded-xl bg-[#B3243F] text-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+            className="min-h-[44px] px-4 rounded-xl bg-[#B3243F] text-white border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
           >
             <Upload className="w-4 h-4" />
             <span>
-              {uploading === "logo" ? "Salvando logo..." : "Subir logo do celular"}
+              {uploading === "logo" ? "Salvando logo..." : "Subir logo (PNG ou JPG)"}
             </span>
           </button>
 
@@ -775,12 +777,12 @@ function BrandIdentityManager({
                   ? "Logo salva do celular (ou cole link HTTPS)"
                   : "Ou cole URL da logo (https://...)"
               }
-              className="flex-1 min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/50 px-3 text-xs sm:text-sm"
+              className="flex-1 min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FAF7F7] px-3 text-xs sm:text-sm"
             />
             <button
               type="button"
               onClick={() => handleApplyBrandUrl("logo")}
-              className="min-h-[44px] px-3.5 rounded-xl bg-[#FBF1DE] border-2 border-[#3b1f1c] text-xs font-bold active-press whitespace-nowrap"
+              className="min-h-[44px] px-3.5 rounded-xl bg-white border-2 border-[#3b1f1c] text-xs font-bold active-press whitespace-nowrap"
             >
               Aplicar
             </button>
@@ -812,7 +814,7 @@ function BrandIdentityManager({
         </div>
 
         {/* Smartphone Home-Screen Tile Preview */}
-        <div className="rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE] p-3.5 flex items-center gap-4">
+        <div className="rounded-xl border-2 border-[#3b1f1c] bg-[#FAF7F7] p-3.5 flex items-center gap-4">
           <div className="flex flex-col items-center gap-1 shrink-0">
             <div className="w-16 h-16 rounded-2xl border-[2.5px] border-[#3b1f1c] shadow-neubas-sm overflow-hidden bg-[#B3243F] flex items-center justify-center">
               {resolvedIcon ? (
@@ -823,7 +825,7 @@ function BrandIdentityManager({
                   className="w-full h-full object-cover"
                 />
               ) : (
-                <span className="font-display font-extrabold text-3xl text-[#FBF1DE]">
+                <span className="font-display font-extrabold text-3xl text-white">
                   N
                 </span>
               )}
@@ -858,7 +860,7 @@ function BrandIdentityManager({
             type="button"
             onClick={() => iconInputRef.current?.click()}
             disabled={uploading === "icon"}
-            className="min-h-[44px] px-4 rounded-xl bg-[#5A2A45] text-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+            className="min-h-[44px] px-4 rounded-xl bg-[#5A2A45] text-white border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
           >
             <Upload className="w-4 h-4" />
             <span>
@@ -876,12 +878,12 @@ function BrandIdentityManager({
                   ? "Ícone salvo do celular (ou cole link HTTPS)"
                   : "Ou cole URL do ícone (https://...)"
               }
-              className="flex-1 min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/50 px-3 text-xs sm:text-sm"
+              className="flex-1 min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FAF7F7] px-3 text-xs sm:text-sm"
             />
             <button
               type="button"
               onClick={() => handleApplyBrandUrl("icon")}
-              className="min-h-[44px] px-3.5 rounded-xl bg-[#FBF1DE] border-2 border-[#3b1f1c] text-xs font-bold active-press whitespace-nowrap"
+              className="min-h-[44px] px-3.5 rounded-xl bg-white border-2 border-[#3b1f1c] text-xs font-bold active-press whitespace-nowrap"
             >
               Aplicar
             </button>
@@ -890,7 +892,7 @@ function BrandIdentityManager({
       </section>
 
       {/* 3. Status da Planilha Google Sheets (apenas no Admin) */}
-      <section className="rounded-2xl border-2 border-[#3b1f1c] bg-[#FBF1DE] p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+      <section className="rounded-2xl border-2 border-[#3b1f1c] bg-white p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
         <div className="flex items-start gap-2.5">
           {sheetsStatus.source === "sheets" ? (
             <CheckCircle2 className="w-5 h-5 text-[#5b7514] shrink-0 mt-0.5" />

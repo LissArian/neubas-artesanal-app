@@ -23,7 +23,7 @@ export function ClubNeubas({ bagPlanIds, onSubscribePlan }: ClubNeubasProps) {
 
       {/* Free Shipping Guarantee Banner */}
       <div className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-[#A9C93A]/35 px-4 py-3 flex items-center gap-3 shadow-neubas-sm">
-        <div className="w-10 h-10 rounded-xl bg-[#FBF1DE] border-2 border-[#3b1f1c] flex items-center justify-center shrink-0">
+        <div className="w-10 h-10 rounded-xl bg-white border-2 border-[#3b1f1c] flex items-center justify-center shrink-0">
           <Truck className="w-5 h-5 text-[#3b1f1c]" />
         </div>
         <div className="text-xs sm:text-sm leading-snug text-[#3b1f1c]">
@@ -41,9 +41,7 @@ export function ClubNeubas({ bagPlanIds, onSubscribePlan }: ClubNeubasProps) {
           return (
             <article
               key={plan.id}
-              className={`relative rounded-2xl border-[3px] border-[#3b1f1c] overflow-hidden shadow-neubas flex flex-col ${
-                isFeatured ? "bg-[#FBF1DE]" : "bg-white"
-              }`}
+              className="relative rounded-2xl border-[3px] border-[#3b1f1c] overflow-hidden shadow-neubas flex flex-col bg-white"
             >
               {isFeatured && (
                 <div className="bg-[#B3243F] text-[#FBF1DE] px-4 py-1.5 border-b-[2.5px] border-[#3b1f1c] flex items-center justify-between text-xs font-bold">
@@ -117,7 +115,7 @@ export function ClubNeubas({ bagPlanIds, onSubscribePlan }: ClubNeubasProps) {
       </div>
 
       {/* Editorial Reassurance */}
-      <section className="rounded-2xl border-2 border-[#3b1f1c] bg-[#FBF1DE] p-4 text-xs text-[#3b1f1c]/80 space-y-1.5">
+      <section className="rounded-2xl border-2 border-[#3b1f1c] bg-[#FAF7F7] p-4 text-xs text-[#3b1f1c]/80 space-y-1.5">
         <p className="font-display font-extrabold text-sm text-[#3b1f1c]">
           Como funciona a assinatura?
         </p>

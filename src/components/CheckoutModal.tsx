@@ -238,7 +238,7 @@ export function CheckoutModal({
             ? "none"
             : "transform 220ms cubic-bezier(0.16, 1, 0.3, 1)",
         }}
-        className="w-full max-w-[460px] max-h-[92dvh] bg-[#FBF1DE] border-t-[3px] sm:border-[3px] border-[#3b1f1c] rounded-t-3xl sm:rounded-3xl shadow-neubas-lg flex flex-col overflow-hidden overscroll-contain"
+        className="w-full max-w-[460px] max-h-[92dvh] bg-white border-t-[3px] sm:border-[3px] border-[#3b1f1c] rounded-t-3xl sm:rounded-3xl shadow-neubas-lg flex flex-col overflow-hidden overscroll-contain"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header with swipe-down handle on mobile */}
@@ -287,7 +287,7 @@ export function CheckoutModal({
               type="button"
               onClick={handleCloseAll}
               aria-label="Fechar checkout"
-              className="w-10 h-10 rounded-xl bg-[#FBF1DE] border-2 border-[#3b1f1c] active-press flex items-center justify-center"
+              className="w-10 h-10 rounded-xl bg-[#FAF7F7] border-2 border-[#3b1f1c] active-press flex items-center justify-center"
             >
               <X className="w-5 h-5" />
             </button>

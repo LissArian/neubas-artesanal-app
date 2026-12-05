@@ -45,7 +45,7 @@ export function PWAInstallButton({ compact = false }: PWAInstallButtonProps) {
           className={
             compact
               ? "min-h-[40px] px-2.5 rounded-xl bg-white text-[#3b1f1c] border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-              : "w-full min-h-[48px] px-4 rounded-xl bg-[#FBF1DE] text-[#3b1f1c] border-2 border-[#3b1f1c] shadow-neubas-sm active-press font-display font-extrabold text-sm inline-flex items-center justify-center gap-2"
+              : "w-full min-h-[48px] px-4 rounded-xl bg-white text-[#3b1f1c] border-2 border-[#3b1f1c] shadow-neubas-sm active-press font-display font-extrabold text-sm inline-flex items-center justify-center gap-2"
           }
         >
           <Smartphone className="w-4 h-4 shrink-0 text-[#B3243F]" />
@@ -61,7 +61,7 @@ export function PWAInstallButton({ compact = false }: PWAInstallButtonProps) {
             onClick={() => setShowIOSGuide(false)}
           >
             <div
-              className="w-full max-w-sm rounded-2xl bg-[#FBF1DE] border-[3px] border-[#3b1f1c] shadow-neubas-lg p-5 space-y-4"
+              className="w-full max-w-sm rounded-2xl bg-white border-[3px] border-[#3b1f1c] shadow-neubas-lg p-5 space-y-4"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between gap-2">

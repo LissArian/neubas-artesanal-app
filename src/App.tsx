@@ -639,24 +639,26 @@ export default function App() {
   return (
     <div className="min-h-dvh w-full bg-gingham-fine flex flex-col">
       {/* Unified Full-Width Sticky Top App Bar */}
-      <header className="sticky top-0 z-30 w-full safe-top bg-[#FBF1DE]/95 backdrop-blur-sm border-b-[2.5px] border-[#3b1f1c]">
-        <div className="max-w-6xl mx-auto h-[60px] px-4 sm:px-6 flex items-center justify-between gap-3 sm:gap-6">
+      <header className="sticky top-0 z-30 w-full safe-top bg-white/95 backdrop-blur-sm border-b-[2.5px] border-[#3b1f1c]">
+        <div className="max-w-6xl mx-auto min-h-[76px] sm:min-h-[92px] md:min-h-[108px] py-1.5 px-4 sm:px-6 flex items-center justify-between gap-3 sm:gap-6">
           <button
             type="button"
             onClick={() => switchTab("destaques")}
             aria-label="Ir para a tela inicial Neubas"
-            className="flex items-center min-h-[42px] whitespace-nowrap shrink-0 text-left"
+            className="flex items-center whitespace-nowrap shrink-0 text-left"
           >
             {resolvedLogoUrl && !logoImgFailed ? (
-              <img
-                src={resolvedLogoUrl}
-                alt="Logo Neubas"
-                referrerPolicy="no-referrer"
-                onError={() => setLogoImgFailed(true)}
-                className="h-9 sm:h-10 max-w-[168px] object-contain"
-              />
+              <span className="block w-[160px] h-[64px] sm:w-[215px] sm:h-[86px] md:w-[250px] md:h-[100px] shrink-0 overflow-hidden flex items-center">
+                <img
+                  src={resolvedLogoUrl}
+                  alt="Logo Neubas"
+                  referrerPolicy="no-referrer"
+                  onError={() => setLogoImgFailed(true)}
+                  className="w-full h-full object-contain object-left"
+                />
+              </span>
             ) : (
-              <span className="font-display font-extrabold text-2xl sm:text-[26px] tracking-tight text-[#B3243F]">
+              <span className="font-display font-extrabold text-3xl sm:text-4xl tracking-tight text-[#B3243F]">
                 Neubas
               </span>
             )}
@@ -793,7 +795,7 @@ export default function App() {
             />
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
-              <section className="rounded-2xl border-[3px] border-[#3b1f1c] bg-[#FBF1DE] p-4 sm:p-5 shadow-neubas flex flex-col justify-between gap-4">
+              <section className="rounded-2xl border-[3px] border-[#3b1f1c] bg-white p-4 sm:p-5 shadow-neubas flex flex-col justify-between gap-4">
                 <div className="flex items-center justify-between gap-3">
                   <div className="space-y-1">
                     <p className="text-xs font-bold text-[#B3243F]">
@@ -909,7 +911,7 @@ export default function App() {
       {/* Fixed Native Mobile Bottom Tab Bar */}
       <nav
         aria-label="Navegação principal"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-[#FBF1DE] border-t-[2.5px] border-[#3b1f1c] safe-bottom"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white border-t-[2.5px] border-[#3b1f1c] safe-bottom"
       >
         <div className="h-[66px] grid grid-cols-4 items-center px-1.5">
           {(

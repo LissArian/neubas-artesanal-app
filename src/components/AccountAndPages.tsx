@@ -228,7 +228,7 @@ export function AccountAndPages({
             </p>
           </section>
 
-          <section className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-[#FBF1DE] p-4 shadow-neubas-sm space-y-1.5">
+          <section className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-[#FAF7F7] p-4 shadow-neubas-sm space-y-1.5">
             <h3 className="font-display font-extrabold text-base text-[#3b1f1c]">
               Taxas de entrega
             </h3>
@@ -563,7 +563,7 @@ export function AccountAndPages({
 
       {/* Recent Local Orders */}
       {orders.length > 0 && (
-        <section className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-[#FBF1DE] p-4 shadow-neubas-sm space-y-2.5">
+        <section className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-white p-4 shadow-neubas-sm space-y-2.5">
           <div className="flex items-center gap-2">
             <PackageCheck className="w-4 h-4 text-[#B3243F]" />
             <h3 className="font-display font-extrabold text-base text-[#3b1f1c]">
@@ -660,7 +660,7 @@ export function AccountAndPages({
       <NewsletterCard onToast={onToast} />
 
       {/* Staff Access (SHA-256 -> /#/admin) */}
-      <section className="rounded-2xl border-2 border-[#3b1f1c] bg-[#FBF1DE] p-4 space-y-3">
+      <section className="rounded-2xl border-2 border-[#3b1f1c] bg-white p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-5 h-5 text-[#5A2A45]" />

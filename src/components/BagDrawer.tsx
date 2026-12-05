@@ -192,11 +192,11 @@ export function BagDrawer({
             ? "none"
             : "transform 220ms cubic-bezier(0.16, 1, 0.3, 1)",
         }}
-        className="w-full max-w-[450px] h-full bg-[#FBF1DE] border-l-[3px] border-[#3b1f1c] flex flex-col shadow-2xl overscroll-contain"
+        className="w-full max-w-[450px] h-full bg-white border-l-[3px] border-[#3b1f1c] flex flex-col shadow-2xl overscroll-contain"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Drawer Header */}
-        <div className="px-4 py-3.5 safe-top bg-[#FBF1DE] border-b-[2.5px] border-[#3b1f1c] flex items-center justify-between">
+        <div className="px-4 py-3.5 safe-top bg-white border-b-[2.5px] border-[#3b1f1c] flex items-center justify-between">
           <div className="flex items-center gap-2">
             <ShoppingBag className="w-5 h-5 text-[#B3243F]" />
             <h2 className="font-display font-extrabold text-xl text-[#3b1f1c]">
@@ -235,7 +235,7 @@ export function BagDrawer({
               </span>
             )}
           </div>
-          <div className="h-2.5 w-full rounded-full bg-[#FBF1DE] border-2 border-[#3b1f1c] overflow-hidden">
+          <div className="h-2.5 w-full rounded-full bg-[#FAF7F7] border-2 border-[#3b1f1c] overflow-hidden">
             <div
               className="h-full transition-[width] duration-200"
               style={{
@@ -299,7 +299,7 @@ export function BagDrawer({
                   </div>
 
                   {/* Sweets inside active basket */}
-                  <ul className="divide-y divide-[#3b1f1c]/12 rounded-xl bg-[#FBF1DE]/65 border border-[#3b1f1c]/20 px-2.5">
+                  <ul className="divide-y divide-[#3b1f1c]/12 rounded-xl bg-[#FAF7F7] border border-[#3b1f1c]/20 px-2.5">
                     {liveBasket.lines.map(({ product, qty }) => (
                       <li
                         key={product.id}
@@ -330,7 +330,7 @@ export function BagDrawer({
                             type="button"
                             onClick={() => onAddBasketProduct(product)}
                             aria-label={`Aumentar ${product.name}`}
-                            className="w-8 h-8 rounded-lg bg-[#B3243F] text-[#FBF1DE] border border-[#3b1f1c] active-press flex items-center justify-center"
+                            className="w-8 h-8 rounded-lg bg-[#B3243F] text-white border border-[#3b1f1c] active-press flex items-center justify-center"
                           >
                             <Plus className="w-3 h-3" />
                           </button>
@@ -346,7 +346,7 @@ export function BagDrawer({
                       onClick={() => onChangeBasketPackaging("kraft")}
                       className={`min-h-[42px] px-2.5 py-1.5 rounded-xl border text-left text-[11px] flex items-center gap-1.5 transition-colors ${
                         liveBasket.basket.packaging === "kraft"
-                          ? "border-[#B3243F] bg-[#FBF1DE] font-bold text-[#3b1f1c]"
+                          ? "border-[#B3243F] bg-[#B3243F]/8 font-bold text-[#3b1f1c]"
                           : "border-[#3b1f1c]/25 bg-white text-[#3b1f1c]/75"
                       }`}
                     >
@@ -358,7 +358,7 @@ export function BagDrawer({
                       onClick={() => onChangeBasketPackaging("presente")}
                       className={`min-h-[42px] px-2.5 py-1.5 rounded-xl border text-left text-[11px] flex items-center gap-1.5 transition-colors ${
                         liveBasket.basket.packaging === "presente"
-                          ? "border-[#B3243F] bg-[#FBF1DE] font-bold text-[#3b1f1c]"
+                          ? "border-[#B3243F] bg-[#B3243F]/8 font-bold text-[#3b1f1c]"
                           : "border-[#3b1f1c]/25 bg-white text-[#3b1f1c]/75"
                       }`}
                     >
@@ -377,7 +377,7 @@ export function BagDrawer({
                       value={liveBasket.basket.cardMessage}
                       onChange={(e) => onChangeBasketCardMessage(e.target.value)}
                       placeholder="Recado para o cartão (opcional, até 140 car.)"
-                      className="w-full min-h-[38px] rounded-xl border border-[#3b1f1c]/35 bg-[#FBF1DE]/50 px-2.5 text-xs text-[#3b1f1c] placeholder:text-[#3b1f1c]/45"
+                      className="w-full min-h-[38px] rounded-xl border border-[#3b1f1c]/35 bg-[#FAF7F7] px-2.5 text-xs text-[#3b1f1c] placeholder:text-[#3b1f1c]/45"
                     />
                   </div>
 
@@ -435,7 +435,7 @@ export function BagDrawer({
                   </div>
 
                   {item.basketDetails && (
-                    <div className="rounded-xl bg-[#FBF1DE] border border-[#3b1f1c]/20 p-2.5 text-xs text-[#3b1f1c]/85 space-y-1">
+                    <div className="rounded-xl bg-[#FAF7F7] border border-[#3b1f1c]/20 p-2.5 text-xs text-[#3b1f1c]/85 space-y-1">
                       <p className="leading-snug">
                         {item.basketDetails.lines
                           .map((l) => `${l.qty}x ${l.name}`)
@@ -461,7 +461,7 @@ export function BagDrawer({
                         type="button"
                         onClick={() => onUpdateQty(item.id, -1)}
                         aria-label={`Diminuir quantidade de ${item.title}`}
-                        className="w-9 h-9 rounded-lg bg-[#FBF1DE] border-2 border-[#3b1f1c] active-press flex items-center justify-center"
+                        className="w-9 h-9 rounded-lg bg-white border-2 border-[#3b1f1c] active-press flex items-center justify-center"
                       >
                         <Minus className="w-3.5 h-3.5" />
                       </button>
@@ -472,7 +472,7 @@ export function BagDrawer({
                         type="button"
                         onClick={() => onUpdateQty(item.id, 1)}
                         aria-label={`Aumentar quantidade de ${item.title}`}
-                        className="w-9 h-9 rounded-lg bg-[#FBF1DE] border-2 border-[#3b1f1c] active-press flex items-center justify-center"
+                        className="w-9 h-9 rounded-lg bg-white border-2 border-[#3b1f1c] active-press flex items-center justify-center"
                       >
                         <Plus className="w-3.5 h-3.5" />
                       </button>

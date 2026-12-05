@@ -158,9 +158,9 @@ export function MesaBuilder({
                     onDrop={(e) => handleDropOnTier(tier.id, e)}
                     className={`relative flex flex-col items-center justify-between p-2.5 sm:p-3.5 rounded-2xl text-center transition-all active-press ${
                       isSelected
-                        ? "border-[1.5px] border-[#B3243F] bg-[#FBF1DE] shadow-[0_3px_0_#B3243F]"
-                        : "border border-[#3b1f1c]/25 bg-white/85 hover:bg-[#FBF1DE]/80 shadow-xs opacity-90"
-                    } ${isOver ? "scale-[1.03] bg-[#E98A7B]/25 border-[#B3243F]" : ""}`}
+                        ? "border-[1.5px] border-[#B3243F] bg-white shadow-[0_3px_0_#B3243F]"
+                        : "border border-[#3b1f1c]/25 bg-white hover:bg-[#FAF7F7] shadow-xs opacity-90"
+                    } ${isOver ? "scale-[1.03] bg-[#E98A7B]/15 border-[#B3243F]" : ""}`}
                   >
                     <WickerBasketIllustration
                       capacity={tier.capacity}
@@ -209,8 +209,8 @@ export function MesaBuilder({
             }}
             onDragLeave={() => setDragOverTier(null)}
             onDrop={(e) => handleDropOnTier(activeTier.id, e)}
-            className={`lg:hidden rounded-2xl border-[2.5px] border-[#3b1f1c] bg-[#FBF1DE] p-3.5 shadow-neubas transition-colors ${
-              dragOverTier === activeTier.id ? "bg-[#E98A7B]/20" : ""
+            className={`lg:hidden rounded-2xl border-[2.5px] border-[#3b1f1c] bg-white p-3.5 shadow-neubas transition-colors ${
+              dragOverTier === activeTier.id ? "bg-[#E98A7B]/15" : ""
             }`}
           >
             <div className="flex items-center justify-between gap-2 mb-2">
@@ -277,8 +277,8 @@ export function MesaBuilder({
                     onClick={() => setActiveCategory(cat)}
                     className={`min-h-[42px] px-3.5 py-2 rounded-xl border-2 border-[#3b1f1c] text-xs font-bold whitespace-nowrap shrink-0 transition-colors active-press ${
                       active
-                        ? "bg-[#B3243F] text-[#FBF1DE] shadow-neubas-sm"
-                        : "bg-[#FBF1DE] text-[#3b1f1c] hover:bg-white"
+                        ? "bg-[#B3243F] text-white shadow-neubas-sm"
+                        : "bg-white text-[#3b1f1c] hover:bg-[#FAF7F7]"
                     }`}
                   >
                     {cat}
@@ -306,12 +306,12 @@ export function MesaBuilder({
                   setIsDraggingProduct(false);
                   setDragOverTier(null);
                 }}
-                className="flex flex-col rounded-2xl border-[2.5px] border-[#3b1f1c] bg-[#FBF1DE] shadow-neubas overflow-hidden"
+                className="flex flex-col rounded-2xl border-[2.5px] border-[#3b1f1c] bg-white shadow-neubas overflow-hidden"
               >
                 <button
                   type="button"
                   onClick={() => onAddProduct(product)}
-                  className="relative aspect-[4/3] w-full overflow-hidden border-b-2 border-[#3b1f1c] bg-[#FBF1DE] text-left group cursor-pointer"
+                  className="relative aspect-[4/3] w-full overflow-hidden border-b-2 border-[#3b1f1c] bg-[#FAF7F7] text-left group cursor-pointer"
                   aria-label={`Adicionar ${product.name} à cesta`}
                 >
                   <ProductMedia
@@ -411,7 +411,7 @@ export function MesaBuilder({
 
           {/* Progress & Quick Actions inside Panel */}
           <div className="space-y-2.5">
-            <div className="h-3 w-full rounded-full bg-[#FBF1DE] border-2 border-[#3b1f1c] overflow-hidden">
+            <div className="h-3 w-full rounded-full bg-[#FAF7F7] border-2 border-[#3b1f1c] overflow-hidden">
               <div
                 className="h-full transition-[width] duration-200"
                 style={{
@@ -436,7 +436,7 @@ export function MesaBuilder({
                 <button
                   type="button"
                   onClick={onClearBasket}
-                  className="min-h-[40px] px-2.5 py-1.5 rounded-xl bg-[#FBF1DE] text-[#3b1f1c] border-2 border-[#3b1f1c] active-press text-xs font-bold flex items-center gap-1 whitespace-nowrap"
+                  className="min-h-[40px] px-2.5 py-1.5 rounded-xl bg-white text-[#3b1f1c] border-2 border-[#3b1f1c] active-press text-xs font-bold flex items-center gap-1 whitespace-nowrap"
                   aria-label="Esvaziar cesta"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -447,7 +447,7 @@ export function MesaBuilder({
           </div>
 
           {/* Basket Visual Showcase */}
-          <div className="flex justify-center py-1 bg-gingham-fine rounded-xl border-2 border-[#3b1f1c]/25">
+          <div className="flex justify-center py-1 bg-[#FAF7F7] rounded-xl border-2 border-[#3b1f1c]/20">
             <WickerBasketIllustration
               capacity={activeTier.capacity}
               items={flatBasketItems}
@@ -457,7 +457,7 @@ export function MesaBuilder({
 
           {/* Itemized list inside basket */}
           {groupedLines.length === 0 ? (
-            <div className="text-center py-4 px-3 rounded-xl bg-[#FBF1DE] border-2 border-dashed border-[#3b1f1c]/40">
+            <div className="text-center py-4 px-3 rounded-xl bg-[#FAF7F7] border-2 border-dashed border-[#3b1f1c]/35">
               <p className="text-sm font-medium text-[#3b1f1c]">
                 Sua cesta ainda está vazia.
               </p>
@@ -473,7 +473,7 @@ export function MesaBuilder({
                   className="py-2.5 flex items-center justify-between gap-2"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-11 h-11 rounded-xl border-2 border-[#3b1f1c] overflow-hidden shrink-0 bg-[#FBF1DE]">
+                    <div className="w-11 h-11 rounded-xl border-2 border-[#3b1f1c] overflow-hidden shrink-0 bg-[#FAF7F7]">
                       <ProductMedia product={product} />
                     </div>
                     <div className="min-w-0">
@@ -491,7 +491,7 @@ export function MesaBuilder({
                       type="button"
                       onClick={() => onRemoveProduct(product.id)}
                       aria-label={`Diminuir ${product.name}`}
-                      className="w-10 h-10 rounded-xl bg-[#FBF1DE] border-2 border-[#3b1f1c] active-press flex items-center justify-center"
+                      className="w-10 h-10 rounded-xl bg-white border-2 border-[#3b1f1c] active-press flex items-center justify-center"
                     >
                       <Minus className="w-4 h-4" />
                     </button>
@@ -502,7 +502,7 @@ export function MesaBuilder({
                       type="button"
                       onClick={() => onAddProduct(product)}
                       aria-label={`Aumentar ${product.name}`}
-                      className="w-10 h-10 rounded-xl bg-[#B3243F] text-[#FBF1DE] border-2 border-[#3b1f1c] active-press flex items-center justify-center"
+                      className="w-10 h-10 rounded-xl bg-[#B3243F] text-white border-2 border-[#3b1f1c] active-press flex items-center justify-center"
                     >
                       <Plus className="w-4 h-4" />
                     </button>
@@ -523,8 +523,8 @@ export function MesaBuilder({
                 onClick={() => onChangePackaging("kraft")}
                 className={`min-h-[52px] p-3 rounded-xl border-2 border-[#3b1f1c] flex items-center justify-between gap-2 text-left transition-colors ${
                   basket.packaging === "kraft"
-                    ? "bg-[#FBF1DE] shadow-neubas-sm"
-                    : "bg-white hover:bg-[#FBF1DE]/50"
+                    ? "bg-[#B3243F]/8 shadow-neubas-sm"
+                    : "bg-white hover:bg-[#FAF7F7]"
                 }`}
               >
                 <div className="flex items-center gap-2.5">
@@ -532,7 +532,7 @@ export function MesaBuilder({
                   <div>
                     <div className="font-bold text-sm text-[#3b1f1c]">Caixa kraft</div>
                     <div className="text-xs text-[#3b1f1c]/70">
-                      Papel seda creme e selo artesanal Neubas
+                      Papel seda e selo artesanal Neubas
                     </div>
                   </div>
                 </div>
@@ -546,8 +546,8 @@ export function MesaBuilder({
                 onClick={() => onChangePackaging("presente")}
                 className={`min-h-[52px] p-3 rounded-xl border-2 border-[#3b1f1c] flex items-center justify-between gap-2 text-left transition-colors ${
                   basket.packaging === "presente"
-                    ? "bg-[#FBF1DE] shadow-neubas-sm"
-                    : "bg-white hover:bg-[#FBF1DE]/50"
+                    ? "bg-[#B3243F]/8 shadow-neubas-sm"
+                    : "bg-white hover:bg-[#FAF7F7]"
                 }`}
               >
                 <div className="flex items-center gap-2.5">
@@ -588,12 +588,12 @@ export function MesaBuilder({
               value={basket.cardMessage}
               onChange={(e) => onChangeCardMessage(e.target.value)}
               placeholder="Escreva uma dedicatória carinhosa para acompanhar sua cesta..."
-              className="w-full rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/60 px-3 py-2.5 text-sm text-[#3b1f1c] placeholder:text-[#3b1f1c]/45 resize-none"
+              className="w-full rounded-xl border-2 border-[#3b1f1c] bg-[#FAF7F7] px-3 py-2.5 text-sm text-[#3b1f1c] placeholder:text-[#3b1f1c]/45 resize-none"
             />
           </div>
 
           {/* Pricing Breakdown */}
-          <div className="rounded-xl bg-[#FBF1DE] border-2 border-[#3b1f1c] p-3.5 space-y-1.5 text-sm">
+          <div className="rounded-xl bg-[#FAF7F7] border-2 border-[#3b1f1c] p-3.5 space-y-1.5 text-sm">
             <div className="flex justify-between text-[#3b1f1c]/80">
               <span>Doces ({itemCount})</span>
               <span className="tabular-nums font-medium">
