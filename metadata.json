@@ -1,0 +1,6 @@
+{
+  "name": "Neubas — Confeitaria Artesanal",
+  "description": "Neubas — cookies, bakes e patisserie artesanais. Monte sua cesta, assine o Club Neubas e peça pelo WhatsApp.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

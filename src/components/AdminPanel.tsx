@@ -1,0 +1,1448 @@
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Film,
+  Image as ImageIcon,
+  KeyRound,
+  Palette,
+  Pencil,
+  Plus,
+  RefreshCw,
+  ShoppingBag,
+  Smartphone,
+  Trash2,
+  Upload,
+  WifiOff,
+  X,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { formatBRL, verifyStaffCodeWithLimit } from "../config/neubasConfig";
+import {
+  deleteLocalMedia,
+  isIdbMediaUrl,
+  normalizeExternalMediaUrl,
+  saveLocalMediaFile,
+  useResolvedMedia,
+} from "../services/mediaStore";
+import type {
+  BrandSettings,
+  IllustrationKey,
+  Product,
+  ProductCategory,
+} from "../types/neubas";
+import { ProductMedia } from "./ArtisanalArtwork";
+
+const CATEGORY_OPTIONS: ProductCategory[] = [
+  "Cookies",
+  "Bolos & Bakes",
+  "Patisserie",
+  "Saladas de fruta",
+];
+
+const ACCENT_OPTIONS = [
+  { label: "Morango", hex: "#B3243F" },
+  { label: "Doce de leite", hex: "#C98A4B" },
+  { label: "Ameixa", hex: "#5A2A45" },
+  { label: "Laranja", hex: "#F28C28" },
+  { label: "Limão", hex: "#A9C93A" },
+  { label: "Goiaba", hex: "#E98A7B" },
+];
+
+interface AdminPanelProps {
+  isAuthenticated: boolean;
+  products: Product[];
+  brand: BrandSettings;
+  sheetsStatus: { source: "sheets" | "local"; count: number };
+  onAuthenticated: () => void;
+  onExitAdmin: () => void;
+  onCreateProduct: (product: Product) => Promise<void>;
+  onUpdateProduct: (product: Product) => Promise<void>;
+  onToggleVisibility: (product: Product) => Promise<void>;
+  onDeleteProduct: (product: Product) => Promise<void>;
+  onUpdateBrand: (next: BrandSettings) => Promise<void>;
+  onRefreshFromSheets: () => Promise<void>;
+}
+
+interface ProductDraft {
+  id?: string;
+  name: string;
+  category: ProductCategory;
+  price: string;
+  weight: string;
+  description: string;
+  image: string;
+  videoUrl: string;
+  accentColor: string;
+  featuredReel: boolean;
+  visible: boolean;
+}
+
+const EMPTY_DRAFT: ProductDraft = {
+  name: "",
+  category: "Cookies",
+  price: "18",
+  weight: "115g",
+  description: "",
+  image: "",
+  videoUrl: "",
+  accentColor: "#B3243F",
+  featuredReel: false,
+  visible: true,
+};
+
+function defaultIllustration(cat: ProductCategory): IllustrationKey {
+  switch (cat) {
+    case "Cookies":
+      return "cookie-belga";
+    case "Bolos & Bakes":
+      return "cake-laranja";
+    case "Patisserie":
+      return "patisserie-berry";
+    case "Saladas de fruta":
+      return "fruit-tropical";
+  }
+}
+
+interface InlineProductEditorProps {
+  draft: ProductDraft;
+  onChange: (next: ProductDraft) => void;
+  onSubmit: (e: React.FormEvent) => void;
+  onCancel: () => void;
+  saving: boolean;
+  title: string;
+}
+
+function InlineProductEditor({
+  draft,
+  onChange,
+  onSubmit,
+  onCancel,
+  saving,
+  title,
+}: InlineProductEditorProps) {
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const videoInputRef = useRef<HTMLInputElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const [uploadingField, setUploadingField] = useState<"video" | "image" | null>(null);
+  const [uploadError, setUploadError] = useState("");
+
+  const previewVideoUrl = useResolvedMedia(draft.videoUrl);
+  const previewImageUrl = useResolvedMedia(draft.image);
+
+  useEffect(() => {
+    formRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, []);
+
+  const handleFileUpload = async (
+    kind: "video" | "image",
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    setUploadError("");
+    setUploadingField(kind);
+    try {
+      const idbUri = await saveLocalMediaFile(file, kind);
+      if (kind === "video") {
+        onChange({
+          ...draft,
+          videoUrl: idbUri,
+          featuredReel: true,
+        });
+      } else {
+        onChange({
+          ...draft,
+          image: idbUri,
+        });
+      }
+    } catch (err) {
+      setUploadError(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível salvar este arquivo no aparelho. Tente um arquivo menor."
+      );
+    } finally {
+      setUploadingField(null);
+    }
+  };
+
+  const handleClearMedia = async (kind: "video" | "image") => {
+    const current = kind === "video" ? draft.videoUrl : draft.image;
+    if (isIdbMediaUrl(current)) {
+      await deleteLocalMedia(current);
+    }
+    if (kind === "video") {
+      onChange({ ...draft, videoUrl: "" });
+    } else {
+      onChange({ ...draft, image: "" });
+    }
+  };
+
+  return (
+    <form
+      ref={formRef}
+      onSubmit={onSubmit}
+      className="rounded-2xl border-[3px] border-[#B3243F] bg-white p-4 sm:p-5 shadow-neubas space-y-4 scroll-mt-20"
+    >
+      <div className="flex items-center justify-between border-b-2 border-[#3b1f1c]/15 pb-2.5">
+        <h3 className="font-display font-extrabold text-lg text-[#3b1f1c]">
+          {title}
+        </h3>
+        <button
+          type="button"
+          onClick={onCancel}
+          className="min-h-[38px] px-3 rounded-xl bg-[#FBF1DE] border-2 border-[#3b1f1c] text-xs font-bold text-[#3b1f1c] inline-flex items-center gap-1 active-press"
+        >
+          <X className="w-3.5 h-3.5" />
+          <span>Cancelar</span>
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="sm:col-span-2">
+          <label className="block text-xs font-bold mb-1">Nome do doce</label>
+          <input
+            type="text"
+            required
+            value={draft.name}
+            onChange={(e) => onChange({ ...draft, name: e.target.value })}
+            placeholder="Ex.: Cookie Pistache Belga"
+            className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/50 px-3 text-sm"
+          />
+        </div>
+
+        <div>
+          <label className="block text-xs font-bold mb-1">Categoria</label>
+          <select
+            value={draft.category}
+            onChange={(e) =>
+              onChange({ ...draft, category: e.target.value as ProductCategory })
+            }
+            className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/50 px-3 text-sm"
+          >
+            {CATEGORY_OPTIONS.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-xs font-bold mb-1">Preço (R$)</label>
+          <input
+            type="text"
+            required
+            inputMode="decimal"
+            value={draft.price}
+            onChange={(e) => onChange({ ...draft, price: e.target.value })}
+            placeholder="18.00"
+            className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/50 px-3 text-sm tabular-nums"
+          />
+        </div>
+
+        <div>
+          <label className="block text-xs font-bold mb-1">Peso / porção</label>
+          <input
+            type="text"
+            value={draft.weight}
+            onChange={(e) => onChange({ ...draft, weight: e.target.value })}
+            placeholder="120g"
+            className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/50 px-3 text-sm"
+          />
+        </div>
+
+        <div>
+          <label className="block text-xs font-bold mb-1">Cor de destaque</label>
+          <select
+            value={draft.accentColor}
+            onChange={(e) => onChange({ ...draft, accentColor: e.target.value })}
+            className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/50 px-3 text-sm"
+          >
+            {ACCENT_OPTIONS.map((c) => (
+              <option key={c.hex} value={c.hex}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="sm:col-span-2">
+          <label className="block text-xs font-bold mb-1">Descrição</label>
+          <textarea
+            rows={2}
+            value={draft.description}
+            onChange={(e) => onChange({ ...draft, description: e.target.value })}
+            placeholder="Ingredientes e notas de sabor..."
+            className="w-full rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/50 px-3 py-2 text-sm resize-none"
+          />
+        </div>
+      </div>
+
+      {/* Video Upload (Phone File OR URL) */}
+      <div className="rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/65 p-3 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-bold text-[#3b1f1c] inline-flex items-center gap-1.5">
+            <Film className="w-4 h-4 text-[#B3243F]" />
+            Vídeo do Reel (arquivo do celular ou URL)
+          </span>
+          {draft.videoUrl && (
+            <button
+              type="button"
+              onClick={() => handleClearMedia("video")}
+              className="text-[11px] font-bold text-[#B3243F] hover:underline"
+            >
+              Remover vídeo
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            ref={videoInputRef}
+            type="file"
+            accept="video/*,.mp4,.mov,.webm"
+            onChange={(e) => handleFileUpload("video", e)}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => videoInputRef.current?.click()}
+            disabled={uploadingField === "video"}
+            className="min-h-[44px] px-3.5 rounded-xl bg-[#5A2A45] text-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+          >
+            <Upload className="w-4 h-4" />
+            <span>
+              {uploadingField === "video"
+                ? "Carregando vídeo..."
+                : "Subir vídeo do celular"}
+            </span>
+          </button>
+
+          <input
+            type="url"
+            value={isIdbMediaUrl(draft.videoUrl) ? "" : draft.videoUrl}
+            onChange={(e) =>
+              onChange({
+                ...draft,
+                videoUrl: e.target.value,
+                featuredReel: e.target.value.trim() ? true : draft.featuredReel,
+              })
+            }
+            placeholder={
+              isIdbMediaUrl(draft.videoUrl)
+                ? "Vídeo do celular carregado (ou cole um link .mp4)"
+                : "Ou cole URL .mp4 / link do Google Drive"
+            }
+            className="flex-1 min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-white px-3 text-xs sm:text-sm"
+          />
+        </div>
+
+        {previewVideoUrl && (
+          <div className="flex items-center gap-3 pt-1">
+            <video
+              src={previewVideoUrl}
+              autoPlay
+              loop
+              muted
+              playsInline
+              className="w-20 aspect-[9/13] rounded-xl border-2 border-[#3b1f1c] object-cover bg-[#3b1f1c] shrink-0"
+            />
+            <p className="text-[11px] text-[#3b1f1c]/80 leading-snug">
+              {isIdbMediaUrl(draft.videoUrl)
+                ? "Vídeo enviado do seu aparelho pronto para tocar nos Reels! Para exibir para outros celulares via planilha, você também pode colar um link público (.mp4 ou Drive)."
+                : "Prévia do vídeo pronta para tocar no painel de Reels."}
+            </p>
+          </div>
+        )}
+      </div>
+
+      {/* Photo Upload (Phone File OR URL) */}
+      <div className="rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/65 p-3 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-bold text-[#3b1f1c] inline-flex items-center gap-1.5">
+            <ImageIcon className="w-4 h-4 text-[#C98A4B]" />
+            Foto do doce (arquivo do celular ou URL)
+          </span>
+          {draft.image && (
+            <button
+              type="button"
+              onClick={() => handleClearMedia("image")}
+              className="text-[11px] font-bold text-[#B3243F] hover:underline"
+            >
+              Remover foto
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            ref={imageInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+            onChange={(e) => handleFileUpload("image", e)}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => imageInputRef.current?.click()}
+            disabled={uploadingField === "image"}
+            className="min-h-[44px] px-3.5 rounded-xl bg-white text-[#3b1f1c] border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+          >
+            <Upload className="w-4 h-4" />
+            <span>
+              {uploadingField === "image"
+                ? "Carregando foto..."
+                : "Subir foto do celular"}
+            </span>
+          </button>
+
+          <input
+            type="url"
+            value={isIdbMediaUrl(draft.image) ? "" : draft.image}
+            onChange={(e) => onChange({ ...draft, image: e.target.value })}
+            placeholder={
+              isIdbMediaUrl(draft.image)
+                ? "Foto do celular carregada (ou cole uma URL)"
+                : "Ou cole URL da imagem (https://...)"
+            }
+            className="flex-1 min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-white px-3 text-xs sm:text-sm"
+          />
+        </div>
+
+        {previewImageUrl && (
+          <div className="flex items-center gap-3 pt-1">
+            <img
+              src={previewImageUrl}
+              alt="Prévia da foto"
+              referrerPolicy="no-referrer"
+              className="w-16 h-16 rounded-xl border-2 border-[#3b1f1c] object-cover bg-[#FBF1DE] shrink-0"
+            />
+            <p className="text-[11px] text-[#3b1f1c]/80 leading-snug">
+              {isIdbMediaUrl(draft.image)
+                ? "Foto do celular salva neste aparelho."
+                : "Prévia da foto do cardápio."}
+            </p>
+          </div>
+        )}
+      </div>
+
+      {uploadError && (
+        <p className="text-xs font-bold text-[#B3243F]">{uploadError}</p>
+      )}
+
+      <div className="flex flex-wrap gap-5 pt-1 text-xs font-bold">
+        <label className="inline-flex items-center gap-2 cursor-pointer min-h-[36px]">
+          <input
+            type="checkbox"
+            checked={draft.featuredReel}
+            onChange={(e) => onChange({ ...draft, featuredReel: e.target.checked })}
+            className="w-4 h-4 accent-[#B3243F]"
+          />
+          <span>Mostrar no painel de Reels</span>
+        </label>
+
+        <label className="inline-flex items-center gap-2 cursor-pointer min-h-[36px]">
+          <input
+            type="checkbox"
+            checked={draft.visible}
+            onChange={(e) => onChange({ ...draft, visible: e.target.checked })}
+            className="w-4 h-4 accent-[#B3243F]"
+          />
+          <span>Visível na loja</span>
+        </label>
+      </div>
+
+      <button
+        type="submit"
+        disabled={saving || uploadingField !== null}
+        className="w-full min-h-[48px] rounded-xl bg-[#B3243F] hover:bg-[#9c1d35] disabled:opacity-55 text-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm active-press font-display font-extrabold text-sm"
+      >
+        {saving ? "Salvando produto..." : "Salvar alterações"}
+      </button>
+    </form>
+  );
+}
+
+interface ReelVideoAdminCardProps {
+  product: Product;
+  onQuickUploadVideo: (product: Product, file: File) => Promise<void>;
+  onEditFull: (product: Product) => void;
+  onRemoveFromReels: (product: Product) => Promise<void>;
+}
+
+function ReelVideoAdminCard({
+  product,
+  onQuickUploadVideo,
+  onEditFull,
+  onRemoveFromReels,
+}: ReelVideoAdminCardProps) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const resolvedVideo = useResolvedMedia(product.videoUrl);
+  const resolvedImage = useResolvedMedia(product.image);
+  const [uploading, setUploading] = useState(false);
+  const [cardError, setCardError] = useState("");
+
+  const handlePickVideo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setCardError("");
+    setUploading(true);
+    try {
+      await onQuickUploadVideo(product, file);
+    } catch (err) {
+      setCardError(
+        err instanceof Error ? err.message : "Não foi possível salvar este vídeo."
+      );
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  return (
+    <article className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-white p-3.5 shadow-neubas-sm flex flex-col gap-3">
+      <div className="flex items-start gap-3">
+        <div className="w-20 aspect-[9/13] rounded-xl border-2 border-[#3b1f1c] overflow-hidden shrink-0 bg-[#3b1f1c] relative">
+          {resolvedVideo ? (
+            <video
+              src={resolvedVideo}
+              poster={resolvedImage}
+              autoPlay
+              loop
+              muted
+              playsInline
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <ProductMedia product={product} />
+          )}
+        </div>
+
+        <div className="min-w-0 flex-1 space-y-1">
+          <p className="text-[11px] font-medium text-[#5A2A45]">
+            {product.category} · {resolvedVideo ? "Vídeo ativo" : "Apenas foto"}
+          </p>
+          <h3 className="font-display font-extrabold text-base text-[#3b1f1c] leading-snug">
+            {product.name}
+          </h3>
+          <p className="font-display font-extrabold text-base text-[#B3243F] tabular-nums">
+            {formatBRL(product.price)}
+          </p>
+          <p className="text-[11px] text-[#3b1f1c]/70 truncate">
+            {product.videoUrl
+              ? isIdbMediaUrl(product.videoUrl)
+                ? "Arquivo enviado do celular"
+                : product.videoUrl
+              : "Sem vídeo — toque abaixo para subir"}
+          </p>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#3b1f1c]/15">
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="video/*,.mp4,.mov,.webm"
+          onChange={handlePickVideo}
+          className="hidden"
+        />
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={uploading}
+          className="flex-1 min-h-[42px] px-3 rounded-xl bg-[#B3243F] text-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+        >
+          <Upload className="w-3.5 h-3.5" />
+          <span>{uploading ? "Salvando..." : "Subir vídeo"}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onEditFull(product)}
+          className="min-h-[42px] px-3 rounded-xl bg-[#FBF1DE] border-2 border-[#3b1f1c] text-xs font-bold inline-flex items-center justify-center gap-1.5 active-press whitespace-nowrap"
+        >
+          <Pencil className="w-3.5 h-3.5" />
+          <span>Editar / URL</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onRemoveFromReels(product)}
+          aria-label={`Remover ${product.name} dos destaques`}
+          title="Tirar dos destaques"
+          className="min-h-[42px] px-2.5 rounded-xl bg-white border-2 border-[#3b1f1c] text-xs font-bold text-[#3b1f1c]/80 hover:text-[#B3243F] active-press whitespace-nowrap"
+        >
+          Tirar
+        </button>
+      </div>
+
+      {cardError && (
+        <p className="text-[11px] font-bold text-[#B3243F]">{cardError}</p>
+      )}
+    </article>
+  );
+}
+
+interface BrandIdentityManagerProps {
+  brand: BrandSettings;
+  sheetsStatus: { source: "sheets" | "local"; count: number };
+  refreshing: boolean;
+  onUpdateBrand: (next: BrandSettings) => Promise<void>;
+  onRefreshFromSheets: () => Promise<void>;
+}
+
+function BrandIdentityManager({
+  brand,
+  sheetsStatus,
+  refreshing,
+  onUpdateBrand,
+  onRefreshFromSheets,
+}: BrandIdentityManagerProps) {
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
+  const iconInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [logoUrlInput, setLogoUrlInput] = useState(
+    isIdbMediaUrl(brand.logoUrl) ? "" : brand.logoUrl ?? ""
+  );
+  const [iconUrlInput, setIconUrlInput] = useState(
+    isIdbMediaUrl(brand.appIconUrl) ? "" : brand.appIconUrl ?? ""
+  );
+  const [uploading, setUploading] = useState<"logo" | "icon" | null>(null);
+  const [brandError, setBrandError] = useState("");
+
+  const resolvedLogo = useResolvedMedia(brand.logoUrl);
+  const resolvedIcon = useResolvedMedia(brand.appIconUrl);
+
+  const handleUploadBrandAsset = async (
+    kind: "logo" | "icon",
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    setBrandError("");
+    setUploading(kind);
+    try {
+      const idbUri = await saveLocalMediaFile(file, "image");
+      const previous = kind === "logo" ? brand.logoUrl : brand.appIconUrl;
+      if (isIdbMediaUrl(previous)) {
+        await deleteLocalMedia(previous);
+      }
+      if (kind === "logo") {
+        setLogoUrlInput("");
+        await onUpdateBrand({ ...brand, logoUrl: idbUri });
+      } else {
+        setIconUrlInput("");
+        await onUpdateBrand({ ...brand, appIconUrl: idbUri });
+      }
+    } catch (err) {
+      setBrandError(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível salvar a imagem neste aparelho."
+      );
+    } finally {
+      setUploading(null);
+    }
+  };
+
+  const handleApplyBrandUrl = async (kind: "logo" | "icon") => {
+    setBrandError("");
+    const raw = (kind === "logo" ? logoUrlInput : iconUrlInput).trim();
+    if (!raw) {
+      setBrandError("Cole um link HTTPS válido (PNG, JPG ou WebP).");
+      return;
+    }
+    const safeUrl = normalizeExternalMediaUrl(raw);
+    if (!safeUrl) {
+      setBrandError(
+        "Link inválido. Use um endereço seguro começando com https:// (ex.: PNG, JPG ou WebP)."
+      );
+      return;
+    }
+    const previous = kind === "logo" ? brand.logoUrl : brand.appIconUrl;
+    if (isIdbMediaUrl(previous)) {
+      await deleteLocalMedia(previous);
+    }
+    if (kind === "logo") {
+      await onUpdateBrand({ ...brand, logoUrl: safeUrl });
+    } else {
+      await onUpdateBrand({ ...brand, appIconUrl: safeUrl });
+    }
+  };
+
+  const handleClearBrandAsset = async (kind: "logo" | "icon") => {
+    setBrandError("");
+    const previous = kind === "logo" ? brand.logoUrl : brand.appIconUrl;
+    if (isIdbMediaUrl(previous)) {
+      await deleteLocalMedia(previous);
+    }
+    if (kind === "logo") {
+      setLogoUrlInput("");
+      await onUpdateBrand({ ...brand, logoUrl: undefined });
+    } else {
+      setIconUrlInput("");
+      await onUpdateBrand({ ...brand, appIconUrl: undefined });
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      {brandError && (
+        <div className="rounded-xl border-2 border-[#B3243F] bg-[#B3243F]/10 px-3.5 py-2.5 text-xs font-bold text-[#B3243F]">
+          {brandError}
+        </div>
+      )}
+
+      {/* 1. Logo do Cabeçalho */}
+      <section className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-white p-4 sm:p-5 shadow-neubas-sm space-y-4">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-bold text-[#5A2A45]">Cabeçalho da loja</p>
+            <h3 className="font-display font-extrabold text-lg text-[#3b1f1c]">
+              Logo da empresa
+            </h3>
+            <p className="text-xs text-[#3b1f1c]/75 mt-0.5">
+              Substitui o nome em texto no topo do aplicativo. Recomendado PNG ou WebP com fundo transparente.
+            </p>
+          </div>
+          {brand.logoUrl && (
+            <button
+              type="button"
+              onClick={() => handleClearBrandAsset("logo")}
+              className="text-xs font-bold text-[#B3243F] hover:underline whitespace-nowrap shrink-0"
+            >
+              Usar texto Neubas
+            </button>
+          )}
+        </div>
+
+        {/* Live Top-Bar Preview */}
+        <div className="rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE] px-3.5 py-2.5 flex items-center justify-between gap-3">
+          <div className="flex items-center min-h-[38px]">
+            {resolvedLogo ? (
+              <img
+                src={resolvedLogo}
+                alt="Prévia da logo no topo"
+                referrerPolicy="no-referrer"
+                className="h-9 max-w-[165px] object-contain"
+              />
+            ) : (
+              <span className="font-display font-extrabold text-2xl tracking-tight text-[#B3243F]">
+                Neubas
+              </span>
+            )}
+          </div>
+          <div className="px-3 py-1.5 rounded-lg bg-[#B3243F] text-[#FBF1DE] border border-[#3b1f1c] text-[11px] font-bold inline-flex items-center gap-1.5">
+            <ShoppingBag className="w-3.5 h-3.5" />
+            <span>Sacola</span>
+          </div>
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            ref={logoInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+            onChange={(e) => handleUploadBrandAsset("logo", e)}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => logoInputRef.current?.click()}
+            disabled={uploading === "logo"}
+            className="min-h-[44px] px-4 rounded-xl bg-[#B3243F] text-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+          >
+            <Upload className="w-4 h-4" />
+            <span>
+              {uploading === "logo" ? "Salvando logo..." : "Subir logo do celular"}
+            </span>
+          </button>
+
+          <div className="flex-1 flex gap-2">
+            <input
+              type="url"
+              value={logoUrlInput}
+              onChange={(e) => setLogoUrlInput(e.target.value)}
+              placeholder={
+                isIdbMediaUrl(brand.logoUrl)
+                  ? "Logo salva do celular (ou cole link HTTPS)"
+                  : "Ou cole URL da logo (https://...)"
+              }
+              className="flex-1 min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/50 px-3 text-xs sm:text-sm"
+            />
+            <button
+              type="button"
+              onClick={() => handleApplyBrandUrl("logo")}
+              className="min-h-[44px] px-3.5 rounded-xl bg-[#FBF1DE] border-2 border-[#3b1f1c] text-xs font-bold active-press whitespace-nowrap"
+            >
+              Aplicar
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* 2. Ícone do Aplicativo (Favicon / Tela Inicial) */}
+      <section className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-white p-4 sm:p-5 shadow-neubas-sm space-y-4">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-bold text-[#5A2A45]">Aba do navegador e celular</p>
+            <h3 className="font-display font-extrabold text-lg text-[#3b1f1c]">
+              Ícone do aplicativo
+            </h3>
+            <p className="text-xs text-[#3b1f1c]/75 mt-0.5">
+              Aparece na aba do navegador e ao salvar o app na tela inicial. Use uma imagem quadrada (ex.: 512×512 PNG).
+            </p>
+          </div>
+          {brand.appIconUrl && (
+            <button
+              type="button"
+              onClick={() => handleClearBrandAsset("icon")}
+              className="text-xs font-bold text-[#B3243F] hover:underline whitespace-nowrap shrink-0"
+            >
+              Restaurar padrão
+            </button>
+          )}
+        </div>
+
+        {/* Smartphone Home-Screen Tile Preview */}
+        <div className="rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE] p-3.5 flex items-center gap-4">
+          <div className="flex flex-col items-center gap-1 shrink-0">
+            <div className="w-16 h-16 rounded-2xl border-[2.5px] border-[#3b1f1c] shadow-neubas-sm overflow-hidden bg-[#B3243F] flex items-center justify-center">
+              {resolvedIcon ? (
+                <img
+                  src={resolvedIcon}
+                  alt="Prévia do ícone do aplicativo"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <span className="font-display font-extrabold text-3xl text-[#FBF1DE]">
+                  N
+                </span>
+              )}
+            </div>
+            <span className="text-[10px] font-bold text-[#3b1f1c]">Neubas</span>
+          </div>
+
+          <div className="text-xs text-[#3b1f1c]/80 space-y-1 leading-relaxed">
+            <p className="font-bold text-[#3b1f1c] inline-flex items-center gap-1.5">
+              <Smartphone className="w-4 h-4 text-[#B3243F]" />
+              <span>
+                {brand.appIconUrl
+                  ? "Ícone personalizado ativo"
+                  : "Usando ícone padrão Neubas"}
+              </span>
+            </p>
+            <p>
+              Ao enviar ou colar um link, o ícone da aba do navegador e o atalho do celular são atualizados na hora.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            ref={iconInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+            onChange={(e) => handleUploadBrandAsset("icon", e)}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => iconInputRef.current?.click()}
+            disabled={uploading === "icon"}
+            className="min-h-[44px] px-4 rounded-xl bg-[#5A2A45] text-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+          >
+            <Upload className="w-4 h-4" />
+            <span>
+              {uploading === "icon" ? "Salvando ícone..." : "Subir ícone do celular"}
+            </span>
+          </button>
+
+          <div className="flex-1 flex gap-2">
+            <input
+              type="url"
+              value={iconUrlInput}
+              onChange={(e) => setIconUrlInput(e.target.value)}
+              placeholder={
+                isIdbMediaUrl(brand.appIconUrl)
+                  ? "Ícone salvo do celular (ou cole link HTTPS)"
+                  : "Ou cole URL do ícone (https://...)"
+              }
+              className="flex-1 min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/50 px-3 text-xs sm:text-sm"
+            />
+            <button
+              type="button"
+              onClick={() => handleApplyBrandUrl("icon")}
+              className="min-h-[44px] px-3.5 rounded-xl bg-[#FBF1DE] border-2 border-[#3b1f1c] text-xs font-bold active-press whitespace-nowrap"
+            >
+              Aplicar
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* 3. Status da Planilha Google Sheets (apenas no Admin) */}
+      <section className="rounded-2xl border-2 border-[#3b1f1c] bg-[#FBF1DE] p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+        <div className="flex items-start gap-2.5">
+          {sheetsStatus.source === "sheets" ? (
+            <CheckCircle2 className="w-5 h-5 text-[#5b7514] shrink-0 mt-0.5" />
+          ) : (
+            <WifiOff className="w-5 h-5 text-[#B3243F] shrink-0 mt-0.5" />
+          )}
+          <div className="text-xs text-[#3b1f1c]/85 space-y-0.5">
+            <p className="font-bold text-sm text-[#3b1f1c]">
+              {sheetsStatus.source === "sheets"
+                ? `Planilha Google conectada (${sheetsStatus.count} produtos)`
+                : `Modo offline ativo (${sheetsStatus.count} produtos)`}
+            </p>
+            <p>
+              {sheetsStatus.source === "sheets"
+                ? "Os produtos da sua planilha foram sincronizados e pedidos/mensagens são enviados automaticamente."
+                : "Não foi possível responder pela planilha agora; usando cópia local até a próxima sincronização."}
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={onRefreshFromSheets}
+          disabled={refreshing}
+          className="min-h-[42px] px-3.5 rounded-xl bg-white border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
+          <span>Testar conexão</span>
+        </button>
+      </section>
+    </div>
+  );
+}
+
+export function AdminPanel({
+  isAuthenticated,
+  products,
+  brand,
+  sheetsStatus,
+  onAuthenticated,
+  onExitAdmin,
+  onCreateProduct,
+  onUpdateProduct,
+  onToggleVisibility,
+  onDeleteProduct,
+  onUpdateBrand,
+  onRefreshFromSheets,
+}: AdminPanelProps) {
+  const [code, setCode] = useState("");
+  const [authError, setAuthError] = useState("");
+  const [checking, setChecking] = useState(false);
+
+  const [adminSection, setAdminSection] = useState<"reels" | "produtos" | "identidade">("reels");
+  const [isCreatingNew, setIsCreatingNew] = useState(false);
+  const [editingProductId, setEditingProductId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<ProductDraft>(EMPTY_DRAFT);
+  const [saving, setSaving] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [selectedProductToFeature, setSelectedProductToFeature] = useState("");
+
+  const handleAuth = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError("");
+    setChecking(true);
+    const result = await verifyStaffCodeWithLimit(code);
+    setChecking(false);
+    if (result.ok) {
+      setCode("");
+      onAuthenticated();
+    } else if (result.lockedSeconds) {
+      setAuthError(
+        `Muitas tentativas. Aguarde ${result.lockedSeconds}s para tentar novamente.`
+      );
+    } else {
+      setAuthError("Código da equipe inválido.");
+    }
+  };
+
+  if (!isAuthenticated) {
+    return (
+      <div className="max-w-lg mx-auto py-4 space-y-5">
+        <button
+          type="button"
+          onClick={onExitAdmin}
+          className="min-h-[42px] px-3.5 rounded-xl bg-white border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center gap-1.5"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>Voltar para a loja</span>
+        </button>
+
+        <section className="rounded-2xl border-[3px] border-[#3b1f1c] bg-white p-5 shadow-neubas space-y-4">
+          <div>
+            <p className="text-xs font-bold text-[#5A2A45]">Área restrita</p>
+            <h2 className="font-display font-extrabold text-2xl text-[#3b1f1c]">
+              Acesso da equipe Neubas
+            </h2>
+            <p className="text-xs text-[#3b1f1c]/75 mt-1 leading-relaxed">
+              Digite o código da equipe para editar vídeos dos destaques, criar, editar, ocultar ou excluir itens do cardápio.
+            </p>
+          </div>
+
+          <form onSubmit={handleAuth} className="space-y-3">
+            <div className="relative">
+              <KeyRound className="w-4 h-4 text-[#3b1f1c]/55 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="password"
+                required
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                placeholder="Código da equipe"
+                className="w-full min-h-[46px] pl-9 pr-3 rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/60 text-sm"
+              />
+            </div>
+
+            {authError && (
+              <p className="text-xs font-bold text-[#B3243F]">{authError}</p>
+            )}
+
+            <button
+              type="submit"
+              disabled={checking}
+              className="w-full min-h-[48px] rounded-xl bg-[#5A2A45] text-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm active-press font-display font-extrabold text-sm"
+            >
+              {checking ? "Validando..." : "Desbloquear painel"}
+            </button>
+          </form>
+        </section>
+      </div>
+    );
+  }
+
+  const featuredReels = products.filter((p) => p.featuredReel);
+  const nonFeaturedProducts = products.filter((p) => !p.featuredReel);
+
+  const openNewForm = (asReel = false) => {
+    setEditingProductId(null);
+    setDraft({ ...EMPTY_DRAFT, featuredReel: asReel });
+    setIsCreatingNew(true);
+  };
+
+  const openEditForm = (product: Product) => {
+    setIsCreatingNew(false);
+    setDraft({
+      id: product.id,
+      name: product.name,
+      category: product.category,
+      price: String(product.price),
+      weight: product.weight ?? "",
+      description: product.description,
+      image: product.image ?? "",
+      videoUrl: product.videoUrl ?? "",
+      accentColor: product.accentColor,
+      featuredReel: product.featuredReel,
+      visible: product.visible,
+    });
+    setEditingProductId(product.id);
+  };
+
+  const closeEditor = () => {
+    setIsCreatingNew(false);
+    setEditingProductId(null);
+    setDraft(EMPTY_DRAFT);
+  };
+
+  const handleSaveDraft = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const numericPrice = Number(draft.price.replace(",", "."));
+    if (!draft.name.trim() || !Number.isFinite(numericPrice) || numericPrice <= 0) {
+      return;
+    }
+
+    setSaving(true);
+    const existing = draft.id ? products.find((p) => p.id === draft.id) : undefined;
+    const rawImage = draft.image.trim();
+    const rawVideo = draft.videoUrl.trim();
+    const safeImage =
+      rawImage && (isIdbMediaUrl(rawImage) ? rawImage : normalizeExternalMediaUrl(rawImage));
+    const safeVideo =
+      rawVideo && (isIdbMediaUrl(rawVideo) ? rawVideo : normalizeExternalMediaUrl(rawVideo));
+
+    const payload: Product = {
+      id:
+        draft.id ??
+        `nb-${Date.now().toString(36)}-${draft.name
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .slice(0, 18)}`,
+      pid: existing?.pid,
+      tag: existing?.tag,
+      name: draft.name.trim(),
+      category: draft.category,
+      price: Number(numericPrice.toFixed(2)),
+      weight: draft.weight.trim() || undefined,
+      description:
+        draft.description.trim() ||
+        "Receita artesanal da cozinha Neubas preparada em pequenos lotes.",
+      image: safeImage || undefined,
+      videoUrl: safeVideo || undefined,
+      illustration: existing?.illustration ?? defaultIllustration(draft.category),
+      accentColor: draft.accentColor,
+      featuredReel: draft.featuredReel,
+      visible: draft.visible,
+    };
+
+    if (draft.id) {
+      await onUpdateProduct(payload);
+    } else {
+      await onCreateProduct(payload);
+    }
+
+    setSaving(false);
+    closeEditor();
+  };
+
+  const handleQuickUploadVideo = async (product: Product, file: File) => {
+    const idbUri = await saveLocalMediaFile(file, "video");
+    await onUpdateProduct({
+      ...product,
+      videoUrl: idbUri,
+      featuredReel: true,
+    });
+  };
+
+  const handlePromoteProductToReels = async () => {
+    const prod = products.find((p) => p.id === selectedProductToFeature);
+    if (!prod) return;
+    await onUpdateProduct({ ...prod, featuredReel: true, visible: true });
+    setSelectedProductToFeature("");
+  };
+
+  const handleRemoveFromReels = async (product: Product) => {
+    await onUpdateProduct({ ...product, featuredReel: false });
+  };
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    await onRefreshFromSheets();
+    setRefreshing(false);
+  };
+
+  return (
+    <div className="max-w-4xl mx-auto pb-8 space-y-5">
+      {/* Top Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={onExitAdmin}
+          className="min-h-[42px] px-3.5 rounded-xl bg-white border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center gap-1.5"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>Voltar para a loja</span>
+        </button>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleRefresh}
+            disabled={refreshing}
+            className="min-h-[42px] px-3.5 rounded-xl bg-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center gap-1.5"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
+            <span>Sincronizar</span>
+          </button>
+
+          {adminSection !== "identidade" && (
+            <button
+              type="button"
+              onClick={() => openNewForm(adminSection === "reels")}
+              className="min-h-[42px] px-3.5 rounded-xl bg-[#B3243F] text-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              <Plus className="w-4 h-4" />
+              <span>{adminSection === "reels" ? "Novo destaque" : "Novo doce"}</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      <header>
+        <p className="text-xs font-medium text-[#5A2A45]">Painel administrativo</p>
+        <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-[#3b1f1c]">
+          Gestão Neubas
+        </h2>
+      </header>
+
+      {/* Admin Section Switcher: Destaques, Produtos, Logo & Ícone */}
+      <div
+        role="tablist"
+        aria-label="Seções do painel administrativo"
+        className="grid grid-cols-3 gap-1.5 p-1.5 rounded-2xl bg-[#FBF1DE] border-2 border-[#3b1f1c]"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={adminSection === "reels"}
+          onClick={() => {
+            setAdminSection("reels");
+            closeEditor();
+          }}
+          className={`min-h-[44px] px-2 sm:px-3 rounded-xl text-[11px] sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
+            adminSection === "reels"
+              ? "bg-[#B3243F] text-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm"
+              : "text-[#3b1f1c] hover:bg-white/70"
+          }`}
+        >
+          <Film className="w-4 h-4 shrink-0" />
+          <span className="truncate">Vídeos ({featuredReels.length})</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={adminSection === "produtos"}
+          onClick={() => {
+            setAdminSection("produtos");
+            closeEditor();
+          }}
+          className={`min-h-[44px] px-2 sm:px-3 rounded-xl text-[11px] sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
+            adminSection === "produtos"
+              ? "bg-[#B3243F] text-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm"
+              : "text-[#3b1f1c] hover:bg-white/70"
+          }`}
+        >
+          <Pencil className="w-4 h-4 shrink-0" />
+          <span className="truncate">Produtos ({products.length})</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={adminSection === "identidade"}
+          onClick={() => {
+            setAdminSection("identidade");
+            closeEditor();
+          }}
+          className={`min-h-[44px] px-2 sm:px-3 rounded-xl text-[11px] sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
+            adminSection === "identidade"
+              ? "bg-[#B3243F] text-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm"
+              : "text-[#3b1f1c] hover:bg-white/70"
+          }`}
+        >
+          <Palette className="w-4 h-4 shrink-0" />
+          <span className="truncate">Logo & Ícone</span>
+        </button>
+      </div>
+
+      {/* New Product / Highlight Editor */}
+      {isCreatingNew && adminSection !== "identidade" && (
+        <InlineProductEditor
+          draft={draft}
+          onChange={setDraft}
+          onSubmit={handleSaveDraft}
+          onCancel={closeEditor}
+          saving={saving}
+          title={
+            draft.featuredReel
+              ? "Novo vídeo para os Destaques"
+              : "Cadastrar novo doce"
+          }
+        />
+      )}
+
+      {/* SECTION 0: Logo & Ícone do Aplicativo */}
+      {adminSection === "identidade" ? (
+        <BrandIdentityManager
+          brand={brand}
+          sheetsStatus={sheetsStatus}
+          refreshing={refreshing}
+          onUpdateBrand={onUpdateBrand}
+          onRefreshFromSheets={handleRefresh}
+        />
+      ) : adminSection === "reels" ? (
+        <div className="space-y-4">
+          <div className="rounded-2xl border-2 border-[#3b1f1c] bg-white p-3.5 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
+            <div className="text-xs text-[#3b1f1c]/80">
+              <strong className="text-[#3b1f1c] block text-sm">
+                Gerenciar vídeos do carrossel Destaques
+              </strong>
+              Troque o vídeo direto do seu celular ou cole uma URL em qualquer card abaixo.
+            </div>
+
+            {nonFeaturedProducts.length > 0 && (
+              <div className="flex gap-2 shrink-0">
+                <select
+                  value={selectedProductToFeature}
+                  onChange={(e) => setSelectedProductToFeature(e.target.value)}
+                  aria-label="Escolher produto para destacar nos Reels"
+                  className="min-h-[42px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE] px-2.5 text-xs font-bold max-w-[200px]"
+                >
+                  <option value="">Adicionar produto...</option>
+                  {nonFeaturedProducts.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={handlePromoteProductToReels}
+                  disabled={!selectedProductToFeature}
+                  className="min-h-[42px] px-3 rounded-xl bg-[#5A2A45] disabled:opacity-45 text-[#FBF1DE] border-2 border-[#3b1f1c] text-xs font-bold whitespace-nowrap"
+                >
+                  Destacar
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            {featuredReels.map((product) => {
+              if (editingProductId === product.id) {
+                return (
+                  <div key={product.id} className="md:col-span-2">
+                    <InlineProductEditor
+                      draft={draft}
+                      onChange={setDraft}
+                      onSubmit={handleSaveDraft}
+                      onCancel={closeEditor}
+                      saving={saving}
+                      title={`Editando vídeo destaque: ${product.name}`}
+                    />
+                  </div>
+                );
+              }
+
+              return (
+                <ReelVideoAdminCard
+                  key={product.id}
+                  product={product}
+                  onQuickUploadVideo={handleQuickUploadVideo}
+                  onEditFull={openEditForm}
+                  onRemoveFromReels={handleRemoveFromReels}
+                />
+              );
+            })}
+          </div>
+        </div>
+      ) : (
+        /* SECTION 2: Todos os Produtos — Editing opens INLINE right in place! */
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          {products.map((product) => {
+            const isEditingThis = editingProductId === product.id;
+
+            if (isEditingThis) {
+              return (
+                <div key={product.id} className="md:col-span-2">
+                  <InlineProductEditor
+                    draft={draft}
+                    onChange={setDraft}
+                    onSubmit={handleSaveDraft}
+                    onCancel={closeEditor}
+                    saving={saving}
+                    title={`Editando: ${product.name}`}
+                  />
+                </div>
+              );
+            }
+
+            return (
+              <article
+                key={product.id}
+                className={`rounded-2xl border-[2.5px] border-[#3b1f1c] p-3.5 shadow-neubas-sm flex flex-col justify-between gap-3 ${
+                  product.visible ? "bg-white" : "bg-[#FBF1DE]/75 opacity-80"
+                }`}
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-16 h-16 rounded-xl border-2 border-[#3b1f1c] overflow-hidden shrink-0 bg-[#FBF1DE]">
+                    <ProductMedia product={product} />
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-x-1.5 text-[11px] font-medium text-[#5A2A45]">
+                      <span>{product.category}</span>
+                      <span>·</span>
+                      <span>{product.visible ? "Visível" : "Oculto"}</span>
+                      {product.videoUrl && (
+                        <>
+                          <span>·</span>
+                          <span className="font-bold text-[#B3243F]">Com vídeo</span>
+                        </>
+                      )}
+                      {product.featuredReel && (
+                        <>
+                          <span>·</span>
+                          <span className="font-bold text-[#5A2A45]">Reel</span>
+                        </>
+                      )}
+                    </div>
+                    <h3 className="font-display font-extrabold text-sm sm:text-base text-[#3b1f1c] truncate mt-0.5">
+                      {product.name}
+                    </h3>
+                    <p className="font-display font-extrabold text-base text-[#B3243F] tabular-nums">
+                      {formatBRL(product.price)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 pt-2 border-t border-[#3b1f1c]/15">
+                  <button
+                    type="button"
+                    onClick={() => openEditForm(product)}
+                    className="flex-1 min-h-[42px] rounded-xl bg-[#FBF1DE] border-2 border-[#3b1f1c] text-xs font-bold inline-flex items-center justify-center gap-1.5 active-press"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    <span>Editar</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onToggleVisibility(product)}
+                    className="flex-1 min-h-[42px] rounded-xl bg-white border-2 border-[#3b1f1c] text-xs font-bold inline-flex items-center justify-center gap-1.5 active-press"
+                  >
+                    {product.visible ? (
+                      <>
+                        <EyeOff className="w-3.5 h-3.5" />
+                        <span>Ocultar</span>
+                      </>
+                    ) : (
+                      <>
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Mostrar</span>
+                      </>
+                    )}
+                  </button>
+
+                  {confirmDeleteId === product.id ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmDeleteId(null);
+                        onDeleteProduct(product);
+                      }}
+                      className="min-h-[42px] px-3 rounded-xl bg-[#B3243F] text-[#FBF1DE] border-2 border-[#3b1f1c] text-xs font-bold active-press"
+                    >
+                      Confirmar
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(product.id)}
+                      aria-label={`Excluir ${product.name}`}
+                      className="w-10 h-10 rounded-xl bg-white border-2 border-[#3b1f1c] text-[#B3243F] flex items-center justify-center active-press shrink-0"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

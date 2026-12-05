@@ -1,0 +1,738 @@
+import {
+  ArrowLeft,
+  CheckCircle2,
+  ChevronRight,
+  KeyRound,
+  LogOut,
+  Mail,
+  MessageCircle,
+  PackageCheck,
+  RefreshCcw,
+  Send,
+  ShieldCheck,
+  Truck,
+  User,
+} from "lucide-react";
+import { useState } from "react";
+import {
+  buildWhatsAppUrl,
+  formatBRL,
+  FREE_SHIPPING_THRESHOLD,
+  STANDARD_SHIPPING_FEE,
+  verifyStaffCodeWithLimit,
+} from "../config/neubasConfig";
+import {
+  submitContactMessage,
+  submitNewsletterEmail,
+} from "../services/sheetsApi";
+import type {
+  AccountSubPage,
+  CustomerProfile,
+  OrderRecord,
+} from "../types/neubas";
+import { PWAInstallButton } from "./PWAInstallButton";
+
+interface NewsletterCardProps {
+  onToast?: (msg: string) => void;
+}
+
+export function NewsletterCard({ onToast }: NewsletterCardProps) {
+  const [email, setEmail] = useState("");
+  const [sending, setSending] = useState(false);
+  const [done, setDone] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = email.trim();
+    if (!trimmed || !trimmed.includes("@")) return;
+    setSending(true);
+    await submitNewsletterEmail(trimmed);
+    setSending(false);
+    setDone(true);
+    setEmail("");
+    onToast?.("E-mail cadastrado na lista da fornada!");
+  };
+
+  return (
+    <section
+      aria-label="Newsletter Neubas"
+      className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-[#5A2A45] text-[#FBF1DE] p-4 shadow-neubas space-y-3"
+    >
+      <div>
+        <p className="text-xs font-medium text-[#E98A7B]">Clube da Fornada</p>
+        <h3 className="font-display font-extrabold text-xl leading-tight text-[#FBF1DE]">
+          Receba os sabores da semana
+        </h3>
+        <p className="text-xs text-[#FBF1DE]/80 mt-1 leading-relaxed">
+          Avisamos primeiro quando saem cookies sazonais, fornadas extras e edições limitadas.
+        </p>
+      </div>
+
+      {done ? (
+        <div className="rounded-xl bg-[#FBF1DE] text-[#3b1f1c] border-2 border-[#3b1f1c] px-3 py-2.5 flex items-center gap-2 text-xs font-bold">
+          <CheckCircle2 className="w-4 h-4 text-[#B3243F] shrink-0" />
+          <span>Pronto! Você já está na lista da fornada da Neubas.</span>
+        </div>
+      ) : (
+        <form onSubmit={handleSubmit} className="flex gap-2">
+          <input
+            type="email"
+            required
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="seu@email.com"
+            aria-label="Seu e-mail para newsletter"
+            className="flex-1 min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE] px-3 text-sm text-[#3b1f1c] placeholder:text-[#3b1f1c]/50"
+          />
+          <button
+            type="submit"
+            disabled={sending}
+            className="min-h-[44px] px-4 rounded-xl bg-[#F28C28] hover:bg-[#df7d1e] text-[#3b1f1c] border-2 border-[#3b1f1c] shadow-neubas-sm active-press font-display font-extrabold text-sm whitespace-nowrap shrink-0"
+          >
+            {sending ? "..." : "Quero"}
+          </button>
+        </form>
+      )}
+    </section>
+  );
+}
+
+interface AccountAndPagesProps {
+  customer: CustomerProfile | null;
+  orders: OrderRecord[];
+  isStaffAuthenticated: boolean;
+  onSaveCustomer: (profile: CustomerProfile) => void;
+  onLogoutCustomer: () => void;
+  onStaffAuthenticated: () => void;
+  onOpenAdmin: () => void;
+  onLogoutStaff: () => void;
+  onToast: (msg: string) => void;
+}
+
+export function AccountAndPages({
+  customer,
+  orders,
+  isStaffAuthenticated,
+  onSaveCustomer,
+  onLogoutCustomer,
+  onStaffAuthenticated,
+  onOpenAdmin,
+  onLogoutStaff,
+  onToast,
+}: AccountAndPagesProps) {
+  const [subPage, setSubPage] = useState<AccountSubPage>("main");
+  const [editingProfile, setEditingProfile] = useState(!customer);
+  const [profileForm, setProfileForm] = useState<CustomerProfile>(
+    customer ?? {
+      name: "",
+      email: "",
+      whatsapp: "",
+      cep: "",
+      number: "",
+      address: "",
+    }
+  );
+
+  // Staff SHA-256 access form
+  const [showStaffBox, setShowStaffBox] = useState(false);
+  const [staffCode, setStaffCode] = useState("");
+  const [staffError, setStaffError] = useState("");
+  const [verifyingStaff, setVerifyingStaff] = useState(false);
+
+  // Contact form
+  const [contactName, setContactName] = useState(customer?.name ?? "");
+  const [contactInfo, setContactInfo] = useState(customer?.whatsapp || customer?.email || "");
+  const [contactSubject, setContactSubject] = useState("Encomenda especial");
+  const [contactMessage, setContactMessage] = useState("");
+  const [sendingContact, setSendingContact] = useState(false);
+  const [contactSent, setContactSent] = useState(false);
+
+  const handleSaveProfile = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profileForm.name.trim() || !profileForm.email.trim()) return;
+    onSaveCustomer({
+      name: profileForm.name.trim(),
+      email: profileForm.email.trim(),
+      whatsapp: profileForm.whatsapp.trim(),
+      cep: profileForm.cep.trim(),
+      number: profileForm.number.trim(),
+      address: profileForm.address.trim(),
+    });
+    setEditingProfile(false);
+    onToast("Dados salvos para agilizar seu checkout!");
+  };
+
+  const handleVerifyStaff = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setStaffError("");
+    setVerifyingStaff(true);
+    const result = await verifyStaffCodeWithLimit(staffCode);
+    setVerifyingStaff(false);
+
+    if (result.ok) {
+      setStaffCode("");
+      onStaffAuthenticated();
+      onOpenAdmin();
+    } else if (result.lockedSeconds) {
+      setStaffError(
+        `Muitas tentativas. Aguarde ${result.lockedSeconds}s para tentar novamente.`
+      );
+    } else {
+      setStaffError("Código não reconhecido. Confira com a equipe Neubas.");
+    }
+  };
+
+  const handleSendContact = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!contactName.trim() || !contactMessage.trim()) return;
+    setSendingContact(true);
+    await submitContactMessage({
+      name: contactName.trim(),
+      contact: contactInfo.trim(),
+      subject: contactSubject,
+      message: contactMessage.trim(),
+      createdAt: new Date().toISOString(),
+    });
+    setSendingContact(false);
+    setContactSent(true);
+    setContactMessage("");
+    onToast("Mensagem enviada para a cozinha da Neubas!");
+  };
+
+  if (subPage === "entregas") {
+    return (
+      <div className="max-w-3xl mx-auto pb-6 space-y-4">
+        <button
+          type="button"
+          onClick={() => setSubPage("main")}
+          className="min-h-[42px] px-3 rounded-xl bg-white border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center gap-1.5"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>Voltar para Conta</span>
+        </button>
+
+        <header>
+          <p className="text-xs font-medium text-[#5A2A45]">Informações</p>
+          <h2 className="font-display font-extrabold text-2xl text-[#3b1f1c]">
+            Entregas e prazos
+          </h2>
+        </header>
+
+        <div className="space-y-3 text-sm text-[#3b1f1c]/85">
+          <section className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-white p-4 shadow-neubas-sm space-y-1.5">
+            <h3 className="font-display font-extrabold text-base text-[#3b1f1c]">
+              Fornadas frescas todos os dias
+            </h3>
+            <p className="leading-relaxed">
+              Preparamos cookies, bakes, patisserie e saladas de fruta sob demanda. Pedidos confirmados até 13h podem sair na janela da tarde (15h às 19h); após esse horário, agendamos para a próxima fornada.
+            </p>
+          </section>
+
+          <section className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-[#FBF1DE] p-4 shadow-neubas-sm space-y-1.5">
+            <h3 className="font-display font-extrabold text-base text-[#3b1f1c]">
+              Taxas de entrega
+            </h3>
+            <p className="leading-relaxed">
+              Frete padrão de <strong>{formatBRL(STANDARD_SHIPPING_FEE)}</strong>. Pedidos acima de{" "}
+              <strong>{formatBRL(FREE_SHIPPING_THRESHOLD)}</strong> e todas as assinaturas do{" "}
+              <strong>Club Neubas</strong> têm frete grátis.
+            </p>
+          </section>
+
+          <section className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-white p-4 shadow-neubas-sm space-y-1.5">
+            <h3 className="font-display font-extrabold text-base text-[#3b1f1c]">
+              Conservação dos doces
+            </h3>
+            <p className="leading-relaxed">
+              Cookies ficam perfeitos aquecidos por 15 segundos no micro-ondas ou 3 minutos na airfryer. Patisserie com creme e saladas de fruta devem ser mantidos refrigerados e consumidos em até 48 horas.
+            </p>
+          </section>
+        </div>
+      </div>
+    );
+  }
+
+  if (subPage === "trocas") {
+    return (
+      <div className="max-w-3xl mx-auto pb-6 space-y-4">
+        <button
+          type="button"
+          onClick={() => setSubPage("main")}
+          className="min-h-[42px] px-3 rounded-xl bg-white border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center gap-1.5"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>Voltar para Conta</span>
+        </button>
+
+        <header>
+          <p className="text-xs font-medium text-[#5A2A45]">Garantia artesanal</p>
+          <h2 className="font-display font-extrabold text-2xl text-[#3b1f1c]">
+            Trocas e cuidados
+          </h2>
+        </header>
+
+        <div className="space-y-3 text-sm text-[#3b1f1c]/85">
+          <section className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-white p-4 shadow-neubas-sm space-y-2">
+            <h3 className="font-display font-extrabold text-base text-[#3b1f1c]">
+              Chegou algo avariado ou fora do combinado?
+            </h3>
+            <p className="leading-relaxed">
+              Como nossos doces são frescos e perecíveis, não realizamos trocas por mudança de sabor após a entrega. Porém, se qualquer item chegar danificado no transporte ou diferente do pedido, resolvemos imediatamente com reenvio ou reembolso integral.
+            </p>
+            <p className="leading-relaxed">
+              Basta nos chamar em até 24 horas após o recebimento com o código do pedido (ex.: NB12345) e uma foto da embalagem.
+            </p>
+          </section>
+
+          <a
+            href={buildWhatsAppUrl("Olá Neubas! Preciso de ajuda com uma troca ou pedido.")}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full min-h-[48px] px-4 py-3 rounded-2xl bg-[#B3243F] text-[#FBF1DE] border-[2.5px] border-[#3b1f1c] shadow-neubas active-press font-display font-extrabold text-sm flex items-center justify-center gap-2"
+          >
+            <MessageCircle className="w-4 h-4" />
+            <span>Resolver rápido pelo WhatsApp</span>
+          </a>
+        </div>
+      </div>
+    );
+  }
+
+  if (subPage === "contato") {
+    return (
+      <div className="max-w-3xl mx-auto pb-6 space-y-4">
+        <button
+          type="button"
+          onClick={() => {
+            setSubPage("main");
+            setContactSent(false);
+          }}
+          className="min-h-[42px] px-3 rounded-xl bg-white border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center gap-1.5"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>Voltar para Conta</span>
+        </button>
+
+        <header>
+          <p className="text-xs font-medium text-[#5A2A45]">Atendimento Neubas</p>
+          <h2 className="font-display font-extrabold text-2xl text-[#3b1f1c]">
+            Fale com a gente
+          </h2>
+          <p className="text-sm text-[#3b1f1c]/75 mt-1">
+            Dúvidas, festas, lembranças corporativas ou elogios? Mande seu recado aqui.
+          </p>
+        </header>
+
+        {contactSent ? (
+          <div className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-white p-5 text-center shadow-neubas space-y-3">
+            <div className="w-12 h-12 rounded-full bg-[#A9C93A] border-2 border-[#3b1f1c] flex items-center justify-center mx-auto">
+              <CheckCircle2 className="w-6 h-6 text-[#3b1f1c]" />
+            </div>
+            <h3 className="font-display font-extrabold text-lg text-[#3b1f1c]">
+              Mensagem recebida!
+            </h3>
+            <p className="text-xs text-[#3b1f1c]/80 leading-relaxed">
+              Registramos seu recado na nossa planilha de atendimento e responderemos rapidinho.
+            </p>
+            <button
+              type="button"
+              onClick={() => setContactSent(false)}
+              className="min-h-[44px] px-4 rounded-xl bg-[#FBF1DE] border-2 border-[#3b1f1c] text-xs font-bold"
+            >
+              Enviar outra mensagem
+            </button>
+          </div>
+        ) : (
+          <form
+            onSubmit={handleSendContact}
+            className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-white p-4 shadow-neubas space-y-3"
+          >
+            <div>
+              <label className="block text-xs font-bold mb-1">Seu nome</label>
+              <input
+                type="text"
+                required
+                value={contactName}
+                onChange={(e) => setContactName(e.target.value)}
+                placeholder="Como podemos te chamar?"
+                className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/50 px-3 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold mb-1">WhatsApp ou E-mail</label>
+              <input
+                type="text"
+                required
+                value={contactInfo}
+                onChange={(e) => setContactInfo(e.target.value)}
+                placeholder="(27) 99999-9999 ou seu@email.com"
+                className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/50 px-3 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold mb-1">Assunto</label>
+              <select
+                value={contactSubject}
+                onChange={(e) => setContactSubject(e.target.value)}
+                className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/50 px-3 text-sm font-medium"
+              >
+                <option value="Encomenda especial">Encomenda especial / Festas</option>
+                <option value="Club Neubas">Dúvida sobre o Club Neubas</option>
+                <option value="Pedido em andamento">Pedido em andamento</option>
+                <option value="Outro assunto">Outro assunto</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold mb-1">Mensagem</label>
+              <textarea
+                rows={4}
+                required
+                value={contactMessage}
+                onChange={(e) => setContactMessage(e.target.value)}
+                placeholder="Conte para a gente como podemos adoçar o seu dia..."
+                className="w-full rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/50 px-3 py-2.5 text-sm resize-none"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={sendingContact}
+              className="w-full min-h-[48px] px-4 rounded-xl bg-[#B3243F] hover:bg-[#9c1d35] text-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm active-press font-display font-extrabold text-sm flex items-center justify-center gap-2"
+            >
+              <Send className="w-4 h-4" />
+              <span>{sendingContact ? "Enviando..." : "Enviar mensagem"}</span>
+            </button>
+          </form>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="max-w-3xl mx-auto pb-6 space-y-5">
+      <header>
+        <p className="text-xs font-medium text-[#5A2A45]">Seu espaço na Neubas</p>
+        <h2 className="font-display font-extrabold text-[26px] sm:text-3xl leading-tight text-[#3b1f1c]">
+          Minha Conta
+        </h2>
+      </header>
+
+      {/* Client Simple Login / Saved Checkout Data */}
+      <section className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-white p-4 shadow-neubas space-y-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="w-10 h-10 rounded-xl bg-[#FBF1DE] border-2 border-[#3b1f1c] flex items-center justify-center shrink-0">
+              <User className="w-5 h-5 text-[#B3243F]" />
+            </div>
+            <div>
+              <h3 className="font-display font-extrabold text-base text-[#3b1f1c]">
+                {customer ? `Olá, ${customer.name.split(" ")[0]}!` : "Entrar como cliente"}
+              </h3>
+              <p className="text-xs text-[#3b1f1c]/70">
+                {customer
+                  ? customer.email
+                  : "Salve seus dados para preencher o checkout automaticamente"}
+              </p>
+            </div>
+          </div>
+
+          {customer && !editingProfile && (
+            <button
+              type="button"
+              onClick={() => {
+                setProfileForm(customer);
+                setEditingProfile(true);
+              }}
+              className="min-h-[38px] px-3 rounded-xl bg-[#FBF1DE] border-2 border-[#3b1f1c] text-xs font-bold active-press"
+            >
+              Editar
+            </button>
+          )}
+        </div>
+
+        {editingProfile ? (
+          <form onSubmit={handleSaveProfile} className="space-y-2.5 pt-1">
+            <input
+              type="text"
+              required
+              value={profileForm.name}
+              onChange={(e) => setProfileForm({ ...profileForm, name: e.target.value })}
+              placeholder="Nome completo"
+              className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/50 px-3 text-sm"
+            />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <input
+                type="email"
+                required
+                value={profileForm.email}
+                onChange={(e) => setProfileForm({ ...profileForm, email: e.target.value })}
+                placeholder="E-mail"
+                className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/50 px-3 text-sm"
+              />
+              <input
+                type="tel"
+                value={profileForm.whatsapp}
+                onChange={(e) =>
+                  setProfileForm({ ...profileForm, whatsapp: e.target.value })
+                }
+                placeholder="WhatsApp"
+                className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/50 px-3 text-sm"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <input
+                type="text"
+                value={profileForm.cep}
+                onChange={(e) => setProfileForm({ ...profileForm, cep: e.target.value })}
+                placeholder="CEP"
+                className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/50 px-3 text-sm"
+              />
+              <input
+                type="text"
+                value={profileForm.number}
+                onChange={(e) => setProfileForm({ ...profileForm, number: e.target.value })}
+                placeholder="Número / Apto"
+                className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/50 px-3 text-sm"
+              />
+            </div>
+            <input
+              type="text"
+              value={profileForm.address}
+              onChange={(e) => setProfileForm({ ...profileForm, address: e.target.value })}
+              placeholder="Endereço (rua, bairro)"
+              className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/50 px-3 text-sm"
+            />
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="submit"
+                className="flex-1 min-h-[46px] rounded-xl bg-[#B3243F] text-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm active-press font-display font-extrabold text-sm"
+              >
+                Salvar meus dados
+              </button>
+              {customer && (
+                <button
+                  type="button"
+                  onClick={() => setEditingProfile(false)}
+                  className="min-h-[46px] px-4 rounded-xl bg-[#FBF1DE] border-2 border-[#3b1f1c] text-xs font-bold"
+                >
+                  Cancelar
+                </button>
+              )}
+            </div>
+          </form>
+        ) : (
+          customer && (
+            <div className="space-y-2.5">
+              <div className="rounded-xl bg-[#FBF1DE] border border-[#3b1f1c]/20 p-3 text-xs text-[#3b1f1c]/85 space-y-1">
+                {customer.whatsapp && <p>WhatsApp: {customer.whatsapp}</p>}
+                {customer.address && (
+                  <p>
+                    Endereço: {customer.address}
+                    {customer.number ? `, nº ${customer.number}` : ""}
+                    {customer.cep ? ` · CEP ${customer.cep}` : ""}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onLogoutCustomer();
+                  setProfileForm({
+                    name: "",
+                    email: "",
+                    whatsapp: "",
+                    cep: "",
+                    number: "",
+                    address: "",
+                  });
+                  setEditingProfile(true);
+                }}
+                className="text-xs font-bold text-[#B3243F] inline-flex items-center gap-1.5 py-1"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Sair desta conta neste aparelho</span>
+              </button>
+            </div>
+          )
+        )}
+      </section>
+
+      {/* Recent Local Orders */}
+      {orders.length > 0 && (
+        <section className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-[#FBF1DE] p-4 shadow-neubas-sm space-y-2.5">
+          <div className="flex items-center gap-2">
+            <PackageCheck className="w-4 h-4 text-[#B3243F]" />
+            <h3 className="font-display font-extrabold text-base text-[#3b1f1c]">
+              Seus últimos pedidos
+            </h3>
+          </div>
+          <div className="space-y-2">
+            {orders.slice(0, 3).map((ord) => (
+              <div
+                key={ord.code}
+                className="rounded-xl bg-white border-2 border-[#3b1f1c] p-3 flex items-center justify-between gap-2 text-xs"
+              >
+                <div>
+                  <p className="font-display font-extrabold text-sm text-[#3b1f1c] tabular-nums">
+                    {ord.code} · {formatBRL(ord.total)}
+                  </p>
+                  <p className="text-[#3b1f1c]/70 mt-0.5">
+                    {ord.payment} · {new Date(ord.createdAt).toLocaleDateString("pt-BR")}
+                  </p>
+                </div>
+                <a
+                  href={buildWhatsAppUrl(ord.whatsappSummary)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[38px] px-3 rounded-lg bg-[#A9C93A]/40 border-2 border-[#3b1f1c] font-bold text-[#3b1f1c] flex items-center gap-1 whitespace-nowrap"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>WhatsApp</span>
+                </a>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Extra Pages Navigation List */}
+      <section className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-white overflow-hidden shadow-neubas">
+        <button
+          type="button"
+          onClick={() => setSubPage("entregas")}
+          className="w-full min-h-[58px] px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[#FBF1DE]/60 transition-colors border-b-2 border-[#3b1f1c]/15"
+        >
+          <div className="flex items-center gap-3">
+            <Truck className="w-5 h-5 text-[#B3243F] shrink-0" />
+            <div>
+              <div className="font-bold text-sm text-[#3b1f1c]">Entregas e prazos</div>
+              <div className="text-xs text-[#3b1f1c]/70">
+                Horários de fornada, taxas e conservação
+              </div>
+            </div>
+          </div>
+          <ChevronRight className="w-4 h-4 text-[#3b1f1c]/60 shrink-0" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setSubPage("trocas")}
+          className="w-full min-h-[58px] px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[#FBF1DE]/60 transition-colors border-b-2 border-[#3b1f1c]/15"
+        >
+          <div className="flex items-center gap-3">
+            <RefreshCcw className="w-5 h-5 text-[#C98A4B] shrink-0" />
+            <div>
+              <div className="font-bold text-sm text-[#3b1f1c]">Trocas</div>
+              <div className="text-xs text-[#3b1f1c]/70">
+                Política de frescor e suporte em caso de avaria
+              </div>
+            </div>
+          </div>
+          <ChevronRight className="w-4 h-4 text-[#3b1f1c]/60 shrink-0" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setSubPage("contato")}
+          className="w-full min-h-[58px] px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[#FBF1DE]/60 transition-colors"
+        >
+          <div className="flex items-center gap-3">
+            <Mail className="w-5 h-5 text-[#5A2A45] shrink-0" />
+            <div>
+              <div className="font-bold text-sm text-[#3b1f1c]">Fale com a gente</div>
+              <div className="text-xs text-[#3b1f1c]/70">
+                Envie um recado direto para a cozinha Neubas
+              </div>
+            </div>
+          </div>
+          <ChevronRight className="w-4 h-4 text-[#3b1f1c]/60 shrink-0" />
+        </button>
+      </section>
+
+      {/* Install App CTA on Mobile (auto-hides once installed) */}
+      <PWAInstallButton />
+
+      {/* Newsletter */}
+      <NewsletterCard onToast={onToast} />
+
+      {/* Staff Access (SHA-256 -> /#/admin) */}
+      <section className="rounded-2xl border-2 border-[#3b1f1c] bg-[#FBF1DE] p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="w-5 h-5 text-[#5A2A45]" />
+            <div>
+              <h3 className="font-display font-extrabold text-sm text-[#3b1f1c]">
+                Acesso da equipe
+              </h3>
+              <p className="text-[11px] text-[#3b1f1c]/70">
+                Gerenciar cardápio e planilha Neubas
+              </p>
+            </div>
+          </div>
+
+          {!isStaffAuthenticated && (
+            <button
+              type="button"
+              onClick={() => setShowStaffBox((v) => !v)}
+              className="min-h-[40px] px-3 rounded-xl bg-white border-2 border-[#3b1f1c] text-xs font-bold active-press"
+            >
+              {showStaffBox ? "Fechar" : "Entrar"}
+            </button>
+          )}
+        </div>
+
+        {isStaffAuthenticated ? (
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={onOpenAdmin}
+              className="flex-1 min-h-[44px] px-4 rounded-xl bg-[#5A2A45] text-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm active-press font-display font-extrabold text-sm"
+            >
+              Abrir Painel Admin
+            </button>
+            <button
+              type="button"
+              onClick={onLogoutStaff}
+              className="min-h-[44px] px-3 rounded-xl bg-white border-2 border-[#3b1f1c] text-xs font-bold"
+            >
+              Sair
+            </button>
+          </div>
+        ) : (
+          showStaffBox && (
+            <form onSubmit={handleVerifyStaff} className="space-y-2.5 pt-1">
+              <div className="flex gap-2">
+                <div className="relative flex-1">
+                  <KeyRound className="w-4 h-4 text-[#3b1f1c]/55 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="password"
+                    required
+                    value={staffCode}
+                    onChange={(e) => setStaffCode(e.target.value)}
+                    placeholder="Código da equipe"
+                    aria-label="Código de acesso da equipe"
+                    className="w-full min-h-[44px] pl-9 pr-3 rounded-xl border-2 border-[#3b1f1c] bg-white text-sm"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={verifyingStaff}
+                  className="min-h-[44px] px-4 rounded-xl bg-[#5A2A45] text-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold whitespace-nowrap"
+                >
+                  {verifyingStaff ? "..." : "Validar"}
+                </button>
+              </div>
+              {staffError && (
+                <p className="text-xs font-bold text-[#B3243F]">{staffError}</p>
+              )}
+            </form>
+          )
+        )}
+      </section>
+    </div>
+  );
+}
