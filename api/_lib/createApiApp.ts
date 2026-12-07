@@ -1,6 +1,7 @@
 import express, { type Express, type Request, type Response, Router } from "express";
 import {
   checkLoginRateLimit,
+  extractFirebaseUserFromRequest,
   issueAdminToken,
   recordLoginAttempt,
   requireAdmin,
@@ -17,11 +18,17 @@ import {
 } from "./db.ts";
 import {
   ALLOWED_MEDIA_MIMES,
+  completeChunkedMediaUpload,
+  initChunkedMediaUpload,
   isObjectStorageConfigured,
   isValidMediaId,
-  MAX_MEDIA_UPLOAD_BYTES,
-  readMediaAsset,
+  MAX_SINGLE_REQUEST_BYTES,
+  MAX_STREAM_WINDOW_BYTES,
+  normalizeMediaMime,
+  readMediaByteRange,
+  readMediaMetadata,
   saveMediaBuffer,
+  saveMediaChunk,
 } from "./storage.ts";
 
 const VALID_CATEGORIES = new Set([
@@ -194,7 +201,31 @@ function sanitizeStoreConfig(body: Record<string, unknown>) {
   return out;
 }
 
-function sanitizeMediaUrl(raw: unknown): string | null {
+const GOOGLE_MEDIA_RESOLVE_HOSTS = new Set([
+  "photos.app.goo.gl",
+  "photos.google.com",
+  "drive.google.com",
+  "lh3.googleusercontent.com",
+]);
+
+function extractGoogleDriveFileId(rawUrl: string): string | null {
+  const patterns = [
+    /drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]{10,120})/i,
+    /drive\.google\.com\/open\?(?:[^#]*&)?id=([a-zA-Z0-9_-]{10,120})/i,
+    /drive\.google\.com\/uc\?(?:[^#]*&)?id=([a-zA-Z0-9_-]{10,120})/i,
+    /drive\.google\.com\/thumbnail\?(?:[^#]*&)?id=([a-zA-Z0-9_-]{10,120})/i,
+  ];
+  for (const re of patterns) {
+    const m = rawUrl.match(re);
+    if (m?.[1]) return m[1];
+  }
+  return null;
+}
+
+function sanitizeMediaUrl(
+  raw: unknown,
+  kind: "image" | "video" = "image"
+): string | null {
   const trimmed = String(raw ?? "").trim();
   if (!trimmed || trimmed.length > 2048) return null;
 
@@ -216,16 +247,121 @@ function sanitizeMediaUrl(raw: unknown): string | null {
 
   if (parsed.protocol !== "https:") return null;
 
-  const gdriveMatch = trimmed.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i);
-  if (gdriveMatch?.[1]) {
-    return `https://drive.google.com/uc?export=download&id=${gdriveMatch[1]}`;
-  }
-  const gdriveOpen = trimmed.match(/drive\.google\.com\/open\?id=([a-zA-Z0-9_-]+)/i);
-  if (gdriveOpen?.[1]) {
-    return `https://drive.google.com/uc?export=download&id=${gdriveOpen[1]}`;
+  const driveId = extractGoogleDriveFileId(trimmed);
+  if (driveId) {
+    return kind === "video"
+      ? `https://drive.google.com/uc?export=download&id=${driveId}`
+      : `https://lh3.googleusercontent.com/d/${driveId}=w1600`;
   }
 
   return parsed.toString();
+}
+
+function isAllowedGoogleMediaUrl(candidate: URL): boolean {
+  if (candidate.protocol !== "https:") return false;
+  if (candidate.username || candidate.password) return false;
+  if (candidate.port && candidate.port !== "443") return false;
+  return GOOGLE_MEDIA_RESOLVE_HOSTS.has(candidate.hostname.toLowerCase());
+}
+
+async function resolveGooglePhotosShareUrl(rawUrl: string): Promise<string | null> {
+  let currentUrl: URL;
+  try {
+    currentUrl = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  if (!isAllowedGoogleMediaUrl(currentUrl)) return null;
+
+  if (currentUrl.hostname.toLowerCase() === "lh3.googleusercontent.com") {
+    return currentUrl.toString();
+  }
+
+  // Strictly follow up to 3 HTTPS redirects within the Google Photos/Content allowlist only
+  for (let hop = 0; hop < 4; hop++) {
+    if (!isAllowedGoogleMediaUrl(currentUrl)) return null;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    let response: globalThis.Response;
+    try {
+      response = await fetch(currentUrl.toString(), {
+        method: "GET",
+        redirect: "manual",
+        headers: {
+          Accept: "text/html,application/xhtml+xml",
+          "User-Agent": "NeubasCatalogResolver/1.0",
+        },
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get("location");
+      if (!location) return null;
+      let nextUrl: URL;
+      try {
+        nextUrl = new URL(location, currentUrl);
+      } catch {
+        return null;
+      }
+      if (!isAllowedGoogleMediaUrl(nextUrl)) return null;
+      currentUrl = nextUrl;
+      continue;
+    }
+
+    if (!response.ok) return null;
+
+    const reader = response.body?.getReader();
+    let html = "";
+    if (reader) {
+      const decoder = new TextDecoder("utf-8");
+      let totalBytes = 0;
+      const MAX_HTML_BYTES = 512 * 1024;
+      while (totalBytes < MAX_HTML_BYTES) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          totalBytes += value.byteLength;
+          html += decoder.decode(value, { stream: true });
+        }
+      }
+      reader.cancel().catch(() => {});
+    } else {
+      html = (await response.text()).slice(0, 512 * 1024);
+    }
+
+    const ogMatch =
+      html.match(
+        /<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i
+      ) ||
+      html.match(
+        /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i
+      );
+
+    if (!ogMatch?.[1]) return null;
+    const decoded = ogMatch[1].replace(/&amp;/g, "&").trim();
+    let imgUrl: URL;
+    try {
+      imgUrl = new URL(decoded);
+    } catch {
+      return null;
+    }
+    if (
+      imgUrl.protocol !== "https:" ||
+      imgUrl.hostname.toLowerCase() !== "lh3.googleusercontent.com"
+    ) {
+      return null;
+    }
+
+    // Upgrade thumbnail dimensions to crisp 1600px wide for product cards & logos
+    const cleanStr = imgUrl.toString().replace(/=w\d+-h\d+[^"'&\s]*/i, "=w1600");
+    return cleanStr;
+  }
+
+  return null;
 }
 
 function getClientIp(req: Request): string {
@@ -292,8 +428,8 @@ function parseProductInput(body: Record<string, unknown>, idOverride?: string) {
   const description =
     cleanString(body.description, 600) ||
     "Receita artesanal da cozinha Neubas preparada em pequenos lotes.";
-  const imageUrl = sanitizeMediaUrl(body.image);
-  const videoUrl = sanitizeMediaUrl(body.videoUrl);
+  const imageUrl = sanitizeMediaUrl(body.image, "image");
+  const videoUrl = sanitizeMediaUrl(body.videoUrl, "video");
 
   const rawIllustration = cleanString(body.illustration, 40);
   const illustration = VALID_ILLUSTRATIONS.has(rawIllustration)
@@ -433,7 +569,37 @@ export function createApiRouter(): Router {
     }
   });
 
-  // Public media streaming with HTTP Range support (for mobile MP4 video playback)
+  // Public media HEAD metadata check
+  router.head("/media/:id", async (req: Request, res: Response) => {
+    if (!isDatabaseConfigured()) {
+      res.status(404).end();
+      return;
+    }
+    const id = String(req.params.id || "");
+    if (!isValidMediaId(id)) {
+      res.status(400).end();
+      return;
+    }
+    try {
+      const meta = await readMediaMetadata(id);
+      if (!meta) {
+        res.status(404).end();
+        return;
+      }
+      res.setHeader("Content-Type", meta.mimeType);
+      res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Content-Security-Policy", "default-src 'none'");
+      res.setHeader("Accept-Ranges", "bytes");
+      res.setHeader("Content-Length", String(meta.byteSize));
+      res.status(200).end();
+    } catch (err) {
+      console.error("HEAD /api/media/:id failed:", err);
+      res.status(500).end();
+    }
+  });
+
+  // Public media streaming with windowed HTTP Range support (handles unlimited 4K videos smoothly!)
   router.get("/media/:id", async (req: Request, res: Response) => {
     if (!isDatabaseConfigured()) {
       res.status(404).end();
@@ -447,14 +613,14 @@ export function createApiRouter(): Router {
     }
 
     try {
-      const asset = await readMediaAsset(id);
-      if (!asset) {
+      const meta = await readMediaMetadata(id);
+      if (!meta) {
         res.status(404).end();
         return;
       }
 
-      const totalLength = asset.buffer.length;
-      res.setHeader("Content-Type", asset.mimeType);
+      const totalLength = meta.byteSize;
+      res.setHeader("Content-Type", meta.mimeType);
       res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
       res.setHeader("X-Content-Type-Options", "nosniff");
       res.setHeader("Content-Security-Policy", "default-src 'none'");
@@ -464,26 +630,65 @@ export function createApiRouter(): Router {
       if (rangeHeader && rangeHeader.startsWith("bytes=")) {
         const [startStr, endStr] = rangeHeader.slice("bytes=".length).split("-");
         const start = startStr ? Number.parseInt(startStr, 10) : 0;
-        const end = endStr ? Number.parseInt(endStr, 10) : totalLength - 1;
+        const requestedEnd = endStr
+          ? Math.min(Number.parseInt(endStr, 10), totalLength - 1)
+          : totalLength - 1;
 
         if (
-          Number.isFinite(start) &&
-          Number.isFinite(end) &&
-          start >= 0 &&
-          end < totalLength &&
-          start <= end
+          !Number.isFinite(start) ||
+          !Number.isFinite(requestedEnd) ||
+          start < 0 ||
+          start >= totalLength ||
+          start > requestedEnd
         ) {
-          const chunk = asset.buffer.subarray(start, end + 1);
-          res.status(206);
-          res.setHeader("Content-Range", `bytes ${start}-${end}/${totalLength}`);
-          res.setHeader("Content-Length", String(chunk.length));
-          res.end(chunk);
+          res.setHeader("Content-Range", `bytes */${totalLength}`);
+          res.status(416).end();
           return;
         }
+
+        // Cap each 206 window to <= 2.5 MB so heavy 4K videos stream safely on Vercel serverless
+        const clampedEnd = Math.min(
+          requestedEnd,
+          start + MAX_STREAM_WINDOW_BYTES - 1
+        );
+        const chunk = await readMediaByteRange(meta, start, clampedEnd);
+        if (!chunk || chunk.length === 0) {
+          res.status(404).end();
+          return;
+        }
+        const actualEnd = start + chunk.length - 1;
+        res.status(206);
+        res.setHeader("Content-Range", `bytes ${start}-${actualEnd}/${totalLength}`);
+        res.setHeader("Content-Length", String(chunk.length));
+        res.end(chunk);
+        return;
       }
 
-      res.setHeader("Content-Length", String(totalLength));
-      res.status(200).end(asset.buffer);
+      // No Range header: if file fits in one window, return 200; otherwise return first 206 window
+      if (totalLength <= MAX_STREAM_WINDOW_BYTES) {
+        const full = await readMediaByteRange(meta, 0, totalLength - 1);
+        if (!full) {
+          res.status(404).end();
+          return;
+        }
+        res.setHeader("Content-Length", String(full.length));
+        res.status(200).end(full);
+        return;
+      }
+
+      const firstEnd = Math.min(totalLength - 1, MAX_STREAM_WINDOW_BYTES - 1);
+      const firstChunk = await readMediaByteRange(meta, 0, firstEnd);
+      if (!firstChunk || firstChunk.length === 0) {
+        res.status(404).end();
+        return;
+      }
+      res.status(206);
+      res.setHeader(
+        "Content-Range",
+        `bytes 0-${firstChunk.length - 1}/${totalLength}`
+      );
+      res.setHeader("Content-Length", String(firstChunk.length));
+      res.end(firstChunk);
     } catch (err) {
       console.error("GET /api/media/:id failed:", err);
       res.status(500).end();
@@ -522,21 +727,20 @@ export function createApiRouter(): Router {
     res.json({ ok: true, token: session.token, expiresAt: session.expiresAt });
   });
 
-  // Admin: Upload image/video directly to Neon Object Storage or Neon Postgres
+  // Admin: Single-shot upload for small photos/videos (<= 3 MB) to Neon
   router.post(
     "/admin/media",
     requireAdmin,
-    express.raw({ type: () => true, limit: "4200kb" }),
+    express.raw({ type: () => true, limit: "3200kb" }),
     async (req: Request, res: Response) => {
       if (!isDatabaseConfigured()) {
         res.status(503).json({ error: "Banco Neon não configurado neste ambiente." });
         return;
       }
 
-      const contentTypeHeader = String(req.headers["content-type"] || "")
-        .split(";")[0]
-        .trim()
-        .toLowerCase();
+      const contentTypeHeader = normalizeMediaMime(
+        String(req.headers["content-type"] || "")
+      );
 
       if (!ALLOWED_MEDIA_MIMES.has(contentTypeHeader)) {
         res.status(400).json({
@@ -551,10 +755,9 @@ export function createApiRouter(): Router {
         res.status(400).json({ error: "Arquivo vazio." });
         return;
       }
-      if (buffer.length > MAX_MEDIA_UPLOAD_BYTES) {
+      if (buffer.length > MAX_SINGLE_REQUEST_BYTES) {
         res.status(413).json({
-          error:
-            "Arquivo maior que 4 MB. Para vídeos maiores, use um link público (Google Drive ou URL .mp4).",
+          error: "Arquivo maior que 3 MB; envie em partes usando /api/admin/media/init.",
         });
         return;
       }
@@ -571,6 +774,172 @@ export function createApiRouter(): Router {
               : "Não foi possível salvar a mídia no banco Neon.",
         });
       }
+    }
+  );
+
+  // Admin: Start chunked upload for unlimited-size 4K videos & photos into Neon
+  router.post(
+    "/admin/media/init",
+    requireAdmin,
+    express.json({ limit: "8kb" }),
+    async (req: Request, res: Response) => {
+      if (!isDatabaseConfigured()) {
+        res.status(503).json({ error: "Banco Neon não configurado neste ambiente." });
+        return;
+      }
+
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const mimeType = cleanString(body.mimeType, 80);
+      const byteSize = Number(body.byteSize);
+      const chunkSize = Number(body.chunkSize);
+      const totalChunks = Number(body.totalChunks);
+
+      try {
+        const created = await initChunkedMediaUpload({
+          mimeType,
+          byteSize,
+          chunkSize,
+          totalChunks,
+        });
+        res.status(201).json(created);
+      } catch (err) {
+        res.status(400).json({
+          error:
+            err instanceof Error
+              ? err.message
+              : "Não foi possível iniciar o envio para o Neon.",
+        });
+      }
+    }
+  );
+
+  // Admin: Upload a single chunk (<= 3 MB) of a large 4K video/photo to Neon
+  router.post(
+    "/admin/media/:id/chunk/:index",
+    requireAdmin,
+    express.raw({ type: () => true, limit: "3200kb" }),
+    async (req: Request, res: Response) => {
+      if (!isDatabaseConfigured()) {
+        res.status(503).json({ error: "Banco Neon não configurado neste ambiente." });
+        return;
+      }
+
+      const mediaId = String(req.params.id || "");
+      const chunkIndex = Number.parseInt(String(req.params.index || ""), 10);
+      const buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+
+      try {
+        await saveMediaChunk(mediaId, chunkIndex, buffer);
+        res.status(200).json({ ok: true, index: chunkIndex });
+      } catch (err) {
+        console.error("POST /api/admin/media/:id/chunk/:index failed:", err);
+        res.status(400).json({
+          error:
+            err instanceof Error
+              ? err.message
+              : "Falha ao salvar uma parte do arquivo no Neon.",
+        });
+      }
+    }
+  );
+
+  // Admin: Finalize chunked upload in Neon and mark ready for public streaming
+  router.post(
+    "/admin/media/:id/complete",
+    requireAdmin,
+    async (req: Request, res: Response) => {
+      if (!isDatabaseConfigured()) {
+        res.status(503).json({ error: "Banco Neon não configurado neste ambiente." });
+        return;
+      }
+
+      const mediaId = String(req.params.id || "");
+      try {
+        const finalized = await completeChunkedMediaUpload(mediaId);
+        res.status(201).json(finalized);
+      } catch (err) {
+        console.error("POST /api/admin/media/:id/complete failed:", err);
+        res.status(400).json({
+          error:
+            err instanceof Error
+              ? err.message
+              : "Falha ao finalizar o envio da mídia no Neon.",
+        });
+      }
+    }
+  );
+
+  // Admin: SSRF-safe resolver for Google Photos & Google Drive share links
+  router.post(
+    "/admin/resolve-media-link",
+    requireAdmin,
+    express.json({ limit: "8kb" }),
+    async (req: Request, res: Response) => {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const rawUrl = cleanString(body.url, 2048);
+      const kind: "image" | "video" = body.kind === "video" ? "video" : "image";
+
+      if (!rawUrl) {
+        res.status(400).json({ error: "Cole um link HTTPS válido." });
+        return;
+      }
+
+      let parsed: URL;
+      try {
+        parsed = new URL(rawUrl);
+      } catch {
+        res.status(400).json({ error: "Link inválido. Use um endereço https://." });
+        return;
+      }
+
+      if (parsed.protocol !== "https:") {
+        res.status(400).json({ error: "Apenas links seguros (https://) são permitidos." });
+        return;
+      }
+
+      const host = parsed.hostname.toLowerCase();
+
+      // Google Drive links normalize directly without outbound fetch
+      const driveId = extractGoogleDriveFileId(rawUrl);
+      if (driveId) {
+        const directUrl =
+          kind === "video"
+            ? `https://drive.google.com/uc?export=download&id=${driveId}`
+            : `https://lh3.googleusercontent.com/d/${driveId}=w1600`;
+        res.json({ ok: true, url: directUrl, provider: "google-drive" });
+        return;
+      }
+
+      // Google Photos share links resolve server-side (allowlisted hosts only)
+      if (host === "photos.app.goo.gl" || host === "photos.google.com") {
+        if (kind === "video") {
+          res.status(400).json({
+            error:
+              "Links de vídeo do Google Fotos expiram rápido. Envie o vídeo direto do celular (sem limite de tamanho!) ou use um link do Google Drive.",
+          });
+          return;
+        }
+        try {
+          const directPhoto = await resolveGooglePhotosShareUrl(rawUrl);
+          if (!directPhoto) {
+            res.status(400).json({
+              error:
+                "Não foi possível extrair a foto deste link do Google Fotos. Confira se o link está compartilhado como público.",
+            });
+            return;
+          }
+          res.json({ ok: true, url: directPhoto, provider: "google-photos" });
+          return;
+        } catch (err) {
+          console.error("Google Photos link resolution failed:", err);
+          res.status(502).json({
+            error: "Não foi possível abrir o link do Google Fotos agora. Tente novamente.",
+          });
+          return;
+        }
+      }
+
+      res.json({ ok: true, url: parsed.toString(), provider: "direct" });
     }
   );
 
@@ -786,8 +1155,10 @@ export function createApiRouter(): Router {
       }
 
       const body = (req.body ?? {}) as Record<string, unknown>;
-      const logoUrl = body.logoUrl ? sanitizeMediaUrl(body.logoUrl) : null;
-      const appIconUrl = body.appIconUrl ? sanitizeMediaUrl(body.appIconUrl) : null;
+      const logoUrl = body.logoUrl ? sanitizeMediaUrl(body.logoUrl, "image") : null;
+      const appIconUrl = body.appIconUrl
+        ? sanitizeMediaUrl(body.appIconUrl, "image")
+        : null;
       const brandName = cleanString(body.brandName, 80) || null;
       const rawHandle = cleanString(body.infinitePayHandle, 50);
       const infinitePayHandle = rawHandle
@@ -864,13 +1235,205 @@ export function createApiRouter(): Router {
     }
   );
 
-  // Public: Save order record to Neon Postgres
+  // Authenticated Customer (Firebase Google Sign-In): Load saved profile from Neon
+  router.get("/me/profile", async (req: Request, res: Response) => {
+    const fbUser = await extractFirebaseUserFromRequest(req);
+    if (!fbUser) {
+      res.status(401).json({ error: "Faça login com o Google para acessar seu perfil." });
+      return;
+    }
+    if (!isDatabaseConfigured()) {
+      res.status(503).json({ error: "Banco Neon não configurado." });
+      return;
+    }
+
+    try {
+      await ensureSchema();
+      const pool = getPool();
+      const result = await pool.query<{
+        name: string;
+        email: string;
+        whatsapp: string;
+        cep: string;
+        number: string;
+        address: string;
+      }>(
+        `
+        SELECT name, email, whatsapp, cep, number, address
+        FROM customer_profiles
+        WHERE firebase_uid = $1
+        LIMIT 1
+        `,
+        [fbUser.uid]
+      );
+      const row = result.rows[0];
+      res.json({
+        profile: row
+          ? {
+              name: row.name,
+              email: row.email || fbUser.email,
+              whatsapp: row.whatsapp,
+              cep: row.cep,
+              number: row.number,
+              address: row.address,
+            }
+          : null,
+      });
+    } catch (err) {
+      console.error("GET /api/me/profile failed:", err);
+      res.status(500).json({ error: "Não foi possível carregar seu perfil." });
+    }
+  });
+
+  // Authenticated Customer (Firebase Google Sign-In): Save profile in Neon
+  router.put(
+    "/me/profile",
+    express.json({ limit: "16kb" }),
+    async (req: Request, res: Response) => {
+      const fbUser = await extractFirebaseUserFromRequest(req);
+      if (!fbUser) {
+        res.status(401).json({ error: "Faça login com o Google para salvar seu perfil." });
+        return;
+      }
+      if (!isDatabaseConfigured()) {
+        res.status(503).json({ error: "Banco Neon não configurado." });
+        return;
+      }
+
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const profile = {
+        name: cleanString(body.name, 120) || fbUser.displayName || "",
+        email: cleanString(body.email, 160) || fbUser.email,
+        whatsapp: cleanString(body.whatsapp, 40),
+        cep: cleanString(body.cep, 20),
+        number: cleanString(body.number, 20),
+        address: cleanString(body.address, 300),
+      };
+
+      try {
+        await ensureSchema();
+        const pool = getPool();
+        await pool.query(
+          `
+          INSERT INTO customer_profiles (
+            firebase_uid, name, email, whatsapp, cep, number, address, updated_at
+          )
+          VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+          ON CONFLICT (firebase_uid) DO UPDATE SET
+            name = EXCLUDED.name,
+            email = EXCLUDED.email,
+            whatsapp = EXCLUDED.whatsapp,
+            cep = EXCLUDED.cep,
+            number = EXCLUDED.number,
+            address = EXCLUDED.address,
+            updated_at = now()
+          `,
+          [
+            fbUser.uid,
+            profile.name,
+            profile.email,
+            profile.whatsapp,
+            profile.cep,
+            profile.number,
+            profile.address,
+          ]
+        );
+        res.json({ ok: true, profile });
+      } catch (err) {
+        console.error("PUT /api/me/profile failed:", err);
+        res.status(500).json({ error: "Não foi possível salvar seu perfil no Neon." });
+      }
+    }
+  );
+
+  // Authenticated Customer (Firebase Google Sign-In): Load customer's own orders from Neon
+  router.get("/me/orders", async (req: Request, res: Response) => {
+    const fbUser = await extractFirebaseUserFromRequest(req);
+    if (!fbUser) {
+      res.status(401).json({ error: "Faça login com o Google para ver seus pedidos." });
+      return;
+    }
+    if (!isDatabaseConfigured()) {
+      res.status(503).json({ error: "Banco Neon não configurado." });
+      return;
+    }
+
+    try {
+      await ensureSchema();
+      const pool = getPool();
+      const result = await pool.query<{
+        code: string;
+        customer_name: string;
+        customer_email: string;
+        customer_whatsapp: string;
+        customer_cep: string;
+        customer_number: string;
+        customer_address: string;
+        payment: string;
+        subtotal: string | number;
+        shipping: string | number;
+        total: string | number;
+        delivery_zone: string | null;
+        delivery_method: string | null;
+        payment_url: string | null;
+        whatsapp_summary: string;
+        items_json: unknown;
+        created_at: Date;
+      }>(
+        `
+        SELECT code, customer_name, customer_email, customer_whatsapp,
+               customer_cep, customer_number, customer_address,
+               payment, subtotal, shipping, total, delivery_zone, delivery_method,
+               payment_url, whatsapp_summary, items_json, created_at
+        FROM orders
+        WHERE firebase_uid = $1
+        ORDER BY created_at DESC
+        LIMIT 25
+        `,
+        [fbUser.uid]
+      );
+
+      const orders = result.rows.map((r) => ({
+        code: r.code,
+        createdAt:
+          r.created_at instanceof Date
+            ? r.created_at.toISOString()
+            : String(r.created_at),
+        customer: {
+          name: r.customer_name,
+          email: r.customer_email,
+          whatsapp: r.customer_whatsapp,
+          cep: r.customer_cep,
+          number: r.customer_number,
+          address: r.customer_address,
+        },
+        payment: r.payment,
+        subtotal: Number(r.subtotal),
+        shipping: Number(r.shipping),
+        total: Number(r.total),
+        deliveryZone: r.delivery_zone || undefined,
+        deliveryMethod: r.delivery_method || undefined,
+        paymentUrl: r.payment_url || undefined,
+        whatsappSummary: r.whatsapp_summary,
+        items: Array.isArray(r.items_json) ? r.items_json : [],
+        syncedToSheets: true,
+      }));
+
+      res.json({ orders });
+    } catch (err) {
+      console.error("GET /api/me/orders failed:", err);
+      res.status(500).json({ error: "Não foi possível carregar seus pedidos." });
+    }
+  });
+
+  // Public (optionally Firebase-authenticated): Save order record to Neon Postgres
   router.post("/orders", express.json({ limit: "64kb" }), async (req: Request, res: Response) => {
     if (!isDatabaseConfigured()) {
       res.status(503).json({ ok: false, configured: false });
       return;
     }
 
+    const fbUser = await extractFirebaseUserFromRequest(req);
     const body = (req.body ?? {}) as Record<string, unknown>;
     const code = cleanString(body.code, 32);
     const customer = (body.customer ?? {}) as Record<string, unknown>;
@@ -894,16 +1457,17 @@ export function createApiRouter(): Router {
       await pool.query(
         `
         INSERT INTO orders (
-          code, customer_name, customer_email, customer_whatsapp,
+          code, firebase_uid, customer_name, customer_email, customer_whatsapp,
           customer_cep, customer_number, customer_address,
           payment, subtotal, shipping, total, delivery_zone, delivery_method,
           whatsapp_summary, items_json
         )
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
         ON CONFLICT (code) DO NOTHING
         `,
         [
           code,
+          fbUser?.uid ?? null,
           customerName,
           cleanString(customer.email, 160),
           cleanString(customer.whatsapp, 40),

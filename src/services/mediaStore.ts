@@ -20,10 +20,8 @@ const ALLOWED_VIDEO_MIMES = new Set([
   "video/x-m4v",
 ]);
 
-const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB
-const MAX_VIDEO_BYTES = 60 * 1024 * 1024; // 60 MB
-
 const objectUrlCache = new Map<string, string>();
+const inFlightResolutions = new Map<string, Promise<string | undefined>>();
 
 function openMediaDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -43,16 +41,56 @@ export function isIdbMediaUrl(url?: string): boolean {
   return Boolean(url && url.startsWith(IDB_PREFIX));
 }
 
+export function isNeonMediaUrl(url?: string): boolean {
+  return Boolean(url && /^\/api\/media\/[0-9a-f-]{36}$/i.test(url));
+}
+
+export function isStoredMediaUrl(url?: string): boolean {
+  return isIdbMediaUrl(url) || isNeonMediaUrl(url);
+}
+
+export function isGooglePhotosShareUrl(url?: string): boolean {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url.trim());
+    const host = parsed.hostname.toLowerCase();
+    return (
+      parsed.protocol === "https:" &&
+      (host === "photos.app.goo.gl" || host === "photos.google.com")
+    );
+  } catch {
+    return false;
+  }
+}
+
+function extractGoogleDriveFileId(rawUrl: string): string | null {
+  const patterns = [
+    /drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]{10,120})/i,
+    /drive\.google\.com\/open\?(?:[^#]*&)?id=([a-zA-Z0-9_-]{10,120})/i,
+    /drive\.google\.com\/uc\?(?:[^#]*&)?id=([a-zA-Z0-9_-]{10,120})/i,
+    /drive\.google\.com\/thumbnail\?(?:[^#]*&)?id=([a-zA-Z0-9_-]{10,120})/i,
+  ];
+  for (const re of patterns) {
+    const m = rawUrl.match(re);
+    if (m?.[1]) return m[1];
+  }
+  return null;
+}
+
 /**
  * Validates and normalizes external media URLs, strictly blocking unsafe schemes
  * (javascript:, vbscript:, data:text/html, data:image/svg+xml, file:, etc.).
+ * Converts Google Drive links into direct image/video URLs automatically.
  */
-export function normalizeExternalMediaUrl(raw?: string): string | undefined {
+export function normalizeExternalMediaUrl(
+  raw?: string,
+  kind: "image" | "video" = "image"
+): string | undefined {
   const trimmed = raw?.trim();
   if (!trimmed) return undefined;
 
   // Allow safe first-party Neon media URLs
-  if (/^\/api\/media\/[0-9a-f-]{36}$/i.test(trimmed)) {
+  if (isNeonMediaUrl(trimmed)) {
     return trimmed;
   }
 
@@ -72,40 +110,67 @@ export function normalizeExternalMediaUrl(raw?: string): string | undefined {
     return undefined;
   }
 
-  const gdriveMatch = trimmed.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i);
-  if (gdriveMatch?.[1]) {
-    return `https://drive.google.com/uc?export=download&id=${gdriveMatch[1]}`;
-  }
-  const gdriveOpen = trimmed.match(/drive\.google\.com\/open\?id=([a-zA-Z0-9_-]+)/i);
-  if (gdriveOpen?.[1]) {
-    return `https://drive.google.com/uc?export=download&id=${gdriveOpen[1]}`;
+  const driveId = extractGoogleDriveFileId(trimmed);
+  if (driveId) {
+    return kind === "video"
+      ? `https://drive.google.com/uc?export=download&id=${driveId}`
+      : `https://lh3.googleusercontent.com/d/${driveId}=w1600`;
   }
 
   return parsed.toString();
 }
 
+export function inferMediaMimeType(
+  file: File,
+  expectedKind: "image" | "video"
+): string {
+  const raw = (file.type || "").toLowerCase().trim();
+  if (raw === "image/jpg") return "image/jpeg";
+  if (raw && (ALLOWED_IMAGE_MIMES.has(raw) || ALLOWED_VIDEO_MIMES.has(raw))) {
+    return raw;
+  }
+
+  const name = file.name.toLowerCase();
+  if (expectedKind === "image") {
+    if (name.endsWith(".png")) return "image/png";
+    if (name.endsWith(".webp")) return "image/webp";
+    if (name.endsWith(".gif")) return "image/gif";
+    if (name.endsWith(".avif")) return "image/avif";
+    if (name.endsWith(".jpg") || name.endsWith(".jpeg")) return "image/jpeg";
+    return raw || "image/jpeg";
+  }
+
+  if (name.endsWith(".webm")) return "video/webm";
+  if (name.endsWith(".mov")) return "video/quicktime";
+  if (name.endsWith(".m4v")) return "video/x-m4v";
+  if (name.endsWith(".mp4")) return "video/mp4";
+  return raw || "video/mp4";
+}
+
+/**
+ * Validates file format (no arbitrary size limit — 4K videos and full-resolution photos are uploaded in chunks to Neon!).
+ */
 export function validateMediaFile(
   file: File,
   expectedKind: "image" | "video"
 ): string | null {
-  const mime = (file.type || "").toLowerCase();
+  if (file.size <= 0) {
+    return "Arquivo vazio. Selecione outra foto ou vídeo.";
+  }
+
+  const mime = inferMediaMimeType(file, expectedKind);
 
   if (expectedKind === "image") {
-    if (!ALLOWED_IMAGE_MIMES.has(mime)) {
+    const hasImageExt = /\.(png|jpe?g|webp|gif|avif)$/i.test(file.name);
+    if (!ALLOWED_IMAGE_MIMES.has(mime) && !hasImageExt) {
       return "Use uma imagem PNG, JPG, WebP ou GIF (arquivos SVG/HTML não são permitidos).";
-    }
-    if (file.size > MAX_IMAGE_BYTES) {
-      return "A imagem ultrapassa o limite de 10 MB.";
     }
     return null;
   }
 
   const hasVideoExt = /\.(mp4|webm|mov|m4v)$/i.test(file.name);
-  if (!ALLOWED_VIDEO_MIMES.has(mime) && !(mime === "" && hasVideoExt)) {
+  if (!ALLOWED_VIDEO_MIMES.has(mime) && !hasVideoExt) {
     return "Use um vídeo nos formatos MP4, MOV ou WebM.";
-  }
-  if (file.size > MAX_VIDEO_BYTES) {
-    return "O vídeo ultrapassa o limite de 60 MB.";
   }
   return null;
 }
@@ -135,30 +200,50 @@ export async function saveLocalMediaFile(
   return key;
 }
 
-export async function resolveMediaUrl(url?: string): Promise<string | undefined> {
+async function readIdbBlob(key: string): Promise<Blob | undefined> {
+  try {
+    const db = await openMediaDb();
+    return await new Promise<Blob | undefined>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, "readonly");
+      const req = tx.objectStore(STORE_NAME).get(key);
+      req.onsuccess = () => resolve(req.result as Blob | undefined);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+export async function resolveMediaUrl(
+  url?: string,
+  kind: "image" | "video" = "image"
+): Promise<string | undefined> {
   if (!url) return undefined;
+
   if (!isIdbMediaUrl(url)) {
-    return normalizeExternalMediaUrl(url);
+    return normalizeExternalMediaUrl(url, kind);
   }
 
   const cached = objectUrlCache.get(url);
   if (cached) return cached;
 
-  const id = url.slice(IDB_PREFIX.length);
-  try {
-    const db = await openMediaDb();
-    const blob = await new Promise<Blob | undefined>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, "readonly");
-      const req = tx.objectStore(STORE_NAME).get(id);
-      req.onsuccess = () => resolve(req.result as Blob | undefined);
-      req.onerror = () => reject(req.error);
-    });
+  const existingPromise = inFlightResolutions.get(url);
+  if (existingPromise) return existingPromise;
+
+  const resolver = (async (): Promise<string | undefined> => {
+    const id = url.slice(IDB_PREFIX.length);
+    const blob = await readIdbBlob(id);
     if (!blob) return undefined;
     const blobUrl = URL.createObjectURL(blob);
     objectUrlCache.set(url, blobUrl);
     return blobUrl;
-  } catch {
-    return undefined;
+  })();
+
+  inFlightResolutions.set(url, resolver);
+  try {
+    return await resolver;
+  } finally {
+    inFlightResolutions.delete(url);
   }
 }
 
@@ -183,11 +268,16 @@ export async function deleteLocalMedia(url?: string): Promise<void> {
   }
 }
 
-export function useResolvedMedia(url?: string): string | undefined {
+export function useResolvedMedia(
+  url?: string,
+  kind: "image" | "video" = "image"
+): string | undefined {
   const [resolved, setResolved] = useState<string | undefined>(() => {
     if (!url) return undefined;
-    if (isIdbMediaUrl(url)) return objectUrlCache.get(url);
-    return normalizeExternalMediaUrl(url);
+    if (isIdbMediaUrl(url)) {
+      return objectUrlCache.get(url);
+    }
+    return normalizeExternalMediaUrl(url, kind);
   });
 
   useEffect(() => {
@@ -197,7 +287,7 @@ export function useResolvedMedia(url?: string): string | undefined {
       return;
     }
     if (!isIdbMediaUrl(url)) {
-      setResolved(normalizeExternalMediaUrl(url));
+      setResolved(normalizeExternalMediaUrl(url, kind));
       return;
     }
     const cached = objectUrlCache.get(url);
@@ -205,13 +295,13 @@ export function useResolvedMedia(url?: string): string | undefined {
       setResolved(cached);
       return;
     }
-    resolveMediaUrl(url).then((nextUrl) => {
+    resolveMediaUrl(url, kind).then((nextUrl) => {
       if (active) setResolved(nextUrl);
     });
     return () => {
       active = false;
     };
-  }, [url]);
+  }, [url, kind]);
 
   return resolved;
 }

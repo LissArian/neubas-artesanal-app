@@ -1,13 +1,24 @@
+import { auth } from "../firebase";
 import { verifyStaffCodeWithLimit } from "../config/neubasConfig";
 import type {
   BrandSettings,
   ContactMessagePayload,
+  CustomerProfile,
   OrderRecord,
   Product,
 } from "../types/neubas";
-import { saveLocalMediaFile, validateMediaFile } from "./mediaStore";
+import {
+  inferMediaMimeType,
+  isGooglePhotosShareUrl,
+  normalizeExternalMediaUrl,
+  saveLocalMediaFile,
+  validateMediaFile,
+} from "./mediaStore";
 
-const MAX_CLOUD_UPLOAD_BYTES = 4 * 1024 * 1024; // 4 MB (Vercel serverless safe limit)
+// Each HTTP request chunk stays safely under Vercel's 4.5 MB serverless limit.
+// Total file size has NO limit — 4K videos upload cleanly in chunks straight into Neon!
+const SINGLE_SHOT_MAX_BYTES = 2.5 * 1024 * 1024;
+const CHUNK_SIZE_BYTES = 2.5 * 1024 * 1024;
 
 // Admin Bearer token kept strictly in JS memory (never persisted to web storage)
 let adminBearerToken: string | null = null;
@@ -18,6 +29,20 @@ export function getAdminBearerToken(): string | null {
 
 export function clearAdminBearerToken(): void {
   adminBearerToken = null;
+}
+
+async function getFirebaseIdToken(): Promise<string | null> {
+  if (!auth.currentUser?.emailVerified) return null;
+  try {
+    return await auth.currentUser.getIdToken();
+  } catch {
+    return null;
+  }
+}
+
+async function resolveAdminBearerToken(): Promise<string | null> {
+  if (adminBearerToken) return adminBearerToken;
+  return getFirebaseIdToken();
 }
 
 export async function loginAdminSession(
@@ -98,10 +123,10 @@ export async function fetchNeonBootstrap(): Promise<NeonBootstrapResult | null> 
 }
 
 async function compressImageIfNeeded(file: File): Promise<Blob> {
-  if (!file.type.startsWith("image/") || file.type === "image/gif") {
+  if (file.type === "image/gif") {
     return file;
   }
-  if (file.size <= 1.2 * 1024 * 1024) {
+  if (file.size <= 650 * 1024) {
     return file;
   }
 
@@ -110,7 +135,7 @@ async function compressImageIfNeeded(file: File): Promise<Blob> {
     const objectUrl = URL.createObjectURL(file);
     img.onload = () => {
       URL.revokeObjectURL(objectUrl);
-      const maxDim = 1400;
+      const maxDim = 1600;
       const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
       const width = Math.max(1, Math.round(img.width * scale));
       const height = Math.max(1, Math.round(img.height * scale));
@@ -125,13 +150,24 @@ async function compressImageIfNeeded(file: File): Promise<Blob> {
       }
       ctx.drawImage(img, 0, 0, width, height);
 
-      const targetMime =
-        file.type === "image/png" ? "image/png" : "image/webp";
+      const isPng =
+        file.type === "image/png" || file.name.toLowerCase().endsWith(".png");
+      const targetMime = isPng ? "image/png" : "image/webp";
       canvas.toBlob(
         (blob) => {
           if (blob && blob.size < file.size) {
             resolve(blob);
           } else {
+            if (isPng && file.size > 2 * 1024 * 1024) {
+              canvas.toBlob(
+                (webpBlob) => {
+                  resolve(webpBlob && webpBlob.size < file.size ? webpBlob : file);
+                },
+                "image/webp",
+                0.88
+              );
+              return;
+            }
             resolve(file);
           }
         },
@@ -147,9 +183,108 @@ async function compressImageIfNeeded(file: File): Promise<Blob> {
   });
 }
 
+async function uploadChunkedToNeon(
+  blob: Blob,
+  mimeType: string,
+  bearerToken: string,
+  onProgress?: (percent: number) => void
+): Promise<{ url: string; cloud: true }> {
+  const totalChunks = Math.ceil(blob.size / CHUNK_SIZE_BYTES);
+  onProgress?.(2);
+
+  const initRes = await fetch("/api/admin/media/init", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${bearerToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      mimeType,
+      byteSize: blob.size,
+      chunkSize: CHUNK_SIZE_BYTES,
+      totalChunks,
+    }),
+  });
+
+  if (initRes.status === 503) {
+    throw new Error("NEON_UNCONFIGURED");
+  }
+  if (!initRes.ok) {
+    const err = (await initRes.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error || "Não foi possível iniciar o envio para o banco Neon.");
+  }
+
+  const { id } = (await initRes.json()) as { id: string };
+
+  for (let i = 0; i < totalChunks; i++) {
+    const start = i * CHUNK_SIZE_BYTES;
+    const end = Math.min(blob.size, start + CHUNK_SIZE_BYTES);
+    const slice = blob.slice(start, end);
+
+    let lastErr = "Falha ao enviar parte do arquivo.";
+    let sent = false;
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const chunkRes = await fetch(
+          `/api/admin/media/${encodeURIComponent(id)}/chunk/${i}`,
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${bearerToken}`,
+              "Content-Type": "application/octet-stream",
+            },
+            body: slice,
+          }
+        );
+
+        if (chunkRes.ok) {
+          sent = true;
+          break;
+        }
+        const err = (await chunkRes.json().catch(() => ({}))) as { error?: string };
+        lastErr = err.error || `Erro HTTP ${chunkRes.status} na parte ${i + 1}.`;
+      } catch {
+        lastErr = "Conexão instável durante o envio. Tentando novamente...";
+      }
+    }
+
+    if (!sent) {
+      throw new Error(lastErr);
+    }
+
+    const percent = Math.min(96, Math.round(((i + 1) / totalChunks) * 94) + 2);
+    onProgress?.(percent);
+  }
+
+  const completeRes = await fetch(
+    `/api/admin/media/${encodeURIComponent(id)}/complete`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${bearerToken}`,
+      },
+    }
+  );
+
+  if (!completeRes.ok) {
+    const err = (await completeRes.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error || "Não foi possível finalizar o envio no Neon.");
+  }
+
+  const completed = (await completeRes.json()) as { url: string };
+  onProgress?.(100);
+  return { url: completed.url, cloud: true };
+}
+
+/**
+ * Uploads any photo or 4K video directly into Neon Postgres (with chunked uploads & NO size limit!).
+ * Falls back to local IndexedDB preview only if the Neon database is not configured in this environment.
+ */
 export async function uploadMediaAsset(
   file: File,
-  kind: "image" | "video"
+  kind: "image" | "video",
+  onProgress?: (percent: number) => void
 ): Promise<{ url: string; cloud: boolean }> {
   const validationError = validateMediaFile(file, kind);
   if (validationError) {
@@ -157,52 +292,122 @@ export async function uploadMediaAsset(
   }
 
   const uploadBlob = kind === "image" ? await compressImageIfNeeded(file) : file;
-  const mimeType = (uploadBlob.type || file.type || (kind === "video" ? "video/mp4" : "image/png")).toLowerCase();
+  const rawMime = uploadBlob.type || inferMediaMimeType(file, kind);
+  const mimeType = (rawMime === "image/jpg" ? "image/jpeg" : rawMime).toLowerCase();
 
-  if (adminBearerToken) {
-    if (uploadBlob.size > MAX_CLOUD_UPLOAD_BYTES) {
-      const sizeMb = (uploadBlob.size / (1024 * 1024)).toFixed(1);
-      throw new Error(
-        kind === "video"
-          ? `Este vídeo tem ${sizeMb} MB (limite de envio direto: 4 MB). Comprima para até 4 MB ou suba no Google Drive (público) e cole o link aqui para aparecer em todos os celulares.`
-          : `Esta imagem tem ${sizeMb} MB (limite: 4 MB). Tente uma imagem menor.`
-      );
+  const bearerToken = await resolveAdminBearerToken();
+  if (!bearerToken) {
+    throw new Error(
+      "Sessão de administradora não encontrada. Entre com sua conta Google ou código da equipe."
+    );
+  }
+
+  try {
+    if (uploadBlob.size <= SINGLE_SHOT_MAX_BYTES) {
+      onProgress?.(25);
+      const res = await fetch("/api/admin/media", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${bearerToken}`,
+          "Content-Type": mimeType,
+        },
+        body: uploadBlob,
+      });
+
+      if (res.ok) {
+        const data = (await res.json()) as { url: string };
+        onProgress?.(100);
+        return { url: data.url, cloud: true };
+      }
+
+      if (res.status !== 503) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(err.error || "Falha ao salvar a mídia no banco Neon.");
+      }
+    } else {
+      return await uploadChunkedToNeon(uploadBlob, mimeType, bearerToken, onProgress);
     }
-
-    const res = await fetch("/api/admin/media", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${adminBearerToken}`,
-        "Content-Type": mimeType,
-      },
-      body: uploadBlob,
-    });
-
-    if (res.ok) {
-      const data = (await res.json()) as { url: string };
-      return { url: data.url, cloud: true };
-    }
-
-    if (res.status === 401) {
-      throw new Error("Sua sessão da equipe expirou. Saia e entre novamente no painel.");
-    }
-
-    // If database is not configured (e.g. local preview without DATABASE_URL), fall back to local IndexedDB
-    if (res.status !== 503) {
-      const errData = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new Error(errData.error || "Não foi possível enviar o arquivo para o servidor.");
+  } catch (err) {
+    if (err instanceof Error && err.message !== "NEON_UNCONFIGURED") {
+      throw err;
     }
   }
 
+  // Only reached when Neon DATABASE_URL is not configured in a local preview sandbox
   const idbUri = await saveLocalMediaFile(file, kind);
+  onProgress?.(100);
   return { url: idbUri, cloud: false };
+}
+
+/**
+ * Resolves Google Photos share links (photos.app.goo.gl / photos.google.com) and
+ * Google Drive links into clean direct HTTPS URLs for photos and videos.
+ */
+export async function resolveExternalMediaLink(
+  rawUrl: string,
+  kind: "image" | "video"
+): Promise<{ ok: boolean; url?: string; error?: string }> {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return { ok: false, error: "Cole um link HTTPS válido." };
+  }
+
+  // Only call server resolver when needed for Google Photos share links
+  if (isGooglePhotosShareUrl(trimmed)) {
+    const bearerToken = await resolveAdminBearerToken();
+    if (!bearerToken) {
+      return {
+        ok: false,
+        error: "Entre como administradora para converter links do Google Fotos.",
+      };
+    }
+    try {
+      const res = await fetch("/api/admin/resolve-media-link", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${bearerToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ url: trimmed, kind }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        url?: string;
+        error?: string;
+      };
+      if (res.ok && data.ok && data.url) {
+        return { ok: true, url: data.url };
+      }
+      return {
+        ok: false,
+        error:
+          data.error ||
+          "Não foi possível converter este link do Google Fotos. Confira se o compartilhamento está público.",
+      };
+    } catch {
+      return {
+        ok: false,
+        error: "Sem conexão com o servidor para abrir o link do Google Fotos.",
+      };
+    }
+  }
+
+  const normalized = normalizeExternalMediaUrl(trimmed, kind);
+  if (!normalized) {
+    return {
+      ok: false,
+      error: "Link inválido. Use um endereço seguro começando com https://.",
+    };
+  }
+  return { ok: true, url: normalized };
 }
 
 export async function saveProductToNeon(
   operation: "create" | "update" | "delete",
   product: Product
 ): Promise<{ synced: boolean; unconfigured?: boolean; error?: string }> {
-  if (!adminBearerToken) {
+  const bearerToken = await resolveAdminBearerToken();
+  if (!bearerToken) {
     return { synced: false, error: "Sessão da equipe não autenticada." };
   }
 
@@ -217,7 +422,7 @@ export async function saveProductToNeon(
     const res = await fetch(endpoint, {
       method,
       headers: {
-        Authorization: `Bearer ${adminBearerToken}`,
+        Authorization: `Bearer ${bearerToken}`,
         ...(operation !== "delete" ? { "Content-Type": "application/json" } : {}),
       },
       ...(operation !== "delete" ? { body: JSON.stringify(product) } : {}),
@@ -242,7 +447,8 @@ export async function saveProductToNeon(
 export async function saveBrandToNeon(
   brand: BrandSettings
 ): Promise<{ synced: boolean; unconfigured?: boolean; error?: string }> {
-  if (!adminBearerToken) {
+  const bearerToken = await resolveAdminBearerToken();
+  if (!bearerToken) {
     return { synced: false, error: "Sessão da equipe não autenticada." };
   }
 
@@ -250,7 +456,7 @@ export async function saveBrandToNeon(
     const res = await fetch("/api/admin/brand", {
       method: "PUT",
       headers: {
-        Authorization: `Bearer ${adminBearerToken}`,
+        Authorization: `Bearer ${bearerToken}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify(brand),
@@ -265,18 +471,72 @@ export async function saveBrandToNeon(
     const errData = (await res.json().catch(() => ({}))) as { error?: string };
     return {
       synced: false,
-      error: errData.error || "Falha ao salvar logo e ícone no banco Neon.",
+      error: errData.error || "Falha ao salvar configurações no banco Neon.",
     };
   } catch {
     return { synced: false, error: "Sem conexão com o servidor Neon." };
   }
 }
 
+export async function fetchMyNeonProfile(): Promise<CustomerProfile | null> {
+  const idToken = await getFirebaseIdToken();
+  if (!idToken) return null;
+  try {
+    const res = await fetch("/api/me/profile", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { profile?: CustomerProfile | null };
+    return data.profile ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveMyNeonProfile(profile: CustomerProfile): Promise<boolean> {
+  const idToken = await getFirebaseIdToken();
+  if (!idToken) return false;
+  try {
+    const res = await fetch("/api/me/profile", {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(profile),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchMyNeonOrders(): Promise<OrderRecord[]> {
+  const idToken = await getFirebaseIdToken();
+  if (!idToken) return [];
+  try {
+    const res = await fetch("/api/me/orders", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { orders?: OrderRecord[] };
+    return Array.isArray(data.orders) ? data.orders : [];
+  } catch {
+    return [];
+  }
+}
+
 export async function postOrderToNeon(order: OrderRecord): Promise<boolean> {
   try {
+    const idToken = await getFirebaseIdToken();
     const res = await fetch("/api/orders", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+      },
       body: JSON.stringify(order),
     });
     return res.ok;
@@ -346,7 +606,8 @@ export async function createInfinitePayCheckoutLink(
   } catch {
     return {
       ok: false,
-      error: "Sem conexão com o servidor de pagamento. Tente novamente ou finalize pelo WhatsApp.",
+      error:
+        "Sem conexão com o servidor de pagamento. Tente novamente ou finalize pelo WhatsApp.",
     };
   }
 }

@@ -23,11 +23,18 @@ import { formatBRL } from "../config/neubasConfig";
 import { CATEGORY_DISPLAY_LABELS } from "../data/initialProducts";
 import {
   deleteLocalMedia,
+  isGooglePhotosShareUrl,
   isIdbMediaUrl,
+  isNeonMediaUrl,
+  isStoredMediaUrl,
   normalizeExternalMediaUrl,
   useResolvedMedia,
 } from "../services/mediaStore";
-import { loginAdminSession, uploadMediaAsset } from "../services/neonApi";
+import {
+  loginAdminSession,
+  resolveExternalMediaLink,
+  uploadMediaAsset,
+} from "../services/neonApi";
 import type {
   BrandSettings,
   IllustrationKey,
@@ -60,10 +67,13 @@ const ACCENT_OPTIONS = [
 
 interface AdminPanelProps {
   isAuthenticated: boolean;
+  isFirebaseAdmin?: boolean;
+  firebaseUserEmail?: string;
   products: Product[];
   brand: BrandSettings;
   sheetsStatus: { source: "neon" | "sheets" | "local"; count: number };
   onAuthenticated: () => void;
+  onGoogleSignIn?: () => Promise<void>;
   onExitAdmin: () => void;
   onCreateProduct: (product: Product) => Promise<void>;
   onUpdateProduct: (product: Product) => Promise<void>;
@@ -148,10 +158,12 @@ function InlineProductEditor({
   const videoInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const [uploadingField, setUploadingField] = useState<"video" | "image" | null>(null);
+  const [uploadPercent, setUploadPercent] = useState(0);
+  const [resolvingField, setResolvingField] = useState<"video" | "image" | null>(null);
   const [uploadError, setUploadError] = useState("");
 
-  const previewVideoUrl = useResolvedMedia(draft.videoUrl);
-  const previewImageUrl = useResolvedMedia(draft.image);
+  const previewVideoUrl = useResolvedMedia(draft.videoUrl, "video");
+  const previewImageUrl = useResolvedMedia(draft.image, "image");
 
   useEffect(() => {
     formRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -166,9 +178,12 @@ function InlineProductEditor({
     if (!file) return;
 
     setUploadError("");
+    setUploadPercent(0);
     setUploadingField(kind);
     try {
-      const uploaded = await uploadMediaAsset(file, kind);
+      const uploaded = await uploadMediaAsset(file, kind, (pct) => {
+        setUploadPercent(pct);
+      });
       if (kind === "video") {
         onChange({
           ...draft,
@@ -185,10 +200,29 @@ function InlineProductEditor({
       setUploadError(
         err instanceof Error
           ? err.message
-          : "Não foi possível salvar este arquivo. Tente um arquivo menor."
+          : "Não foi possível salvar este arquivo no banco Neon."
       );
     } finally {
       setUploadingField(null);
+      setUploadPercent(0);
+    }
+  };
+
+  const handleResolvePastedLink = async (kind: "video" | "image", raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed || !isGooglePhotosShareUrl(trimmed)) return;
+    setUploadError("");
+    setResolvingField(kind);
+    const resolved = await resolveExternalMediaLink(trimmed, kind);
+    setResolvingField(null);
+    if (resolved.ok && resolved.url) {
+      if (kind === "video") {
+        onChange({ ...draft, videoUrl: resolved.url, featuredReel: true });
+      } else {
+        onChange({ ...draft, image: resolved.url });
+      }
+    } else if (resolved.error) {
+      setUploadError(resolved.error);
     }
   };
 
@@ -383,14 +417,14 @@ function InlineProductEditor({
             <Upload className="w-4 h-4" />
             <span>
               {uploadingField === "video"
-                ? "Carregando vídeo..."
-                : "Subir vídeo do celular"}
+                ? `Enviando vídeo ao Neon (${uploadPercent}%)...`
+                : "Subir vídeo do celular (4K / sem limite)"}
             </span>
           </button>
 
           <input
             type="url"
-            value={isIdbMediaUrl(draft.videoUrl) ? "" : draft.videoUrl}
+            value={isStoredMediaUrl(draft.videoUrl) ? "" : draft.videoUrl}
             onChange={(e) =>
               onChange({
                 ...draft,
@@ -398,14 +432,31 @@ function InlineProductEditor({
                 featuredReel: e.target.value.trim() ? true : draft.featuredReel,
               })
             }
+            onBlur={(e) => void handleResolvePastedLink("video", e.target.value)}
             placeholder={
-              isIdbMediaUrl(draft.videoUrl)
-                ? "Vídeo do celular carregado (ou cole um link .mp4)"
-                : "Ou cole URL .mp4 / link do Google Drive"
+              isNeonMediaUrl(draft.videoUrl)
+                ? "Vídeo salvo no banco Neon (ou cole um link do Google Drive / .mp4)"
+                : isIdbMediaUrl(draft.videoUrl)
+                ? "Vídeo salvo neste aparelho (ou cole um link do Google Drive / .mp4)"
+                : "Ou cole link do Google Drive ou URL .mp4"
             }
             className="flex-1 min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-white px-3 text-xs sm:text-sm"
           />
         </div>
+
+        {uploadingField === "video" && (
+          <div className="space-y-1">
+            <div className="h-2 w-full rounded-full bg-[#3b1f1c]/15 overflow-hidden">
+              <div
+                className="h-full bg-[#1E5631] transition-all duration-200"
+                style={{ width: `${Math.max(4, uploadPercent)}%` }}
+              />
+            </div>
+            <p className="text-[11px] font-medium text-[#3b1f1c]/75">
+              Enviando em partes para o banco Neon... mantenha esta aba aberta até concluir.
+            </p>
+          </div>
+        )}
 
         {previewVideoUrl && (
           <div className="flex items-center gap-3 pt-1">
@@ -418,8 +469,10 @@ function InlineProductEditor({
               className="w-20 aspect-[9/13] rounded-xl border-2 border-[#3b1f1c] object-cover bg-[#3b1f1c] shrink-0"
             />
             <p className="text-[11px] text-[#3b1f1c]/80 leading-snug">
-              {isIdbMediaUrl(draft.videoUrl)
-                ? "Vídeo enviado do seu aparelho pronto para tocar nos Reels! Para exibir para outros celulares via planilha, você também pode colar um link público (.mp4 ou Drive)."
+              {isNeonMediaUrl(draft.videoUrl)
+                ? "Vídeo salvo no banco Neon! Aparecerá em todos os celulares assim que você salvar o produto."
+                : isIdbMediaUrl(draft.videoUrl)
+                ? "Prévia local neste aparelho (Neon não configurado neste ambiente)."
                 : "Prévia do vídeo pronta para tocar no painel de Reels."}
             </p>
           </div>
@@ -448,7 +501,7 @@ function InlineProductEditor({
           <input
             ref={imageInputRef}
             type="file"
-            accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+            accept="image/*"
             onChange={(e) => handleFileUpload("image", e)}
             className="hidden"
           />
@@ -461,23 +514,32 @@ function InlineProductEditor({
             <Upload className="w-4 h-4" />
             <span>
               {uploadingField === "image"
-                ? "Carregando foto..."
+                ? `Enviando foto ao Neon (${uploadPercent}%)...`
                 : "Subir foto do celular"}
             </span>
           </button>
 
           <input
             type="url"
-            value={isIdbMediaUrl(draft.image) ? "" : draft.image}
+            value={isStoredMediaUrl(draft.image) ? "" : draft.image}
             onChange={(e) => onChange({ ...draft, image: e.target.value })}
+            onBlur={(e) => void handleResolvePastedLink("image", e.target.value)}
             placeholder={
-              isIdbMediaUrl(draft.image)
-                ? "Foto do celular carregada (ou cole uma URL)"
-                : "Ou cole URL da imagem (https://...)"
+              isNeonMediaUrl(draft.image)
+                ? "Foto salva no banco Neon (ou cole link do Google Drive / Fotos)"
+                : isIdbMediaUrl(draft.image)
+                ? "Foto salva neste aparelho (ou cole link do Google Drive / Fotos)"
+                : "Ou cole link do Google Drive, Google Fotos ou URL https://"
             }
             className="flex-1 min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-white px-3 text-xs sm:text-sm"
           />
         </div>
+
+        {resolvingField === "image" && (
+          <p className="text-[11px] font-bold text-[#1E5631]">
+            Convertendo link do Google Fotos...
+          </p>
+        )}
 
         {previewImageUrl && (
           <div className="flex items-center gap-3 pt-1">
@@ -488,8 +550,10 @@ function InlineProductEditor({
               className="w-16 h-16 rounded-xl border-2 border-[#3b1f1c] object-cover bg-[#FBF1DE] shrink-0"
             />
             <p className="text-[11px] text-[#3b1f1c]/80 leading-snug">
-              {isIdbMediaUrl(draft.image)
-                ? "Foto do celular salva neste aparelho."
+              {isNeonMediaUrl(draft.image)
+                ? "Foto salva no banco Neon! Aparecerá em todos os dispositivos ao salvar."
+                : isIdbMediaUrl(draft.image)
+                ? "Prévia local neste aparelho."
                 : "Prévia da foto do cardápio."}
             </p>
           </div>
@@ -547,7 +611,11 @@ function InlineProductEditor({
 
 interface ReelVideoAdminCardProps {
   product: Product;
-  onQuickUploadVideo: (product: Product, file: File) => Promise<void>;
+  onQuickUploadVideo: (
+    product: Product,
+    file: File,
+    onProgress?: (pct: number) => void
+  ) => Promise<void>;
   onEditFull: (product: Product) => void;
   onRemoveFromReels: (product: Product) => Promise<void>;
 }
@@ -559,9 +627,10 @@ function ReelVideoAdminCard({
   onRemoveFromReels,
 }: ReelVideoAdminCardProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const resolvedVideo = useResolvedMedia(product.videoUrl);
-  const resolvedImage = useResolvedMedia(product.image);
+  const resolvedVideo = useResolvedMedia(product.videoUrl, "video");
+  const resolvedImage = useResolvedMedia(product.image, "image");
   const [uploading, setUploading] = useState(false);
+  const [uploadPercent, setUploadPercent] = useState(0);
   const [cardError, setCardError] = useState("");
 
   const handlePickVideo = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -569,15 +638,17 @@ function ReelVideoAdminCard({
     e.target.value = "";
     if (!file) return;
     setCardError("");
+    setUploadPercent(0);
     setUploading(true);
     try {
-      await onQuickUploadVideo(product, file);
+      await onQuickUploadVideo(product, file, (pct) => setUploadPercent(pct));
     } catch (err) {
       setCardError(
         err instanceof Error ? err.message : "Não foi possível salvar este vídeo."
       );
     } finally {
       setUploading(false);
+      setUploadPercent(0);
     }
   };
 
@@ -612,8 +683,10 @@ function ReelVideoAdminCard({
           </p>
           <p className="text-[11px] text-[#3b1f1c]/70 truncate">
             {product.videoUrl
-              ? isIdbMediaUrl(product.videoUrl)
-                ? "Arquivo enviado do celular"
+              ? isNeonMediaUrl(product.videoUrl)
+                ? "Vídeo salvo no banco Neon"
+                : isIdbMediaUrl(product.videoUrl)
+                ? "Arquivo salvo localmente"
                 : product.videoUrl
               : "Sem vídeo — toque abaixo para subir"}
           </p>
@@ -635,7 +708,9 @@ function ReelVideoAdminCard({
           className="flex-1 min-h-[42px] px-3 rounded-xl bg-[#B3243F] text-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
         >
           <Upload className="w-3.5 h-3.5" />
-          <span>{uploading ? "Salvando..." : "Subir vídeo"}</span>
+          <span>
+            {uploading ? `Enviando (${uploadPercent}%)...` : "Subir vídeo"}
+          </span>
         </button>
 
         <button
@@ -668,26 +743,32 @@ function ReelVideoAdminCard({
 interface BrandIdentityManagerProps {
   brand: BrandSettings;
   sheetsStatus: { source: "neon" | "sheets" | "local"; count: number };
+  isFirebaseAdmin?: boolean;
+  firebaseUserEmail?: string;
   refreshing: boolean;
   onUpdateBrand: (next: BrandSettings) => Promise<void>;
+  onGoogleSignIn?: () => Promise<void>;
   onRefreshFromSheets: () => Promise<void>;
 }
 
 function BrandIdentityManager({
   brand,
   sheetsStatus,
+  isFirebaseAdmin,
+  firebaseUserEmail,
   refreshing,
   onUpdateBrand,
+  onGoogleSignIn,
   onRefreshFromSheets,
 }: BrandIdentityManagerProps) {
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const iconInputRef = useRef<HTMLInputElement | null>(null);
 
   const [logoUrlInput, setLogoUrlInput] = useState(
-    isIdbMediaUrl(brand.logoUrl) ? "" : brand.logoUrl ?? ""
+    isStoredMediaUrl(brand.logoUrl) ? "" : brand.logoUrl ?? ""
   );
   const [iconUrlInput, setIconUrlInput] = useState(
-    isIdbMediaUrl(brand.appIconUrl) ? "" : brand.appIconUrl ?? ""
+    isStoredMediaUrl(brand.appIconUrl) ? "" : brand.appIconUrl ?? ""
   );
   const [infinitePayInput, setInfinitePayInput] = useState(
     brand.infinitePayHandle ?? ""
@@ -759,13 +840,16 @@ function BrandIdentityManager({
     setBrandError("");
     const raw = (kind === "logo" ? logoUrlInput : iconUrlInput).trim();
     if (!raw) {
-      setBrandError("Cole um link HTTPS válido (PNG, JPG ou WebP).");
+      setBrandError("Cole um link HTTPS válido (Google Drive, Google Fotos ou URL direta).");
       return;
     }
-    const safeUrl = normalizeExternalMediaUrl(raw);
-    if (!safeUrl) {
+    setUploading(kind);
+    const resolved = await resolveExternalMediaLink(raw, "image");
+    setUploading(null);
+    if (!resolved.ok || !resolved.url) {
       setBrandError(
-        "Link inválido. Use um endereço seguro começando com https:// (ex.: PNG, JPG ou WebP)."
+        resolved.error ||
+          "Link inválido. Use um endereço seguro começando com https:// (Google Drive, Google Fotos ou imagem direta)."
       );
       return;
     }
@@ -774,9 +858,11 @@ function BrandIdentityManager({
       await deleteLocalMedia(previous);
     }
     if (kind === "logo") {
-      await onUpdateBrand({ ...brand, logoUrl: safeUrl });
+      setLogoUrlInput(resolved.url);
+      await onUpdateBrand({ ...brand, logoUrl: resolved.url });
     } else {
-      await onUpdateBrand({ ...brand, appIconUrl: safeUrl });
+      setIconUrlInput(resolved.url);
+      await onUpdateBrand({ ...brand, appIconUrl: resolved.url });
     }
   };
 
@@ -854,7 +940,7 @@ function BrandIdentityManager({
           <input
             ref={logoInputRef}
             type="file"
-            accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+            accept="image/*"
             onChange={(e) => handleUploadBrandAsset("logo", e)}
             className="hidden"
           />
@@ -876,9 +962,11 @@ function BrandIdentityManager({
               value={logoUrlInput}
               onChange={(e) => setLogoUrlInput(e.target.value)}
               placeholder={
-                isIdbMediaUrl(brand.logoUrl)
-                  ? "Logo salva do celular (ou cole link HTTPS)"
-                  : "Ou cole URL da logo (https://...)"
+                isNeonMediaUrl(brand.logoUrl)
+                  ? "Logo salva no banco Neon (ou cole link do Google Drive / Fotos)"
+                  : isIdbMediaUrl(brand.logoUrl)
+                  ? "Logo salva localmente (ou cole link do Google Drive / Fotos)"
+                  : "Ou cole link do Google Drive, Google Fotos ou URL"
               }
               className="flex-1 min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FAF7F7] px-3 text-xs sm:text-sm"
             />
@@ -955,7 +1043,7 @@ function BrandIdentityManager({
           <input
             ref={iconInputRef}
             type="file"
-            accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+            accept="image/*"
             onChange={(e) => handleUploadBrandAsset("icon", e)}
             className="hidden"
           />
@@ -977,9 +1065,11 @@ function BrandIdentityManager({
               value={iconUrlInput}
               onChange={(e) => setIconUrlInput(e.target.value)}
               placeholder={
-                isIdbMediaUrl(brand.appIconUrl)
-                  ? "Ícone salvo do celular (ou cole link HTTPS)"
-                  : "Ou cole URL do ícone (https://...)"
+                isNeonMediaUrl(brand.appIconUrl)
+                  ? "Ícone salvo no banco Neon (ou cole link do Google Drive / Fotos)"
+                  : isIdbMediaUrl(brand.appIconUrl)
+                  ? "Ícone salvo localmente (ou cole link do Google Drive / Fotos)"
+                  : "Ou cole link do Google Drive, Google Fotos ou URL"
               }
               className="flex-1 min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FAF7F7] px-3 text-xs sm:text-sm"
             />
@@ -1034,41 +1124,55 @@ function BrandIdentityManager({
       {/* 3.5. Frete para Pinheiros - ES, Correios & Decoração de Natal */}
       <ShippingAndThemeManager brand={brand} onUpdateBrand={onUpdateBrand} />
 
-      {/* 4. Status da Sincronização na Nuvem (Neon / Planilha) */}
-      <section className="rounded-2xl border-2 border-[#3b1f1c] bg-white p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-        <div className="flex items-start gap-2.5">
-          {sheetsStatus.source === "neon" || sheetsStatus.source === "sheets" ? (
-            <CheckCircle2 className="w-5 h-5 text-[#5b7514] shrink-0 mt-0.5" />
-          ) : (
-            <WifiOff className="w-5 h-5 text-[#B3243F] shrink-0 mt-0.5" />
-          )}
-          <div className="text-xs text-[#3b1f1c]/85 space-y-0.5">
-            <p className="font-bold text-sm text-[#3b1f1c]">
-              {sheetsStatus.source === "neon"
-                ? `Banco Neon conectado (${sheetsStatus.count} produtos)`
-                : sheetsStatus.source === "sheets"
-                ? `Planilha Google conectada (${sheetsStatus.count} produtos)`
-                : `Modo local ativo (${sheetsStatus.count} produtos)`}
-            </p>
-            <p>
-              {sheetsStatus.source === "neon"
-                ? "Tudo o que você edita aqui (produtos, preços, vídeos, logo e ícone) salva no Neon e sincroniza entre computador e celular."
-                : sheetsStatus.source === "sheets"
-                ? "Lendo cardápio da planilha. Publique na Vercel com o Neon conectado para sincronizar edições e uploads entre dispositivos."
-                : "Sem conexão com o banco na nuvem neste ambiente; usando cópia local até conectar ao Neon."}
-            </p>
+      {/* 4. Status do Banco Neon & Login Google */}
+      <section className="rounded-2xl border-2 border-[#3b1f1c] bg-white p-4 space-y-3">
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            {sheetsStatus.source === "neon" || sheetsStatus.source === "sheets" ? (
+              <CheckCircle2 className="w-5 h-5 text-[#1E5631] shrink-0 mt-0.5" />
+            ) : (
+              <WifiOff className="w-5 h-5 text-[#B3243F] shrink-0 mt-0.5" />
+            )}
+            <div className="text-xs text-[#3b1f1c]/85 space-y-0.5">
+              <p className="font-bold text-sm text-[#3b1f1c]">
+                {sheetsStatus.source === "neon"
+                  ? `Banco Neon conectado (${sheetsStatus.count} produtos)`
+                  : sheetsStatus.source === "sheets"
+                  ? `Planilha Google conectada (${sheetsStatus.count} produtos)`
+                  : `Modo local ativo (${sheetsStatus.count} produtos)`}
+              </p>
+              <p>
+                {sheetsStatus.source === "neon"
+                  ? isFirebaseAdmin
+                    ? `Conectada com Google (${firebaseUserEmail}). Todas as fotos, vídeos 4K, produtos e configurações salvam direto no banco Neon para celular e computador.`
+                    : "Todas as fotos, vídeos 4K, produtos e configurações salvam direto no banco Neon para celular e computador."
+                  : "No site publicado na Vercel com Neon conectado, todas as fotos, vídeos 4K e alterações sincronizam automaticamente em todos os aparelhos."}
+              </p>
+            </div>
           </div>
+
+          <button
+            type="button"
+            onClick={onRefreshFromSheets}
+            disabled={refreshing}
+            className="min-h-[42px] px-3.5 rounded-xl bg-white border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
+            <span>Sincronizar agora</span>
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={onRefreshFromSheets}
-          disabled={refreshing}
-          className="min-h-[42px] px-3.5 rounded-xl bg-white border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
-          <span>Sincronizar agora</span>
-        </button>
+        {!isFirebaseAdmin && onGoogleSignIn && (
+          <div className="flex flex-wrap gap-2 pt-1 border-t border-[#3b1f1c]/15">
+            <button
+              type="button"
+              onClick={onGoogleSignIn}
+              className="min-h-[42px] px-4 rounded-xl bg-[#1E5631] hover:bg-[#174627] text-white font-display font-extrabold text-xs shadow-neubas-sm active-press"
+            >
+              Entrar com conta Google de administradora
+            </button>
+          </div>
+        )}
       </section>
     </div>
   );
@@ -1076,10 +1180,13 @@ function BrandIdentityManager({
 
 export function AdminPanel({
   isAuthenticated,
+  isFirebaseAdmin,
+  firebaseUserEmail,
   products,
   brand,
   sheetsStatus,
   onAuthenticated,
+  onGoogleSignIn,
   onExitAdmin,
   onCreateProduct,
   onUpdateProduct,
@@ -1143,6 +1250,21 @@ export function AdminPanel({
               Digite o código da equipe para editar vídeos dos destaques, criar, editar, ocultar ou excluir itens do cardápio.
             </p>
           </div>
+
+          {onGoogleSignIn && (
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={onGoogleSignIn}
+                className="w-full min-h-[48px] rounded-xl bg-[#1E5631] hover:bg-[#174627] text-white shadow-neubas-sm active-press font-display font-extrabold text-sm"
+              >
+                Entrar com conta Google (Admin)
+              </button>
+              <p className="text-[11px] text-center text-[#3b1f1c]/65">
+                ou acesse com o código da equipe abaixo
+              </p>
+            </div>
+          )}
 
           <form onSubmit={handleAuth} className="space-y-3">
             <div className="relative">
@@ -1226,10 +1348,27 @@ export function AdminPanel({
     const existing = draft.id ? products.find((p) => p.id === draft.id) : undefined;
     const rawImage = draft.image.trim();
     const rawVideo = draft.videoUrl.trim();
-    const safeImage =
-      rawImage && (isIdbMediaUrl(rawImage) ? rawImage : normalizeExternalMediaUrl(rawImage));
-    const safeVideo =
-      rawVideo && (isIdbMediaUrl(rawVideo) ? rawVideo : normalizeExternalMediaUrl(rawVideo));
+
+    let safeImage: string | undefined;
+    if (rawImage) {
+      if (isIdbMediaUrl(rawImage)) {
+        safeImage = rawImage;
+      } else if (isGooglePhotosShareUrl(rawImage)) {
+        const res = await resolveExternalMediaLink(rawImage, "image");
+        safeImage = res.ok && res.url ? res.url : normalizeExternalMediaUrl(rawImage, "image");
+      } else {
+        safeImage = normalizeExternalMediaUrl(rawImage, "image");
+      }
+    }
+
+    let safeVideo: string | undefined;
+    if (rawVideo) {
+      if (isIdbMediaUrl(rawVideo)) {
+        safeVideo = rawVideo;
+      } else {
+        safeVideo = normalizeExternalMediaUrl(rawVideo, "video");
+      }
+    }
 
     const payload: Product = {
       id:
@@ -1269,8 +1408,12 @@ export function AdminPanel({
     closeEditor();
   };
 
-  const handleQuickUploadVideo = async (product: Product, file: File) => {
-    const uploaded = await uploadMediaAsset(file, "video");
+  const handleQuickUploadVideo = async (
+    product: Product,
+    file: File,
+    onProgress?: (pct: number) => void
+  ) => {
+    const uploaded = await uploadMediaAsset(file, "video", onProgress);
     await onUpdateProduct({
       ...product,
       videoUrl: uploaded.url,
@@ -1439,8 +1582,11 @@ export function AdminPanel({
         <BrandIdentityManager
           brand={brand}
           sheetsStatus={sheetsStatus}
+          isFirebaseAdmin={isFirebaseAdmin}
+          firebaseUserEmail={firebaseUserEmail}
           refreshing={refreshing}
           onUpdateBrand={onUpdateBrand}
+          onGoogleSignIn={onGoogleSignIn}
           onRefreshFromSheets={handleRefresh}
         />
       ) : adminSection === "clubes" ? (

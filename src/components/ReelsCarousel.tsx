@@ -41,8 +41,8 @@ function ReelCard({
   onAdd,
   onRemove,
 }: ReelCardProps) {
-  const resolvedVideo = useResolvedMedia(product.videoUrl);
-  const resolvedImage = useResolvedMedia(product.image);
+  const resolvedVideo = useResolvedMedia(product.videoUrl, "video");
+  const resolvedImage = useResolvedMedia(product.image, "image");
 
   const [isPlaying, setIsPlaying] = useState(true);
   const [isMuted, setIsMuted] = useState(true);

@@ -12,6 +12,7 @@ export const MAX_CARD_MESSAGE_LENGTH = 140;
  * SHA-256 digests of ("neubas·" + codigo) allowed to unlock /#/admin.
  */
 export const STAFF_CODE_HASHES = [
+  "55f1906c8774aad2ce4797c7362915319abfaf74372f0e1430dd1d8781d30819",
   "c1dc2bdd7100a385c86ab49983dbceaa5d30b36f5ae3c1e529c94f5b3e9493a9",
   "839294b509a684751e9938bc0f88e8d0e61d7be0731e3bb3fa370a4169ce2805",
 ];

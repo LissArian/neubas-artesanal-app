@@ -13,6 +13,7 @@ import {
   Truck,
   User,
 } from "lucide-react";
+import type { User as FirebaseUser } from "firebase/auth";
 import { useState } from "react";
 import { buildWhatsAppUrl, formatBRL } from "../config/neubasConfig";
 import { loginAdminSession } from "../services/neonApi";
@@ -99,6 +100,11 @@ interface AccountAndPagesProps {
   orders: OrderRecord[];
   shippingConfig?: ShippingConfig;
   isStaffAuthenticated: boolean;
+  firebaseUser?: FirebaseUser | null;
+  isFirebaseAdmin?: boolean;
+  onGoogleSignIn?: () => Promise<void>;
+  onGoogleAdminSignIn?: () => Promise<void>;
+  onGoogleSignOut?: () => Promise<void>;
   onSaveCustomer: (profile: CustomerProfile) => void;
   onLogoutCustomer: () => void;
   onStaffAuthenticated: () => void;
@@ -112,6 +118,11 @@ export function AccountAndPages({
   orders,
   shippingConfig,
   isStaffAuthenticated,
+  firebaseUser,
+  isFirebaseAdmin,
+  onGoogleSignIn,
+  onGoogleAdminSignIn,
+  onGoogleSignOut,
   onSaveCustomer,
   onLogoutCustomer,
   onStaffAuthenticated,
@@ -435,6 +446,55 @@ export function AccountAndPages({
         </h2>
       </header>
 
+      {/* Google Sign-In Cloud Account Sync (Firebase Auth) */}
+      <section className="rounded-2xl border border-[#1E5631]/25 bg-[#F2F8F4] p-4 shadow-neubas-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          {firebaseUser?.photoURL ? (
+            <img
+              src={firebaseUser.photoURL}
+              alt={firebaseUser.displayName || "Conta Google"}
+              referrerPolicy="no-referrer"
+              className="w-11 h-11 rounded-full border-2 border-[#1E5631] object-cover shrink-0"
+            />
+          ) : (
+            <div className="w-11 h-11 rounded-full bg-white border border-[#1E5631]/30 flex items-center justify-center shrink-0">
+              <User className="w-5 h-5 text-[#1E5631]" />
+            </div>
+          )}
+          <div className="min-w-0">
+            <h3 className="font-display font-extrabold text-sm sm:text-base text-[#432724] truncate">
+              {firebaseUser
+                ? firebaseUser.displayName || "Conta Google conectada"
+                : "Sincronize sua conta com o Google"}
+            </h3>
+            <p className="text-xs text-[#432724]/75 truncate">
+              {firebaseUser
+                ? `${firebaseUser.email ?? ""}${isFirebaseAdmin ? " · Admin" : " · Pedidos salvos na nuvem"}`
+                : "Salve seu endereço e acompanhe seus pedidos no celular e computador"}
+            </p>
+          </div>
+        </div>
+
+        {firebaseUser ? (
+          <button
+            type="button"
+            onClick={() => onGoogleSignOut?.()}
+            className="min-h-[42px] px-3.5 rounded-xl bg-white border border-[#D8C9C1] text-xs font-bold text-[#B81D38] inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 active-press"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Sair do Google</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => onGoogleSignIn?.()}
+            className="min-h-[44px] px-4 rounded-xl bg-white hover:bg-[#FDFBF8] border border-[#D8C9C1] shadow-neubas-sm text-xs sm:text-sm font-extrabold text-[#432724] inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 active-press"
+          >
+            <span>Entrar com Google</span>
+          </button>
+        )}
+      </section>
+
       {/* Client Simple Login / Saved Checkout Data */}
       <section className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-white p-4 shadow-neubas space-y-3.5">
         <div className="flex items-center justify-between gap-2">
@@ -444,7 +504,7 @@ export function AccountAndPages({
             </div>
             <div>
               <h3 className="font-display font-extrabold text-base text-[#3b1f1c]">
-                {customer ? `Olá, ${customer.name.split(" ")[0]}!` : "Entrar como cliente"}
+                {customer ? `Olá, ${customer.name.split(" ")[0]}!` : "Seus dados de entrega"}
               </h3>
               <p className="text-xs text-[#3b1f1c]/70">
                 {customer
@@ -719,32 +779,44 @@ export function AccountAndPages({
           </div>
         ) : (
           showStaffBox && (
-            <form onSubmit={handleVerifyStaff} className="space-y-2.5 pt-1">
-              <div className="flex gap-2">
-                <div className="relative flex-1">
-                  <KeyRound className="w-4 h-4 text-[#3b1f1c]/55 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="password"
-                    required
-                    value={staffCode}
-                    onChange={(e) => setStaffCode(e.target.value)}
-                    placeholder="Código da equipe"
-                    aria-label="Código de acesso da equipe"
-                    className="w-full min-h-[44px] pl-9 pr-3 rounded-xl border-2 border-[#3b1f1c] bg-white text-sm"
-                  />
-                </div>
+            <div className="space-y-3 pt-1">
+              {onGoogleAdminSignIn && (
                 <button
-                  type="submit"
-                  disabled={verifyingStaff}
-                  className="min-h-[44px] px-4 rounded-xl bg-[#5A2A45] text-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold whitespace-nowrap"
+                  type="button"
+                  onClick={() => onGoogleAdminSignIn()}
+                  className="w-full min-h-[46px] px-4 rounded-xl bg-[#1E5631] hover:bg-[#174627] text-white font-display font-extrabold text-sm shadow-neubas-sm active-press"
                 >
-                  {verifyingStaff ? "..." : "Validar"}
+                  Entrar com conta Google (Admin)
                 </button>
-              </div>
-              {staffError && (
-                <p className="text-xs font-bold text-[#B3243F]">{staffError}</p>
               )}
-            </form>
+
+              <form onSubmit={handleVerifyStaff} className="space-y-2.5">
+                <div className="flex gap-2">
+                  <div className="relative flex-1">
+                    <KeyRound className="w-4 h-4 text-[#3b1f1c]/55 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="password"
+                      required
+                      value={staffCode}
+                      onChange={(e) => setStaffCode(e.target.value)}
+                      placeholder="Ou digite o código da equipe"
+                      aria-label="Código de acesso da equipe"
+                      className="w-full min-h-[44px] pl-9 pr-3 rounded-xl border-2 border-[#3b1f1c] bg-white text-sm"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={verifyingStaff}
+                    className="min-h-[44px] px-4 rounded-xl bg-[#5A2A45] text-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold whitespace-nowrap"
+                  >
+                    {verifyingStaff ? "..." : "Validar"}
+                  </button>
+                </div>
+                {staffError && (
+                  <p className="text-xs font-bold text-[#B3243F]">{staffError}</p>
+                )}
+              </form>
+            </div>
           )
         )}
       </section>

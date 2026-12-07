@@ -366,6 +366,7 @@ export function loadBrandSettings(): BrandSettings {
     if (!raw) return {};
     const parsed = JSON.parse(raw) as BrandSettings;
     return {
+      ...parsed,
       logoUrl:
         parsed.logoUrl && (isIdbMediaUrl(parsed.logoUrl) || normalizeExternalMediaUrl(parsed.logoUrl))
           ? parsed.logoUrl
@@ -396,7 +397,7 @@ export async function fetchProductsCatalog(): Promise<{
   source: "neon" | "sheets" | "local";
   remoteCount?: number;
 }> {
-  // 1. Prefer live Neon Postgres backend (syncs products, prices, logo, icon, and media across all devices)
+  // 1. Prefer live Neon Postgres backend (single source of truth across all devices)
   const neonData = await fetchNeonBootstrap();
   if (neonData?.configured) {
     saveLocalProducts(neonData.products);
@@ -413,7 +414,10 @@ export async function fetchProductsCatalog(): Promise<{
 
   if (!SHEETS_URL.trim()) {
     saveLocalProducts(previousLocal);
-    return { products: previousLocal, source: "local" };
+    return {
+      products: previousLocal,
+      source: "local",
+    };
   }
 
   try {
@@ -493,7 +497,7 @@ async function postToSheets(payload: Record<string, unknown>): Promise<boolean> 
 }
 
 export async function submitOrderToBackend(order: OrderRecord): Promise<boolean> {
-  const [neonSaved, sheetsSaved] = await Promise.all([
+  const [neonResult, sheetsResult] = await Promise.allSettled([
     postOrderToNeon(order),
     postToSheets({
       aba: "Pedidos",
@@ -522,6 +526,8 @@ export async function submitOrderToBackend(order: OrderRecord): Promise<boolean>
       })),
     }),
   ]);
+  const neonSaved = neonResult.status === "fulfilled" && neonResult.value;
+  const sheetsSaved = sheetsResult.status === "fulfilled" && sheetsResult.value;
   const synced = neonSaved || sheetsSaved;
 
   // Store minimized order history locally (avoid duplicating sensitive address/email unnecessarily)
@@ -552,7 +558,7 @@ export async function submitOrderToBackend(order: OrderRecord): Promise<boolean>
 export async function submitContactMessage(
   msg: ContactMessagePayload
 ): Promise<boolean> {
-  const [neonSaved, sheetsSaved] = await Promise.all([
+  const [neonResult, sheetsResult] = await Promise.allSettled([
     postMessageToNeon(msg),
     postToSheets({
       aba: "Mensagens",
@@ -565,6 +571,8 @@ export async function submitContactMessage(
       data: msg.createdAt,
     }),
   ]);
+  const neonSaved = neonResult.status === "fulfilled" && neonResult.value;
+  const sheetsSaved = sheetsResult.status === "fulfilled" && sheetsResult.value;
   const synced = neonSaved || sheetsSaved;
 
   try {
@@ -583,7 +591,7 @@ export async function submitContactMessage(
 
 export async function submitNewsletterEmail(email: string): Promise<boolean> {
   const createdAt = new Date().toISOString();
-  const [neonSaved, sheetsSaved] = await Promise.all([
+  const [neonResult, sheetsResult] = await Promise.allSettled([
     postNewsletterToNeon(email),
     postToSheets({
       aba: "Newsletter",
@@ -593,6 +601,8 @@ export async function submitNewsletterEmail(email: string): Promise<boolean> {
       data: createdAt,
     }),
   ]);
+  const neonSaved = neonResult.status === "fulfilled" && neonResult.value;
+  const sheetsSaved = sheetsResult.status === "fulfilled" && sheetsResult.value;
   const synced = neonSaved || sheetsSaved;
 
   try {

@@ -1,0 +1,580 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "Artisanal patisserie product displayed on the Neubas storefront and reels.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique product identifier."
+        },
+        "pid": {
+          "type": "number",
+          "description": "Optional legacy numeric product ID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140,
+          "description": "Display name of the artisanal product."
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Cookies",
+            "Bolos & Bakes",
+            "Patisserie",
+            "Geleias & Doces de Tacho",
+            "Direto da Fazenda",
+            "Linha Fitness",
+            "Saladas de fruta"
+          ],
+          "description": "Catalog category."
+        },
+        "price": {
+          "type": "number",
+          "description": "Unit or package price in BRL."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "description": "Ingredients and tasting notes."
+        },
+        "weight": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Approximate weight or volume."
+        },
+        "unitLabel": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Packaging/portion label (e.g., Pacote c/ 6 un., Pote 240g)."
+        },
+        "availability": {
+          "type": "string",
+          "enum": ["semanal", "encomenda"],
+          "description": "Weekly ready-to-deliver batch or seasonal made-to-order."
+        },
+        "tag": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Optional highlight badge."
+        },
+        "dietaryInfo": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Dietary/fitness notes (e.g., Zero açúcar, Sem glúten)."
+        },
+        "localOnlyPinheiros": {
+          "type": "boolean",
+          "description": "True if the item is only delivered personally in Pinheiros - ES."
+        },
+        "image": {
+          "type": "string",
+          "maxLength": 2048,
+          "description": "Public HTTPS or relative asset image URL."
+        },
+        "videoUrl": {
+          "type": "string",
+          "maxLength": 2048,
+          "description": "Public HTTPS or relative asset video reel URL."
+        },
+        "illustration": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Fallback artisanal illustration key."
+        },
+        "accentColor": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16,
+          "pattern": "^#[0-9a-fA-F]{3,8}$",
+          "description": "Hex accent color."
+        },
+        "featuredReel": {
+          "type": "boolean",
+          "description": "Whether the product appears in the home reels strip."
+        },
+        "visible": {
+          "type": "boolean",
+          "description": "Whether the product is visible to shoppers."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of product creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last product update."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "category",
+        "price",
+        "description",
+        "illustration",
+        "accentColor",
+        "featuredReel",
+        "visible",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BrandSettings": {
+      "title": "BrandSettings",
+      "description": "Storefront visual identity, InfinitePay tag, shipping rules, Club plans, basket tiers, and packaging options.",
+      "type": "object",
+      "properties": {
+        "logoUrl": {
+          "type": "string",
+          "maxLength": 2048,
+          "description": "Header logo URL."
+        },
+        "appIconUrl": {
+          "type": "string",
+          "maxLength": 2048,
+          "description": "PWA app icon URL."
+        },
+        "brandName": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Store brand name."
+        },
+        "infinitePayHandle": {
+          "type": "string",
+          "maxLength": 60,
+          "pattern": "^[a-zA-Z0-9._-]{2,45}$",
+          "description": "InfinitePay handle without $ prefix."
+        },
+        "christmasTheme": {
+          "type": "boolean",
+          "description": "Toggle for festive Christmas storefront decorations."
+        },
+        "shippingConfig": {
+          "type": "object",
+          "description": "Pinheiros personal delivery and Correios shipping fees and thresholds."
+        },
+        "clubPlans": {
+          "type": "array",
+          "description": "Editable Club Neubas subscription plans (max 20)."
+        },
+        "basketTiers": {
+          "type": "array",
+          "description": "Editable artisanal basket sizes and discounts (max 20)."
+        },
+        "packagingOptions": {
+          "type": "array",
+          "description": "Editable gift/kraft packaging options (max 20)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last settings update."
+        }
+      },
+      "required": ["updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Database-backed RBAC record granting admin privileges to a verified UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the administrator."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160,
+          "description": "Administrator email address."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"],
+          "description": "Fixed admin role."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of admin grant."
+        }
+      },
+      "required": ["uid", "email", "role", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private customer profile and saved delivery address.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["customer"],
+          "description": "Customer role (cannot self-escalate)."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Customer full name."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160,
+          "description": "Customer email."
+        },
+        "whatsapp": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Customer WhatsApp phone number."
+        },
+        "cep": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Postal code (CEP)."
+        },
+        "number": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "House or apartment number."
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Street and neighborhood."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of profile creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update."
+        }
+      },
+      "required": [
+        "uid",
+        "role",
+        "name",
+        "email",
+        "whatsapp",
+        "cep",
+        "number",
+        "address",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Authenticated customer order with items, shipping zone, and payment metadata.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Human-readable order code (e.g., NB12345)."
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "customerEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "customerWhatsapp": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "customerCep": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "customerNumber": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "customerAddress": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "payment": {
+          "type": "string",
+          "enum": [
+            "InfinitePay (Pix ou Cartão online)",
+            "Pix",
+            "Cartão de crédito",
+            "Dinheiro na entrega"
+          ]
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded list of ordered items (1 to 30)."
+        },
+        "subtotal": {
+          "type": "number"
+        },
+        "shipping": {
+          "type": "number"
+        },
+        "total": {
+          "type": "number"
+        },
+        "deliveryZone": {
+          "type": "string",
+          "enum": ["pinheiros", "es", "brasil"]
+        },
+        "deliveryMethod": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "paymentUrl": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "paymentStatus": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "confirmed", "preparing", "delivered", "cancelled"]
+        },
+        "whatsappSummary": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "code",
+        "userId",
+        "customerName",
+        "customerEmail",
+        "customerWhatsapp",
+        "customerCep",
+        "customerNumber",
+        "customerAddress",
+        "payment",
+        "items",
+        "subtotal",
+        "shipping",
+        "total",
+        "status",
+        "whatsappSummary",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ContactMessage": {
+      "title": "ContactMessage",
+      "description": "Customer inquiry sent to Neubas kitchen support.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "contact": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "name", "contact", "subject", "message", "createdAt"]
+    },
+    "NewsletterEntry": {
+      "title": "NewsletterEntry",
+      "description": "Authenticated customer subscription to weekly batch updates.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "email", "createdAt"]
+    },
+    "MediaAsset": {
+      "title": "MediaAsset",
+      "description": "Metadata document for an uploaded product photo, logo, icon, or reel video.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mimeType": {
+          "type": "string",
+          "enum": [
+            "image/png",
+            "image/jpeg",
+            "image/webp",
+            "image/gif",
+            "image/avif",
+            "video/mp4",
+            "video/webm",
+            "video/quicktime",
+            "video/x-m4v"
+          ]
+        },
+        "chunkCount": {
+          "type": "number"
+        },
+        "byteSize": {
+          "type": "number"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "mimeType", "chunkCount", "byteSize", "createdBy", "createdAt"]
+    },
+    "MediaChunk": {
+      "title": "MediaChunk",
+      "description": "Bounded base64 chunk of an uploaded MediaAsset stored safely below Firestore 1 MiB document limits.",
+      "type": "object",
+      "properties": {
+        "mediaId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "index": {
+          "type": "number"
+        },
+        "data": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 750000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["mediaId", "index", "data", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Publicly readable catalog of artisanal products; writable only by verified admins."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/BrandSettings" },
+      "description": "Storefront configuration document (settings/brand); publicly readable via get, writable only by verified admins."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Database-backed administrator allowlist managed strictly by verified admins."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private customer profiles containing PII; strictly isolated to owner or admin."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer orders isolated to the owning user or verified admins."
+    },
+    "/contactMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/ContactMessage" },
+      "description": "Support messages created by verified users; readable only by the sender or verified admins."
+    },
+    "/newsletter/{entryId}": {
+      "schema": { "$ref": "#/entities/NewsletterEntry" },
+      "description": "Newsletter subscriptions created by verified users; readable only by the owner or verified admins."
+    },
+    "/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/MediaAsset" },
+      "description": "Publicly readable uploaded image/video metadata; created and deleted strictly by verified admins."
+    },
+    "/media/{mediaId}/chunks/{chunkIndex}": {
+      "schema": { "$ref": "#/entities/MediaChunk" },
+      "description": "Bounded media data chunks gated by parent MediaAsset existence; written strictly by verified admins."
+    }
+  }
+}

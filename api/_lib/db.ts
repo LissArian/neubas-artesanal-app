@@ -125,9 +125,41 @@ async function runSchemaAndSeed(): Promise<void> {
       storage_kind TEXT NOT NULL DEFAULT 'postgres',
       object_key TEXT,
       mime_type TEXT NOT NULL,
-      byte_size INTEGER NOT NULL,
+      byte_size BIGINT NOT NULL,
+      chunk_size INTEGER,
+      total_chunks INTEGER,
+      ready BOOLEAN NOT NULL DEFAULT true,
       data BYTEA,
       created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+  `);
+
+  await pool.query(`
+    ALTER TABLE media_assets ALTER COLUMN byte_size TYPE BIGINT;
+    ALTER TABLE media_assets ADD COLUMN IF NOT EXISTS chunk_size INTEGER;
+    ALTER TABLE media_assets ADD COLUMN IF NOT EXISTS total_chunks INTEGER;
+    ALTER TABLE media_assets ADD COLUMN IF NOT EXISTS ready BOOLEAN NOT NULL DEFAULT true;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS media_chunks (
+      media_id TEXT NOT NULL REFERENCES media_assets(id) ON DELETE CASCADE,
+      chunk_index INTEGER NOT NULL,
+      data BYTEA NOT NULL,
+      PRIMARY KEY (media_id, chunk_index)
+    );
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS customer_profiles (
+      firebase_uid TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      email TEXT NOT NULL,
+      whatsapp TEXT NOT NULL DEFAULT '',
+      cep TEXT NOT NULL DEFAULT '',
+      number TEXT NOT NULL DEFAULT '',
+      address TEXT NOT NULL DEFAULT '',
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
   `);
 
@@ -135,6 +167,7 @@ async function runSchemaAndSeed(): Promise<void> {
     CREATE TABLE IF NOT EXISTS orders (
       code TEXT PRIMARY KEY,
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      firebase_uid TEXT,
       customer_name TEXT NOT NULL,
       customer_email TEXT,
       customer_whatsapp TEXT,
@@ -155,6 +188,7 @@ async function runSchemaAndSeed(): Promise<void> {
   `);
 
   await pool.query(`
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS firebase_uid TEXT;
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_zone TEXT;
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_method TEXT;
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_status TEXT NOT NULL DEFAULT 'pending';

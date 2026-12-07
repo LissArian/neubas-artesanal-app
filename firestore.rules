@@ -1,0 +1,447 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================
+    // Global Hardened Primitives
+    // =========================================================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && isVerified() && (
+        request.auth.token.email == 'alissaarian@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidUrlString(val) {
+      return val is string && val.size() <= 2048;
+    }
+
+    // =========================================================
+    // Entity Validation Blueprints (Anti-Update-Gap)
+    // =========================================================
+    function isValidProduct(data, productId) {
+      return data.keys().hasAll([
+          'id', 'name', 'category', 'price', 'description',
+          'illustration', 'accentColor', 'featuredReel', 'visible',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'pid', 'name', 'category', 'price', 'description',
+          'weight', 'unitLabel', 'availability', 'tag', 'dietaryInfo',
+          'localOnlyPinheiros', 'image', 'videoUrl', 'illustration',
+          'accentColor', 'featuredReel', 'visible', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == productId && isValidId(data.id)
+        && (!('pid' in data) || (data.pid is number && data.pid >= 0 && data.pid <= 1000000))
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 140
+        && data.category is string && data.category in [
+          'Cookies',
+          'Bolos & Bakes',
+          'Patisserie',
+          'Geleias & Doces de Tacho',
+          'Direto da Fazenda',
+          'Linha Fitness',
+          'Saladas de fruta'
+        ]
+        && data.price is number && data.price > 0 && data.price <= 100000
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 1000
+        && (!('weight' in data) || (data.weight is string && data.weight.size() <= 60))
+        && (!('unitLabel' in data) || (data.unitLabel is string && data.unitLabel.size() <= 100))
+        && (!('availability' in data) || (data.availability is string && data.availability in ['semanal', 'encomenda']))
+        && (!('tag' in data) || (data.tag is string && data.tag.size() <= 60))
+        && (!('dietaryInfo' in data) || (data.dietaryInfo is string && data.dietaryInfo.size() <= 200))
+        && (!('localOnlyPinheiros' in data) || data.localOnlyPinheiros is bool)
+        && (!('image' in data) || isValidUrlString(data.image))
+        && (!('videoUrl' in data) || isValidUrlString(data.videoUrl))
+        && data.illustration is string && data.illustration.size() >= 1 && data.illustration.size() <= 60
+        && data.accentColor is string && data.accentColor.size() >= 4 && data.accentColor.size() <= 16 && data.accentColor.matches('^#[0-9a-fA-F]{3,8}$')
+        && data.featuredReel is bool
+        && data.visible is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidShippingConfig(cfg) {
+      return cfg is map
+        && cfg.keys().hasAll([
+          'pinheirosFee', 'pinheirosFreeThreshold',
+          'esFee', 'esFreeThreshold',
+          'brasilFee', 'brasilFreeThreshold'
+        ])
+        && cfg.keys().hasOnly([
+          'pinheirosFee', 'pinheirosFreeThreshold',
+          'esFee', 'esFreeThreshold',
+          'brasilFee', 'brasilFreeThreshold'
+        ])
+        && cfg.pinheirosFee is number && cfg.pinheirosFee >= 0 && cfg.pinheirosFee <= 10000
+        && cfg.pinheirosFreeThreshold is number && cfg.pinheirosFreeThreshold >= 0 && cfg.pinheirosFreeThreshold <= 100000
+        && cfg.esFee is number && cfg.esFee >= 0 && cfg.esFee <= 10000
+        && cfg.esFreeThreshold is number && cfg.esFreeThreshold >= 0 && cfg.esFreeThreshold <= 100000
+        && cfg.brasilFee is number && cfg.brasilFee >= 0 && cfg.brasilFee <= 10000
+        && cfg.brasilFreeThreshold is number && cfg.brasilFreeThreshold >= 0 && cfg.brasilFreeThreshold <= 100000;
+    }
+
+    function isValidBrandSettings(data) {
+      return data.keys().hasAll(['updatedAt'])
+        && data.keys().hasOnly([
+          'logoUrl', 'appIconUrl', 'brandName', 'infinitePayHandle',
+          'christmasTheme', 'shippingConfig', 'clubPlans',
+          'basketTiers', 'packagingOptions', 'updatedAt'
+        ])
+        && (!('logoUrl' in data) || isValidUrlString(data.logoUrl))
+        && (!('appIconUrl' in data) || isValidUrlString(data.appIconUrl))
+        && (!('brandName' in data) || (data.brandName is string && data.brandName.size() <= 100))
+        && (!('infinitePayHandle' in data) || (data.infinitePayHandle is string && data.infinitePayHandle.size() >= 2 && data.infinitePayHandle.size() <= 45 && data.infinitePayHandle.matches('^[a-zA-Z0-9._-]+$')))
+        && (!('christmasTheme' in data) || data.christmasTheme is bool)
+        && (!('shippingConfig' in data) || isValidShippingConfig(data.shippingConfig))
+        && (!('clubPlans' in data) || (data.clubPlans is list && data.clubPlans.size() <= 20 && (data.clubPlans.size() == 0 || data.clubPlans[0] is map)))
+        && (!('basketTiers' in data) || (data.basketTiers is list && data.basketTiers.size() <= 20 && (data.basketTiers.size() == 0 || data.basketTiers[0] is map)))
+        && (!('packagingOptions' in data) || (data.packagingOptions is list && data.packagingOptions.size() <= 20 && (data.packagingOptions.size() == 0 || data.packagingOptions[0] is map)))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data, adminId) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'role', 'createdAt'])
+        && data.uid is string && data.uid == adminId && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.role is string && data.role == 'admin'
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'role', 'name', 'email', 'whatsapp',
+          'cep', 'number', 'address', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'role', 'name', 'email', 'whatsapp',
+          'cep', 'number', 'address', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.role is string && data.role == 'customer'
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.whatsapp is string && data.whatsapp.size() <= 40
+        && data.cep is string && data.cep.size() <= 20
+        && data.number is string && data.number.size() <= 40
+        && data.address is string && data.address.size() <= 240
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+          'code', 'userId', 'customerName', 'customerEmail', 'customerWhatsapp',
+          'customerCep', 'customerNumber', 'customerAddress', 'payment',
+          'items', 'subtotal', 'shipping', 'total', 'status',
+          'whatsappSummary', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code', 'userId', 'customerName', 'customerEmail', 'customerWhatsapp',
+          'customerCep', 'customerNumber', 'customerAddress', 'payment',
+          'items', 'subtotal', 'shipping', 'total', 'deliveryZone',
+          'deliveryMethod', 'paymentUrl', 'paymentStatus', 'status',
+          'whatsappSummary', 'createdAt', 'updatedAt'
+        ])
+        && data.code is string && data.code.size() >= 3 && data.code.size() <= 40 && isValidId(data.code)
+        && data.userId is string && isValidId(data.userId)
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && data.customerEmail is string && data.customerEmail.size() <= 160
+        && data.customerWhatsapp is string && data.customerWhatsapp.size() <= 40
+        && data.customerCep is string && data.customerCep.size() <= 20
+        && data.customerNumber is string && data.customerNumber.size() <= 40
+        && data.customerAddress is string && data.customerAddress.size() <= 240
+        && data.payment is string && data.payment in [
+          'InfinitePay (Pix ou Cartão online)',
+          'Pix',
+          'Cartão de crédito',
+          'Dinheiro na entrega'
+        ]
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 30 && data.items[0] is map
+        && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 500000
+        && data.shipping is number && data.shipping >= 0 && data.shipping <= 50000
+        && data.total is number && data.total >= 0 && data.total <= 550000
+        && (!('deliveryZone' in data) || (data.deliveryZone is string && data.deliveryZone in ['pinheiros', 'es', 'brasil']))
+        && (!('deliveryMethod' in data) || (data.deliveryMethod is string && data.deliveryMethod.size() <= 120))
+        && (!('paymentUrl' in data) || isValidUrlString(data.paymentUrl))
+        && (!('paymentStatus' in data) || (data.paymentStatus is string && data.paymentStatus.size() <= 60))
+        && data.status is string && data.status in ['pending', 'confirmed', 'preparing', 'delivered', 'cancelled']
+        && data.whatsappSummary is string && data.whatsappSummary.size() >= 1 && data.whatsappSummary.size() <= 4000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidContactMessage(data) {
+      return data.keys().hasAll(['userId', 'name', 'contact', 'subject', 'message', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'name', 'contact', 'subject', 'message', 'createdAt'])
+        && data.userId is string && isValidId(data.userId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.contact is string && data.contact.size() <= 160
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 120
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 2000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNewsletterEntry(data) {
+      return data.keys().hasAll(['userId', 'email', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'email', 'createdAt'])
+        && data.userId is string && isValidId(data.userId)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMediaAsset(data, mediaId) {
+      return data.keys().hasAll(['id', 'mimeType', 'chunkCount', 'byteSize', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['id', 'mimeType', 'chunkCount', 'byteSize', 'createdBy', 'createdAt'])
+        && data.id is string && data.id == mediaId && isValidId(data.id)
+        && data.mimeType is string && data.mimeType in [
+          'image/png',
+          'image/jpeg',
+          'image/webp',
+          'image/gif',
+          'image/avif',
+          'video/mp4',
+          'video/webm',
+          'video/quicktime',
+          'video/x-m4v'
+        ]
+        && data.chunkCount is int && data.chunkCount >= 1 && data.chunkCount <= 25
+        && data.byteSize is int && data.byteSize >= 1 && data.byteSize <= 15000000
+        && data.createdBy is string && data.createdBy == request.auth.uid && isValidId(data.createdBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMediaChunk(data, mediaId) {
+      return data.keys().hasAll(['mediaId', 'index', 'data', 'createdAt'])
+        && data.keys().hasOnly(['mediaId', 'index', 'data', 'createdAt'])
+        && data.mediaId is string && data.mediaId == mediaId && isValidId(data.mediaId)
+        && data.index is int && data.index >= 0 && data.index <= 24
+        && data.data is string && data.data.size() >= 1 && data.data.size() <= 750000
+        && data.createdAt is timestamp;
+    }
+
+    // =========================================================
+    // Collection Rules
+    // =========================================================
+
+    // 1. Public Storefront Catalog (Admin-only writes; hidden products restricted to admin)
+    match /products/{productId} {
+      allow get: if isValidId(productId) && (existing().visible == true || isAdmin());
+      allow list: if existing().visible == true || isAdmin();
+      allow create: if isSignedIn() && isVerified()
+        && isValidId(productId)
+        && isValidProduct(incoming(), productId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isSignedIn() && isVerified()
+        && isValidId(productId)
+        && isValidProduct(incoming(), productId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'pid', 'name', 'category', 'price', 'description',
+            'weight', 'unitLabel', 'availability', 'tag', 'dietaryInfo',
+            'localOnlyPinheiros', 'image', 'videoUrl', 'illustration',
+            'accentColor', 'featuredReel', 'visible', 'updatedAt'
+          ])
+        );
+      allow delete: if isSignedIn() && isVerified() && isValidId(productId) && isAdmin();
+    }
+
+    // 2. Storefront Brand & Shipping Settings (single doc 'brand')
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && (settingId == 'brand' || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && isVerified()
+        && isValidId(settingId)
+        && settingId == 'brand'
+        && isValidBrandSettings(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isSignedIn() && isVerified()
+        && isValidId(settingId)
+        && settingId == 'brand'
+        && isValidBrandSettings(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'logoUrl', 'appIconUrl', 'brandName', 'infinitePayHandle',
+            'christmasTheme', 'shippingConfig', 'clubPlans',
+            'basketTiers', 'packagingOptions', 'updatedAt'
+          ])
+        );
+      allow delete: if false;
+    }
+
+    // 3. Admin Allowlist (DB-backed RBAC)
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && isVerified()
+        && isValidId(adminId)
+        && isValidAdminRecord(incoming(), adminId)
+        && incoming().createdAt == request.time
+        && isAdmin();
+      allow update: if false;
+      allow delete: if isSignedIn() && isVerified() && isValidId(adminId) && isAdmin();
+    }
+
+    // 4. Private Customer Profiles (Strict PII Isolation)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isVerified()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().role == existing().role
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'email', 'whatsapp', 'cep', 'number', 'address', 'updatedAt'
+            ])
+          ) ||
+          (
+            isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'email', 'whatsapp', 'cep', 'number', 'address', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isSignedIn() && isVerified() && isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    // 5. Customer Orders (Owner + Admin Isolation + Terminal State Lock)
+    match /orders/{orderId} {
+      allow get: if isSignedIn() && isValidId(orderId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && isVerified()
+        && isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isVerified()
+        && isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().userId == existing().userId
+        && incoming().code == existing().code
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'paymentStatus', 'paymentUrl', 'deliveryMethod', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().userId == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if isSignedIn() && isVerified() && isValidId(orderId) && isAdmin();
+    }
+
+    // 6. Contact Messages (Sender + Admin Isolation)
+    match /contactMessages/{messageId} {
+      allow get: if isSignedIn() && isValidId(messageId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && isVerified()
+        && isValidId(messageId)
+        && isValidContactMessage(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isSignedIn() && isVerified() && isValidId(messageId) && isAdmin();
+    }
+
+    // 7. Newsletter Subscriptions (Owner + Admin Isolation)
+    match /newsletter/{entryId} {
+      allow get: if isSignedIn() && isValidId(entryId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isSignedIn() && isVerified()
+        && isValidId(entryId)
+        && isValidNewsletterEntry(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isSignedIn() && isVerified() && isValidId(entryId) && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    // 8. Cloud Media Assets (Public storefront read; Admin-only immutable writes)
+    match /media/{mediaId} {
+      allow get: if isValidId(mediaId);
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && isVerified()
+        && isValidId(mediaId)
+        && isValidMediaAsset(incoming(), mediaId)
+        && incoming().createdAt == request.time
+        && isAdmin();
+      allow update: if false;
+      allow delete: if isSignedIn() && isVerified() && isValidId(mediaId) && isAdmin();
+
+      match /chunks/{chunkIndex} {
+        allow get: if isValidId(mediaId) && isValidId(chunkIndex)
+          && exists(/databases/$(database)/documents/media/$(mediaId))
+          && existing().mediaId == mediaId;
+        allow list: if isValidId(mediaId)
+          && exists(/databases/$(database)/documents/media/$(mediaId))
+          && existing().mediaId == mediaId;
+        allow create: if isSignedIn() && isVerified()
+          && isValidId(mediaId) && isValidId(chunkIndex)
+          && isValidMediaChunk(incoming(), mediaId)
+          && incoming().createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/media/$(mediaId))
+          && isAdmin();
+        allow update: if false;
+        allow delete: if isSignedIn() && isVerified() && isValidId(mediaId) && isValidId(chunkIndex) && isAdmin();
+      }
+    }
+  }
+}
