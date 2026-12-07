@@ -1,0 +1,325 @@
+import { attachDatabasePool } from "@vercel/functions";
+import { Pool } from "pg";
+import { INITIAL_PRODUCTS } from "../../src/data/initialProducts.ts";
+import type {
+  BasketTier,
+  BrandSettings,
+  ClubPlan,
+  PackagingOption,
+  Product,
+  ProductAvailability,
+  ProductCategory,
+  ShippingConfig,
+} from "../../src/types/neubas.ts";
+
+declare global {
+  var __neubasPgPool: Pool | undefined;
+  var __neubasSchemaReady: Promise<void> | undefined;
+}
+
+export function getDatabaseUrl(): string | undefined {
+  const url =
+    process.env.DATABASE_URL?.trim() ||
+    process.env.POSTGRES_URL?.trim() ||
+    process.env.NEON_DATABASE_URL?.trim();
+  return url || undefined;
+}
+
+export function isDatabaseConfigured(): boolean {
+  return Boolean(getDatabaseUrl());
+}
+
+export function getPool(): Pool {
+  const connectionString = getDatabaseUrl();
+  if (!connectionString) {
+    throw new Error("DATABASE_URL is not configured.");
+  }
+
+  if (!globalThis.__neubasPgPool) {
+    const pool = new Pool({
+      connectionString,
+      max: 10,
+      idleTimeoutMillis: 10_000,
+      connectionTimeoutMillis: 15_000,
+    });
+
+    pool.on("error", (err) => {
+      console.error("Unexpected error on idle Neon Postgres client:", err);
+    });
+
+    try {
+      attachDatabasePool(pool);
+    } catch {
+      // Safe no-op outside Vercel Fluid compute runtime
+    }
+
+    globalThis.__neubasPgPool = pool;
+  }
+
+  return globalThis.__neubasPgPool;
+}
+
+async function runSchemaAndSeed(): Promise<void> {
+  const pool = getPool();
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      id TEXT PRIMARY KEY,
+      applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS products (
+      id TEXT PRIMARY KEY,
+      pid INTEGER,
+      name TEXT NOT NULL,
+      category TEXT NOT NULL,
+      price DOUBLE PRECISION NOT NULL,
+      weight TEXT,
+      unit_label TEXT,
+      availability TEXT NOT NULL DEFAULT 'semanal',
+      tag TEXT,
+      dietary_info TEXT,
+      local_only_pinheiros BOOLEAN NOT NULL DEFAULT false,
+      description TEXT NOT NULL,
+      image_url TEXT,
+      video_url TEXT,
+      illustration TEXT NOT NULL DEFAULT 'cookie-belga',
+      accent_color TEXT NOT NULL DEFAULT '#B81D38',
+      featured_reel BOOLEAN NOT NULL DEFAULT false,
+      visible BOOLEAN NOT NULL DEFAULT true,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+  `);
+
+  await pool.query(`
+    ALTER TABLE products ADD COLUMN IF NOT EXISTS dietary_info TEXT;
+    ALTER TABLE products ADD COLUMN IF NOT EXISTS local_only_pinheiros BOOLEAN NOT NULL DEFAULT false;
+    ALTER TABLE products ADD COLUMN IF NOT EXISTS unit_label TEXT;
+    ALTER TABLE products ADD COLUMN IF NOT EXISTS availability TEXT NOT NULL DEFAULT 'semanal';
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS brand_settings (
+      id TEXT PRIMARY KEY,
+      logo_url TEXT,
+      app_icon_url TEXT,
+      brand_name TEXT,
+      infinite_pay_handle TEXT,
+      store_config_json JSONB,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+  `);
+
+  await pool.query(`
+    ALTER TABLE brand_settings ADD COLUMN IF NOT EXISTS infinite_pay_handle TEXT;
+    ALTER TABLE brand_settings ADD COLUMN IF NOT EXISTS store_config_json JSONB;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS media_assets (
+      id TEXT PRIMARY KEY,
+      storage_kind TEXT NOT NULL DEFAULT 'postgres',
+      object_key TEXT,
+      mime_type TEXT NOT NULL,
+      byte_size INTEGER NOT NULL,
+      data BYTEA,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS orders (
+      code TEXT PRIMARY KEY,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      customer_name TEXT NOT NULL,
+      customer_email TEXT,
+      customer_whatsapp TEXT,
+      customer_cep TEXT,
+      customer_number TEXT,
+      customer_address TEXT,
+      payment TEXT NOT NULL,
+      subtotal DOUBLE PRECISION NOT NULL,
+      shipping DOUBLE PRECISION NOT NULL,
+      total DOUBLE PRECISION NOT NULL,
+      delivery_zone TEXT,
+      delivery_method TEXT,
+      payment_status TEXT NOT NULL DEFAULT 'pending',
+      payment_url TEXT,
+      whatsapp_summary TEXT,
+      items_json JSONB NOT NULL
+    );
+  `);
+
+  await pool.query(`
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_zone TEXT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_method TEXT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_status TEXT NOT NULL DEFAULT 'pending';
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_url TEXT;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS contact_messages (
+      id BIGSERIAL PRIMARY KEY,
+      name TEXT NOT NULL,
+      contact TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      message TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS newsletter_subscribers (
+      email TEXT PRIMARY KEY,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+  `);
+
+  // One-time catalog migration (inserts all new products without overwriting user's existing items)
+  const migKey = "2026_12_full_catalog_v2";
+  const migCheck = await pool.query<{ id: string }>(
+    `SELECT id FROM schema_migrations WHERE id = $1`,
+    [migKey]
+  );
+
+  if (migCheck.rows.length === 0) {
+    for (let idx = 0; idx < INITIAL_PRODUCTS.length; idx++) {
+      const p = INITIAL_PRODUCTS[idx];
+      await pool.query(
+        `
+        INSERT INTO products (
+          id, pid, name, category, price, weight, unit_label, availability,
+          tag, dietary_info, local_only_pinheiros, description, image_url, video_url,
+          illustration, accent_color, featured_reel, visible, sort_order
+        )
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+        ON CONFLICT (id) DO UPDATE SET
+          unit_label = COALESCE(products.unit_label, EXCLUDED.unit_label),
+          availability = COALESCE(NULLIF(products.availability, ''), EXCLUDED.availability)
+        `,
+        [
+          p.id,
+          p.pid ?? null,
+          p.name,
+          p.category,
+          p.price,
+          p.weight ?? null,
+          p.unitLabel ?? null,
+          p.availability ?? "semanal",
+          p.tag ?? null,
+          p.dietaryInfo ?? null,
+          Boolean(p.localOnlyPinheiros),
+          p.description,
+          p.image ?? null,
+          p.videoUrl ?? null,
+          p.illustration,
+          p.accentColor,
+          p.featuredReel,
+          p.visible,
+          idx,
+        ]
+      );
+    }
+
+    await pool.query(
+      `INSERT INTO schema_migrations (id) VALUES ($1) ON CONFLICT (id) DO NOTHING`,
+      [migKey]
+    );
+  }
+}
+
+export async function ensureSchema(): Promise<void> {
+  if (!globalThis.__neubasSchemaReady) {
+    globalThis.__neubasSchemaReady = runSchemaAndSeed().catch((err) => {
+      globalThis.__neubasSchemaReady = undefined;
+      throw err;
+    });
+  }
+  await globalThis.__neubasSchemaReady;
+}
+
+export interface ProductRow {
+  id: string;
+  pid: number | null;
+  name: string;
+  category: string;
+  price: number;
+  weight: string | null;
+  unit_label: string | null;
+  availability: string | null;
+  tag: string | null;
+  dietary_info: string | null;
+  local_only_pinheiros: boolean | null;
+  description: string;
+  image_url: string | null;
+  video_url: string | null;
+  illustration: string;
+  accent_color: string;
+  featured_reel: boolean;
+  visible: boolean;
+}
+
+export function mapProductRow(row: ProductRow): Product {
+  return {
+    id: row.id,
+    pid: row.pid ?? undefined,
+    name: row.name,
+    category: row.category as ProductCategory,
+    price: Number(row.price),
+    weight: row.weight ?? undefined,
+    unitLabel: row.unit_label ?? undefined,
+    availability:
+      row.availability === "encomenda"
+        ? ("encomenda" as ProductAvailability)
+        : ("semanal" as ProductAvailability),
+    tag: row.tag ?? undefined,
+    dietaryInfo: row.dietary_info ?? undefined,
+    localOnlyPinheiros: Boolean(row.local_only_pinheiros),
+    description: row.description,
+    image: row.image_url ?? undefined,
+    videoUrl: row.video_url ?? undefined,
+    illustration: row.illustration as Product["illustration"],
+    accentColor: row.accent_color,
+    featuredReel: Boolean(row.featured_reel),
+    visible: Boolean(row.visible),
+  };
+}
+
+export interface StoreConfigJson {
+  christmasTheme?: boolean;
+  shippingConfig?: ShippingConfig;
+  clubPlans?: ClubPlan[];
+  basketTiers?: BasketTier[];
+  packagingOptions?: PackagingOption[];
+}
+
+export interface BrandRow {
+  logo_url: string | null;
+  app_icon_url: string | null;
+  brand_name: string | null;
+  infinite_pay_handle: string | null;
+  store_config_json: StoreConfigJson | null;
+}
+
+export function mapBrandRow(row?: BrandRow): BrandSettings {
+  if (!row) return {};
+  const cfg = row.store_config_json ?? {};
+  return {
+    logoUrl: row.logo_url ?? undefined,
+    appIconUrl: row.app_icon_url ?? undefined,
+    brandName: row.brand_name ?? undefined,
+    infinitePayHandle: row.infinite_pay_handle ?? undefined,
+    christmasTheme:
+      typeof cfg.christmasTheme === "boolean" ? cfg.christmasTheme : undefined,
+    shippingConfig: cfg.shippingConfig,
+    clubPlans: Array.isArray(cfg.clubPlans) ? cfg.clubPlans : undefined,
+    basketTiers: Array.isArray(cfg.basketTiers) ? cfg.basketTiers : undefined,
+    packagingOptions: Array.isArray(cfg.packagingOptions)
+      ? cfg.packagingOptions
+      : undefined,
+  };
+}

@@ -14,13 +14,8 @@ import {
   User,
 } from "lucide-react";
 import { useState } from "react";
-import {
-  buildWhatsAppUrl,
-  formatBRL,
-  FREE_SHIPPING_THRESHOLD,
-  STANDARD_SHIPPING_FEE,
-  verifyStaffCodeWithLimit,
-} from "../config/neubasConfig";
+import { buildWhatsAppUrl, formatBRL } from "../config/neubasConfig";
+import { loginAdminSession } from "../services/neonApi";
 import {
   submitContactMessage,
   submitNewsletterEmail,
@@ -29,7 +24,9 @@ import type {
   AccountSubPage,
   CustomerProfile,
   OrderRecord,
+  ShippingConfig,
 } from "../types/neubas";
+import { resolveShippingConfig } from "../utils/shippingZones";
 import { PWAInstallButton } from "./PWAInstallButton";
 
 interface NewsletterCardProps {
@@ -56,21 +53,21 @@ export function NewsletterCard({ onToast }: NewsletterCardProps) {
   return (
     <section
       aria-label="Newsletter Neubas"
-      className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-[#5A2A45] text-[#FBF1DE] p-4 shadow-neubas space-y-3"
+      className="rounded-2xl border border-[#1E5631]/25 bg-gradient-to-br from-[#1E5631] to-[#174627] text-white p-5 shadow-neubas space-y-3"
     >
       <div>
-        <p className="text-xs font-medium text-[#E98A7B]">Clube da Fornada</p>
-        <h3 className="font-display font-extrabold text-xl leading-tight text-[#FBF1DE]">
+        <p className="text-xs font-bold text-[#F6DA8B]">Clube da Fornada</p>
+        <h3 className="font-display font-extrabold text-xl leading-tight text-white">
           Receba os sabores da semana
         </h3>
-        <p className="text-xs text-[#FBF1DE]/80 mt-1 leading-relaxed">
-          Avisamos primeiro quando saem cookies sazonais, fornadas extras e edições limitadas.
+        <p className="text-xs sm:text-sm text-white/85 mt-1 leading-relaxed">
+          Avisamos primeiro quando saem fornadas fresquinhas, doces sazonais e cestas de Natal.
         </p>
       </div>
 
       {done ? (
-        <div className="rounded-xl bg-[#FBF1DE] text-[#3b1f1c] border-2 border-[#3b1f1c] px-3 py-2.5 flex items-center gap-2 text-xs font-bold">
-          <CheckCircle2 className="w-4 h-4 text-[#B3243F] shrink-0" />
+        <div className="rounded-xl bg-white text-[#432724] px-3.5 py-2.5 flex items-center gap-2 text-xs font-bold">
+          <CheckCircle2 className="w-4 h-4 text-[#1E5631] shrink-0" />
           <span>Pronto! Você já está na lista da fornada da Neubas.</span>
         </div>
       ) : (
@@ -82,12 +79,12 @@ export function NewsletterCard({ onToast }: NewsletterCardProps) {
             onChange={(e) => setEmail(e.target.value)}
             placeholder="seu@email.com"
             aria-label="Seu e-mail para newsletter"
-            className="flex-1 min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE] px-3 text-sm text-[#3b1f1c] placeholder:text-[#3b1f1c]/50"
+            className="flex-1 min-h-[44px] rounded-xl border border-white/25 bg-white px-3 text-sm text-[#432724] placeholder:text-[#432724]/50"
           />
           <button
             type="submit"
             disabled={sending}
-            className="min-h-[44px] px-4 rounded-xl bg-[#F28C28] hover:bg-[#df7d1e] text-[#3b1f1c] border-2 border-[#3b1f1c] shadow-neubas-sm active-press font-display font-extrabold text-sm whitespace-nowrap shrink-0"
+            className="min-h-[44px] px-4 rounded-xl bg-[#C89B3C] hover:bg-[#b5892f] text-white shadow-neubas-sm active-press font-display font-extrabold text-sm whitespace-nowrap shrink-0"
           >
             {sending ? "..." : "Quero"}
           </button>
@@ -100,6 +97,7 @@ export function NewsletterCard({ onToast }: NewsletterCardProps) {
 interface AccountAndPagesProps {
   customer: CustomerProfile | null;
   orders: OrderRecord[];
+  shippingConfig?: ShippingConfig;
   isStaffAuthenticated: boolean;
   onSaveCustomer: (profile: CustomerProfile) => void;
   onLogoutCustomer: () => void;
@@ -112,6 +110,7 @@ interface AccountAndPagesProps {
 export function AccountAndPages({
   customer,
   orders,
+  shippingConfig,
   isStaffAuthenticated,
   onSaveCustomer,
   onLogoutCustomer,
@@ -120,6 +119,7 @@ export function AccountAndPages({
   onLogoutStaff,
   onToast,
 }: AccountAndPagesProps) {
+  const resolvedShipping = resolveShippingConfig(shippingConfig);
   const [subPage, setSubPage] = useState<AccountSubPage>("main");
   const [editingProfile, setEditingProfile] = useState(!customer);
   const [profileForm, setProfileForm] = useState<CustomerProfile>(
@@ -166,7 +166,7 @@ export function AccountAndPages({
     e.preventDefault();
     setStaffError("");
     setVerifyingStaff(true);
-    const result = await verifyStaffCodeWithLimit(staffCode);
+    const result = await loginAdminSession(staffCode);
     setVerifyingStaff(false);
 
     if (result.ok) {
@@ -178,7 +178,9 @@ export function AccountAndPages({
         `Muitas tentativas. Aguarde ${result.lockedSeconds}s para tentar novamente.`
       );
     } else {
-      setStaffError("Código não reconhecido. Confira com a equipe Neubas.");
+      setStaffError(
+        result.error || "Código não reconhecido. Confira com a equipe Neubas."
+      );
     }
   };
 
@@ -219,32 +221,45 @@ export function AccountAndPages({
         </header>
 
         <div className="space-y-3 text-sm text-[#3b1f1c]/85">
-          <section className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-white p-4 shadow-neubas-sm space-y-1.5">
-            <h3 className="font-display font-extrabold text-base text-[#3b1f1c]">
-              Fornadas frescas todos os dias
+          <section className="rounded-2xl border border-[#E7DCD6] bg-white p-4 shadow-neubas-sm space-y-1.5">
+            <h3 className="font-display font-extrabold text-base text-[#432724]">
+              Fornadas frescas da semana &amp; Sob encomenda
             </h3>
             <p className="leading-relaxed">
-              Preparamos cookies, bakes, patisserie e saladas de fruta sob demanda. Pedidos confirmados até 13h podem sair na janela da tarde (15h às 19h); após esse horário, agendamos para a próxima fornada.
+              Os itens da fornada da semana saem fresquinhos a pronta entrega. Doces sazonais, bolos especiais e geleias de tacho podem ser encomendados direto pelo app para combinarmos o melhor horário.
             </p>
           </section>
 
-          <section className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-[#FAF7F7] p-4 shadow-neubas-sm space-y-1.5">
-            <h3 className="font-display font-extrabold text-base text-[#3b1f1c]">
+          <section className="rounded-2xl border border-[#1E5631]/25 bg-[#F2F8F4] p-4 shadow-neubas-sm space-y-1.5">
+            <h3 className="font-display font-extrabold text-base text-[#1E5631]">
               Taxas de entrega
             </h3>
             <p className="leading-relaxed">
-              Frete padrão de <strong>{formatBRL(STANDARD_SHIPPING_FEE)}</strong>. Pedidos acima de{" "}
-              <strong>{formatBRL(FREE_SHIPPING_THRESHOLD)}</strong> e todas as assinaturas do{" "}
+              Entrega pessoal em <strong>Pinheiros - ES</strong>:{" "}
+              <strong>
+                {resolvedShipping.pinheirosFee === 0
+                  ? "Grátis"
+                  : formatBRL(resolvedShipping.pinheirosFee)}
+              </strong>
+              {resolvedShipping.pinheirosFee > 0 &&
+              resolvedShipping.pinheirosFreeThreshold > 0
+                ? ` (grátis acima de ${formatBRL(
+                    resolvedShipping.pinheirosFreeThreshold
+                  )})`
+                : ""}
+              . Outras cidades do ES:{" "}
+              <strong>{formatBRL(resolvedShipping.esFee)}</strong> via
+              Correios. Todas as assinaturas do{" "}
               <strong>Club Neubas</strong> têm frete grátis.
             </p>
           </section>
 
-          <section className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-white p-4 shadow-neubas-sm space-y-1.5">
-            <h3 className="font-display font-extrabold text-base text-[#3b1f1c]">
+          <section className="rounded-2xl border border-[#E7DCD6] bg-white p-4 shadow-neubas-sm space-y-1.5">
+            <h3 className="font-display font-extrabold text-base text-[#432724]">
               Conservação dos doces
             </h3>
             <p className="leading-relaxed">
-              Cookies ficam perfeitos aquecidos por 15 segundos no micro-ondas ou 3 minutos na airfryer. Patisserie com creme e saladas de fruta devem ser mantidos refrigerados e consumidos em até 48 horas.
+              Cookies ficam perfeitos aquecidos por 15 segundos no micro-ondas ou 3 minutos na airfryer. Sobremesas de colher, leite fresco e saladas de fruta devem ser mantidos refrigerados.
             </p>
           </section>
         </div>
@@ -424,7 +439,7 @@ export function AccountAndPages({
       <section className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-white p-4 shadow-neubas space-y-3.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-[#FBF1DE] border-2 border-[#3b1f1c] flex items-center justify-center shrink-0">
+            <div className="w-10 h-10 rounded-xl bg-[#FAF7F7] border-2 border-[#3b1f1c] flex items-center justify-center shrink-0">
               <User className="w-5 h-5 text-[#B3243F]" />
             </div>
             <div>
@@ -446,7 +461,7 @@ export function AccountAndPages({
                 setProfileForm(customer);
                 setEditingProfile(true);
               }}
-              className="min-h-[38px] px-3 rounded-xl bg-[#FBF1DE] border-2 border-[#3b1f1c] text-xs font-bold active-press"
+              className="min-h-[38px] px-3 rounded-xl bg-white border-2 border-[#3b1f1c] text-xs font-bold active-press"
             >
               Editar
             </button>
@@ -461,7 +476,7 @@ export function AccountAndPages({
               value={profileForm.name}
               onChange={(e) => setProfileForm({ ...profileForm, name: e.target.value })}
               placeholder="Nome completo"
-              className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/50 px-3 text-sm"
+              className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FAF7F7] px-3 text-sm"
             />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <input
@@ -470,7 +485,7 @@ export function AccountAndPages({
                 value={profileForm.email}
                 onChange={(e) => setProfileForm({ ...profileForm, email: e.target.value })}
                 placeholder="E-mail"
-                className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/50 px-3 text-sm"
+                className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FAF7F7] px-3 text-sm"
               />
               <input
                 type="tel"
@@ -479,7 +494,7 @@ export function AccountAndPages({
                   setProfileForm({ ...profileForm, whatsapp: e.target.value })
                 }
                 placeholder="WhatsApp"
-                className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/50 px-3 text-sm"
+                className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FAF7F7] px-3 text-sm"
               />
             </div>
             <div className="grid grid-cols-2 gap-2.5">
@@ -488,14 +503,14 @@ export function AccountAndPages({
                 value={profileForm.cep}
                 onChange={(e) => setProfileForm({ ...profileForm, cep: e.target.value })}
                 placeholder="CEP"
-                className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/50 px-3 text-sm"
+                className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FAF7F7] px-3 text-sm"
               />
               <input
                 type="text"
                 value={profileForm.number}
                 onChange={(e) => setProfileForm({ ...profileForm, number: e.target.value })}
                 placeholder="Número / Apto"
-                className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/50 px-3 text-sm"
+                className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FAF7F7] px-3 text-sm"
               />
             </div>
             <input
@@ -503,13 +518,13 @@ export function AccountAndPages({
               value={profileForm.address}
               onChange={(e) => setProfileForm({ ...profileForm, address: e.target.value })}
               placeholder="Endereço (rua, bairro)"
-              className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/50 px-3 text-sm"
+              className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FAF7F7] px-3 text-sm"
             />
 
             <div className="flex gap-2 pt-1">
               <button
                 type="submit"
-                className="flex-1 min-h-[46px] rounded-xl bg-[#B3243F] text-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm active-press font-display font-extrabold text-sm"
+                className="flex-1 min-h-[46px] rounded-xl bg-[#B3243F] text-white border-2 border-[#3b1f1c] shadow-neubas-sm active-press font-display font-extrabold text-sm"
               >
                 Salvar meus dados
               </button>
@@ -517,7 +532,7 @@ export function AccountAndPages({
                 <button
                   type="button"
                   onClick={() => setEditingProfile(false)}
-                  className="min-h-[46px] px-4 rounded-xl bg-[#FBF1DE] border-2 border-[#3b1f1c] text-xs font-bold"
+                  className="min-h-[46px] px-4 rounded-xl bg-white border-2 border-[#3b1f1c] text-xs font-bold"
                 >
                   Cancelar
                 </button>
@@ -527,7 +542,7 @@ export function AccountAndPages({
         ) : (
           customer && (
             <div className="space-y-2.5">
-              <div className="rounded-xl bg-[#FBF1DE] border border-[#3b1f1c]/20 p-3 text-xs text-[#3b1f1c]/85 space-y-1">
+              <div className="rounded-xl bg-[#FAF7F7] border border-[#3b1f1c]/20 p-3 text-xs text-[#3b1f1c]/85 space-y-1">
                 {customer.whatsapp && <p>WhatsApp: {customer.whatsapp}</p>}
                 {customer.address && (
                   <p>

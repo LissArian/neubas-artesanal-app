@@ -1,6 +1,8 @@
 import {
   ArrowRight,
+  CheckCircle2,
   Gift,
+  MapPin,
   Minus,
   Package,
   Plus,
@@ -10,20 +12,19 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import {
-  formatBRL,
-  FREE_SHIPPING_THRESHOLD,
-  GIFT_PACKAGING_FEE,
-  MAX_CARD_MESSAGE_LENGTH,
-  STANDARD_SHIPPING_FEE,
-} from "../config/neubasConfig";
+import { formatBRL, MAX_CARD_MESSAGE_LENGTH } from "../config/neubasConfig";
+import { DEFAULT_PACKAGING_OPTIONS } from "../data/initialProducts";
 import type {
   ActiveBasketState,
   BagItem,
   BasketTier,
+  DeliveryLocation,
   PackagingId,
+  PackagingOption,
   Product,
+  ShippingConfig,
 } from "../types/neubas";
+import { resolveShippingConfig } from "../utils/shippingZones";
 
 export interface LiveBasketPreview {
   tier: BasketTier;
@@ -33,6 +34,7 @@ export interface LiveBasketPreview {
   subtotalBeforeDiscount: number;
   discountAmount: number;
   packagingFee: number;
+  packagingLabel: string;
   total: number;
 }
 
@@ -40,6 +42,9 @@ interface BagDrawerProps {
   isOpen: boolean;
   items: BagItem[];
   liveBasket: LiveBasketPreview | null;
+  deliveryLocation: DeliveryLocation | null;
+  packagingOptions?: PackagingOption[];
+  shippingConfig?: ShippingConfig;
   onClose: () => void;
   onUpdateQty: (itemId: string, delta: number) => void;
   onRemoveItem: (itemId: string) => void;
@@ -51,9 +56,15 @@ interface BagDrawerProps {
   onCommitAndStartAnotherBasket: () => void;
   onProceedToCheckout: () => void;
   onGoToMesa: () => void;
+  onOpenLocationModal: () => void;
 }
 
-export function calculateBagTotals(items: BagItem[], extraBasketTotal = 0) {
+export function calculateBagTotals(
+  items: BagItem[],
+  extraBasketTotal = 0,
+  deliveryLocation?: DeliveryLocation | null,
+  shippingConfig?: ShippingConfig
+) {
   const savedSubtotal = items.reduce(
     (sum, item) => sum + item.unitPrice * item.quantity,
     0
@@ -61,16 +72,24 @@ export function calculateBagTotals(items: BagItem[], extraBasketTotal = 0) {
   const subtotal = Number((savedSubtotal + extraBasketTotal).toFixed(2));
   const hasClub = items.some((i) => i.type === "club" || i.freeShippingEligible);
   const isEmpty = items.length === 0 && extraBasketTotal <= 0;
+
+  const cfg = resolveShippingConfig(shippingConfig);
+  const baseFee = deliveryLocation?.shippingFee ?? cfg.pinheirosFee;
+  const freeThreshold =
+    deliveryLocation?.freeShippingThreshold ?? cfg.pinheirosFreeThreshold;
+
   const freeShippingUnlocked =
-    !isEmpty && (hasClub || subtotal >= FREE_SHIPPING_THRESHOLD);
-  const shipping = isEmpty ? 0 : freeShippingUnlocked ? 0 : STANDARD_SHIPPING_FEE;
-  const remainingForFreeShipping = hasClub
-    ? 0
-    : Math.max(0, FREE_SHIPPING_THRESHOLD - subtotal);
+    !isEmpty && (hasClub || freeThreshold <= 0 || subtotal >= freeThreshold);
+  const shipping = isEmpty ? 0 : freeShippingUnlocked ? 0 : baseFee;
+  const remainingForFreeShipping =
+    hasClub || freeThreshold <= 0
+      ? 0
+      : Math.max(0, Number((freeThreshold - subtotal).toFixed(2)));
   const total = Number((subtotal + shipping).toFixed(2));
-  const progressPct = hasClub
-    ? 100
-    : Math.min(100, Math.round((subtotal / FREE_SHIPPING_THRESHOLD) * 100));
+  const progressPct =
+    hasClub || freeThreshold <= 0
+      ? 100
+      : Math.min(100, Math.round((subtotal / freeThreshold) * 100));
 
   return {
     subtotal,
@@ -79,7 +98,10 @@ export function calculateBagTotals(items: BagItem[], extraBasketTotal = 0) {
     hasClub,
     freeShippingUnlocked,
     remainingForFreeShipping,
+    freeThreshold,
     progressPct,
+    shippingMethodLabel:
+      deliveryLocation?.methodLabel ?? "Frete estimado (informe seu CEP)",
   };
 }
 
@@ -87,6 +109,9 @@ export function BagDrawer({
   isOpen,
   items,
   liveBasket,
+  deliveryLocation,
+  packagingOptions,
+  shippingConfig,
   onClose,
   onUpdateQty,
   onRemoveItem,
@@ -98,13 +123,20 @@ export function BagDrawer({
   onCommitAndStartAnotherBasket,
   onProceedToCheckout,
   onGoToMesa,
+  onOpenLocationModal,
 }: BagDrawerProps) {
   const [dragOffsetX, setDragOffsetX] = useState(0);
   const [isDraggingDrawer, setIsDraggingDrawer] = useState(false);
-  const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(
+    null
+  );
   const swipeAxisRef = useRef<"x" | "y" | null>(null);
 
-  // Lock background page scroll while the drawer is open on Android/iOS
+  const activePackagingOptions =
+    packagingOptions && packagingOptions.length > 0
+      ? packagingOptions
+      : DEFAULT_PACKAGING_OPTIONS;
+
   useEffect(() => {
     if (!isOpen) return;
     const prevOverflow = document.body.style.overflow;
@@ -129,8 +161,10 @@ export function BagDrawer({
     hasClub,
     freeShippingUnlocked,
     remainingForFreeShipping,
+    freeThreshold,
     progressPct,
-  } = calculateBagTotals(items, liveBasketTotal);
+    shippingMethodLabel,
+  } = calculateBagTotals(items, liveBasketTotal, deliveryLocation, shippingConfig);
 
   const handleTouchStart = (e: React.TouchEvent<HTMLElement>) => {
     const t = e.touches[0];
@@ -162,7 +196,8 @@ export function BagDrawer({
     const origin = touchStartRef.current;
     const elapsed = origin ? Math.max(1, Date.now() - origin.time) : 1000;
     const velocity = dragOffsetX / elapsed;
-    const shouldClose = dragOffsetX > 85 || (dragOffsetX > 36 && velocity > 0.35);
+    const shouldClose =
+      dragOffsetX > 85 || (dragOffsetX > 36 && velocity > 0.35);
 
     touchStartRef.current = null;
     swipeAxisRef.current = null;
@@ -176,7 +211,7 @@ export function BagDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-[#3b1f1c]/55 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex justify-end bg-[#432724]/45 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
       aria-label="Sua sacola Neubas"
@@ -192,72 +227,95 @@ export function BagDrawer({
             ? "none"
             : "transform 220ms cubic-bezier(0.16, 1, 0.3, 1)",
         }}
-        className="w-full max-w-[450px] h-full bg-white border-l-[3px] border-[#3b1f1c] flex flex-col shadow-2xl overscroll-contain"
+        className="w-full max-w-[460px] h-full bg-white border-l border-[#E7DCD6] flex flex-col shadow-2xl overscroll-contain"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Drawer Header */}
-        <div className="px-4 py-3.5 safe-top bg-white border-b-[2.5px] border-[#3b1f1c] flex items-center justify-between">
+        <div className="px-4 py-3.5 safe-top bg-[#FDFBF8] border-b border-[#E7DCD6] flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <ShoppingBag className="w-5 h-5 text-[#B3243F]" />
-            <h2 className="font-display font-extrabold text-xl text-[#3b1f1c]">
-              Sua Sacola
+            <ShoppingBag className="w-5 h-5 text-[#B81D38]" />
+            <h2 className="font-display font-extrabold text-xl text-[#432724]">
+              Sua Cesta &amp; Sacola
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Fechar sacola"
-            className="w-10 h-10 rounded-xl bg-white border-2 border-[#3b1f1c] active-press flex items-center justify-center text-[#3b1f1c]"
+            className="w-11 h-11 rounded-xl bg-white border border-[#E7DCD6] active-press flex items-center justify-center text-[#432724]"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Free Shipping Progress Bar */}
-        <div className="px-4 py-3 bg-white border-b-2 border-[#3b1f1c]/15 space-y-2">
-          <div className="flex items-center gap-2 text-xs font-bold text-[#3b1f1c]">
-            <Truck className="w-4 h-4 text-[#B3243F] shrink-0" />
+        {/* Regional Delivery & Free Shipping Progress Bar */}
+        <div className="px-4 py-3 bg-[#F2F8F4] border-b border-[#1E5631]/15 space-y-2">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="inline-flex items-center gap-1.5 font-bold text-[#432724] truncate">
+              <MapPin className="w-4 h-4 text-[#B81D38] shrink-0" />
+              <span className="truncate">
+                {deliveryLocation
+                  ? `${deliveryLocation.city}${
+                      deliveryLocation.uf ? ` - ${deliveryLocation.uf}` : ""
+                    } (${deliveryLocation.cep})`
+                  : "Informe sua cidade / CEP"}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenLocationModal();
+              }}
+              className="text-xs font-extrabold text-[#B81D38] underline whitespace-nowrap shrink-0"
+            >
+              {deliveryLocation ? "Trocar CEP" : "Informar CEP"}
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 text-xs font-bold text-[#432724]">
+            <Truck className="w-4 h-4 text-[#1E5631] shrink-0" />
             {hasClub ? (
-              <span className="text-[#5A2A45]">
+              <span className="text-[#1E5631]">
                 Frete grátis garantido pelo seu Club Neubas!
               </span>
             ) : freeShippingUnlocked ? (
-              <span className="text-[#3b1f1c]">
+              <span className="text-[#1E5631]">
                 Você ganhou frete grátis neste pedido!
               </span>
             ) : (
               <span>
                 Faltam{" "}
-                <strong className="text-[#B3243F] tabular-nums">
+                <strong className="text-[#B81D38] tabular-nums">
                   {formatBRL(remainingForFreeShipping)}
                 </strong>{" "}
-                para frete grátis (acima de {formatBRL(FREE_SHIPPING_THRESHOLD)})
+                para frete grátis (acima de {formatBRL(freeThreshold)})
               </span>
             )}
           </div>
-          <div className="h-2.5 w-full rounded-full bg-[#FAF7F7] border-2 border-[#3b1f1c] overflow-hidden">
+          <div className="h-2.5 w-full rounded-full bg-white border border-[#1E5631]/25 overflow-hidden">
             <div
               className="h-full transition-[width] duration-200"
               style={{
                 width: `${progressPct}%`,
-                backgroundColor: freeShippingUnlocked ? "#A9C93A" : "#B3243F",
+                backgroundColor: freeShippingUnlocked ? "#1E5631" : "#B81D38",
               }}
             />
           </div>
         </div>
 
         {/* Scrollable Items */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-3.5">
+        <div className="flex-1 overflow-y-auto p-4 space-y-4">
           {!hasAnyContent ? (
             <div className="h-full flex flex-col items-center justify-center text-center px-4 py-10 space-y-3">
-              <div className="w-16 h-16 rounded-2xl bg-white border-[2.5px] border-[#3b1f1c] shadow-neubas flex items-center justify-center">
-                <ShoppingBag className="w-8 h-8 text-[#B3243F]" />
+              <div className="w-16 h-16 rounded-2xl bg-[#FDFBF8] border border-[#E7DCD6] shadow-neubas-sm flex items-center justify-center">
+                <ShoppingBag className="w-8 h-8 text-[#B81D38]" />
               </div>
-              <h3 className="font-display font-extrabold text-lg text-[#3b1f1c]">
+              <h3 className="font-display font-extrabold text-xl text-[#432724]">
                 Sua sacola está vazia
               </h3>
-              <p className="text-sm text-[#3b1f1c]/75 max-w-[260px]">
-                Monte uma cesta fresquinha na Mesa da Neubas ou escolha um plano do Club com frete grátis.
+              <p className="text-sm text-[#432724]/80 max-w-[270px] leading-relaxed">
+                Toque no botão abaixo para ver todos os sabores e montar sua cesta artesanal.
               </p>
               <button
                 type="button"
@@ -265,25 +323,26 @@ export function BagDrawer({
                   onClose();
                   onGoToMesa();
                 }}
-                className="min-h-[46px] px-5 py-2.5 rounded-xl bg-[#B3243F] text-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm active-press font-display font-extrabold text-sm"
+                className="min-h-[50px] px-5 py-2.5 rounded-xl bg-[#B81D38] hover:bg-[#9E172F] text-white shadow-neubas-sm active-press font-display font-extrabold text-base"
               >
-                Montar minha cesta
+                Escolher meus doces
               </button>
             </div>
           ) : (
             <>
               {/* Live Active Basket directly inside Sacola */}
               {hasLiveBasket && liveBasket && (
-                <article className="rounded-2xl border-[2.5px] border-[#B3243F] bg-white p-3.5 shadow-neubas-sm space-y-3">
+                <article className="rounded-2xl border-2 border-[#B81D38]/75 bg-white p-4 shadow-neubas-sm space-y-4">
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <p className="text-[11px] font-bold text-[#B3243F]">
-                        Cesta atual · {liveBasket.itemCount}/{liveBasket.tier.capacity} doces
+                      <p className="text-xs font-bold text-[#B81D38]">
+                        Cesta atual · {liveBasket.itemCount}/
+                        {liveBasket.tier.capacity} itens
                         {liveBasket.tier.discountPercent > 0
                           ? ` · ${liveBasket.tier.discountPercent}% off`
                           : ""}
                       </p>
-                      <h3 className="font-display font-extrabold text-base text-[#3b1f1c] leading-snug">
+                      <h3 className="font-display font-extrabold text-lg text-[#432724] leading-snug">
                         Cesta {liveBasket.tier.name}
                       </h3>
                     </div>
@@ -292,110 +351,147 @@ export function BagDrawer({
                       type="button"
                       onClick={onClearActiveBasket}
                       aria-label="Esvaziar cesta atual"
-                      className="w-9 h-9 rounded-lg hover:bg-[#FBF1DE] text-[#3b1f1c]/70 hover:text-[#B3243F] flex items-center justify-center shrink-0"
+                      className="w-10 h-10 rounded-lg hover:bg-[#FDFBF8] text-[#432724]/70 hover:text-[#B81D38] flex items-center justify-center shrink-0"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
 
                   {/* Sweets inside active basket */}
-                  <ul className="divide-y divide-[#3b1f1c]/12 rounded-xl bg-[#FAF7F7] border border-[#3b1f1c]/20 px-2.5">
+                  <ul className="divide-y divide-[#E7DCD6] rounded-xl bg-[#FDFBF8] border border-[#E7DCD6] px-3">
                     {liveBasket.lines.map(({ product, qty }) => (
                       <li
                         key={product.id}
-                        className="py-2 flex items-center justify-between gap-2"
+                        className="py-2.5 flex items-center justify-between gap-2"
                       >
                         <div className="min-w-0">
-                          <p className="text-xs font-bold text-[#3b1f1c] truncate">
+                          <p className="text-sm font-bold text-[#432724] truncate">
                             {product.name}
                           </p>
-                          <p className="text-[11px] text-[#3b1f1c]/70 tabular-nums">
-                            {formatBRL(product.price)} cada
+                          <p className="text-xs text-[#432724]/70 tabular-nums">
+                            {formatBRL(product.price)}
+                            {product.unitLabel ? ` · ${product.unitLabel}` : " cada"}
                           </p>
                         </div>
 
-                        <div className="flex items-center gap-1 shrink-0">
+                        <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
                             onClick={() => onRemoveBasketProduct(product.id)}
                             aria-label={`Diminuir ${product.name}`}
-                            className="w-8 h-8 rounded-lg bg-white border border-[#3b1f1c] active-press flex items-center justify-center"
+                            className="w-9 h-9 rounded-lg bg-white border border-[#D8C9C1] active-press flex items-center justify-center"
                           >
-                            <Minus className="w-3 h-3" />
+                            <Minus className="w-3.5 h-3.5" />
                           </button>
-                          <span className="w-5 text-center font-display font-extrabold text-xs tabular-nums">
+                          <span className="w-6 text-center font-display font-extrabold text-sm tabular-nums">
                             {qty}
                           </span>
                           <button
                             type="button"
                             onClick={() => onAddBasketProduct(product)}
                             aria-label={`Aumentar ${product.name}`}
-                            className="w-8 h-8 rounded-lg bg-[#B3243F] text-white border border-[#3b1f1c] active-press flex items-center justify-center"
+                            className="w-9 h-9 rounded-lg bg-[#B81D38] text-white active-press flex items-center justify-center"
                           >
-                            <Plus className="w-3 h-3" />
+                            <Plus className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       </li>
                     ))}
                   </ul>
 
-                  {/* Compact Packaging Toggle right in Sacola */}
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => onChangeBasketPackaging("kraft")}
-                      className={`min-h-[42px] px-2.5 py-1.5 rounded-xl border text-left text-[11px] flex items-center gap-1.5 transition-colors ${
-                        liveBasket.basket.packaging === "kraft"
-                          ? "border-[#B3243F] bg-[#B3243F]/8 font-bold text-[#3b1f1c]"
-                          : "border-[#3b1f1c]/25 bg-white text-[#3b1f1c]/75"
-                      }`}
-                    >
-                      <Package className="w-3.5 h-3.5 text-[#C98A4B] shrink-0" />
-                      <span className="truncate">Kraft (R$ 0)</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onChangeBasketPackaging("presente")}
-                      className={`min-h-[42px] px-2.5 py-1.5 rounded-xl border text-left text-[11px] flex items-center gap-1.5 transition-colors ${
-                        liveBasket.basket.packaging === "presente"
-                          ? "border-[#B3243F] bg-[#B3243F]/8 font-bold text-[#3b1f1c]"
-                          : "border-[#3b1f1c]/25 bg-white text-[#3b1f1c]/75"
-                      }`}
-                    >
-                      <Gift className="w-3.5 h-3.5 text-[#B3243F] shrink-0" />
-                      <span className="truncate">
-                        Presente (+{formatBRL(GIFT_PACKAGING_FEE)})
-                      </span>
-                    </button>
+                  {/* Step 1: Dynamic Packaging Selector */}
+                  <div className="space-y-2">
+                    <p className="font-display font-extrabold text-sm text-[#432724]">
+                      Passo 1: Escolha a embalagem (toque para marcar)
+                    </p>
+                    <div className="grid grid-cols-1 gap-2">
+                      {activePackagingOptions.map((pack) => {
+                        const isSelected = liveBasket.basket.packaging === pack.id;
+                        return (
+                          <button
+                            key={pack.id}
+                            type="button"
+                            onClick={() => onChangeBasketPackaging(pack.id)}
+                            aria-pressed={isSelected}
+                            className={`min-h-[54px] px-3 py-2.5 rounded-xl border-2 text-left flex items-center justify-between gap-2 transition-colors ${
+                              isSelected
+                                ? "border-[#B81D38] bg-[#B81D38]/6 font-bold text-[#432724]"
+                                : "border-[#E7DCD6] bg-white text-[#432724]/85"
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              {pack.fee > 0 ? (
+                                <Gift className="w-5 h-5 text-[#B81D38] shrink-0" />
+                              ) : (
+                                <Package className="w-5 h-5 text-[#C89B3C] shrink-0" />
+                              )}
+                              <div className="min-w-0">
+                                <div className="text-sm font-bold text-[#432724] flex items-center gap-1.5 flex-wrap">
+                                  <span>{pack.name}</span>
+                                  {isSelected && (
+                                    <span className="text-xs font-extrabold text-[#B81D38] inline-flex items-center gap-0.5">
+                                      <CheckCircle2 className="w-3.5 h-3.5" />
+                                      Selecionada
+                                    </span>
+                                  )}
+                                </div>
+                                {pack.description && (
+                                  <p className="text-xs text-[#432724]/70 font-normal">
+                                    {pack.description}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                            <span
+                              className={`text-sm font-extrabold tabular-nums shrink-0 ${
+                                pack.fee > 0 ? "text-[#B81D38]" : "text-[#1E5631]"
+                              }`}
+                            >
+                              {pack.fee === 0 ? "Grátis" : `+${formatBRL(pack.fee)}`}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
 
-                  {/* Quick Card Message Input */}
-                  <div>
+                  {/* Step 2: Explicit Card Message Input */}
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="neubas-bag-card-msg"
+                      className="block font-display font-extrabold text-sm text-[#432724]"
+                    >
+                      Passo 2: Recado no cartão (opcional)
+                    </label>
+                    <p className="text-xs text-[#432724]/75">
+                      Quer escrever um bilhete? Digite abaixo. Se não quiser, deixe em branco.
+                    </p>
                     <input
+                      id="neubas-bag-card-msg"
                       type="text"
                       maxLength={MAX_CARD_MESSAGE_LENGTH}
                       value={liveBasket.basket.cardMessage}
                       onChange={(e) => onChangeBasketCardMessage(e.target.value)}
-                      placeholder="Recado para o cartão (opcional, até 140 car.)"
-                      className="w-full min-h-[38px] rounded-xl border border-[#3b1f1c]/35 bg-[#FAF7F7] px-2.5 text-xs text-[#3b1f1c] placeholder:text-[#3b1f1c]/45"
+                      placeholder="Ex.: Feliz Natal! Com muito carinho para você!"
+                      className="w-full min-h-[44px] rounded-xl border border-[#D8C9C1] bg-[#FDFBF8] px-3 text-sm text-[#432724] placeholder:text-[#432724]/45"
                     />
                   </div>
 
-                  <div className="flex items-center justify-between pt-1 border-t border-[#3b1f1c]/15">
+                  <div className="flex items-center justify-between pt-2 border-t border-[#E7DCD6]">
                     <button
                       type="button"
                       onClick={onCommitAndStartAnotherBasket}
-                      className="text-[11px] font-bold text-[#5A2A45] hover:underline"
+                      className="text-xs font-bold text-[#1E5631] underline"
                     >
                       + Montar outra cesta
                     </button>
                     <div className="text-right">
                       {liveBasket.discountAmount > 0 && (
-                        <span className="text-[11px] text-[#B3243F] mr-2 tabular-nums">
+                        <span className="text-xs text-[#1E5631] font-bold mr-2 tabular-nums">
                           −{formatBRL(liveBasket.discountAmount)}
                         </span>
                       )}
-                      <span className="font-display font-extrabold text-base text-[#B3243F] tabular-nums">
+                      <span className="font-display font-extrabold text-lg text-[#B81D38] tabular-nums">
                         {formatBRL(liveBasket.total)}
                       </span>
                     </div>
@@ -407,48 +503,50 @@ export function BagDrawer({
               {items.map((item) => (
                 <article
                   key={item.id}
-                  className="rounded-2xl border-[2px] border-[#3b1f1c] bg-white p-3.5 shadow-neubas-sm space-y-2.5"
+                  className="rounded-2xl border border-[#E7DCD6] bg-white p-3.5 shadow-neubas-sm space-y-2.5"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="text-[11px] font-bold text-[#5A2A45]">
+                      <p className="text-xs font-bold text-[#1E5631]">
                         {item.type === "club"
                           ? "Assinatura mensal · Frete grátis"
                           : item.type === "basket"
                           ? "Cesta fechada"
                           : "Doce avulso"}
                       </p>
-                      <h3 className="font-display font-extrabold text-base text-[#3b1f1c] leading-snug">
+                      <h3 className="font-display font-extrabold text-base text-[#432724] leading-snug">
                         {item.title}
                       </h3>
-                      <p className="text-xs text-[#3b1f1c]/75 mt-0.5">{item.subtitle}</p>
+                      <p className="text-xs text-[#432724]/75 mt-0.5">
+                        {item.subtitle}
+                      </p>
                     </div>
 
                     <button
                       type="button"
                       onClick={() => onRemoveItem(item.id)}
                       aria-label={`Remover ${item.title}`}
-                      className="w-9 h-9 rounded-lg hover:bg-[#FBF1DE] text-[#3b1f1c]/70 hover:text-[#B3243F] flex items-center justify-center shrink-0"
+                      className="w-10 h-10 rounded-lg hover:bg-[#FDFBF8] text-[#432724]/70 hover:text-[#B81D38] flex items-center justify-center shrink-0"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
 
                   {item.basketDetails && (
-                    <div className="rounded-xl bg-[#FAF7F7] border border-[#3b1f1c]/20 p-2.5 text-xs text-[#3b1f1c]/85 space-y-1">
+                    <div className="rounded-xl bg-[#FDFBF8] border border-[#E7DCD6] p-2.5 text-xs text-[#432724]/85 space-y-1">
                       <p className="leading-snug">
                         {item.basketDetails.lines
                           .map((l) => `${l.qty}x ${l.name}`)
                           .join(" · ")}
                       </p>
-                      <p className="text-[11px] text-[#5A2A45] font-medium">
+                      <p className="text-xs text-[#1E5631] font-medium">
                         Embalagem: {item.basketDetails.packagingLabel}
                         {item.basketDetails.discountPercent > 0
                           ? ` · ${item.basketDetails.discountPercent}% off aplicado`
                           : ""}
                       </p>
                       {item.basketDetails.cardMessage && (
-                        <p className="text-[11px] italic text-[#3b1f1c]">
+                        <p className="text-xs italic text-[#432724]">
                           Cartão: “{item.basketDetails.cardMessage}”
                         </p>
                       )}
@@ -461,9 +559,9 @@ export function BagDrawer({
                         type="button"
                         onClick={() => onUpdateQty(item.id, -1)}
                         aria-label={`Diminuir quantidade de ${item.title}`}
-                        className="w-9 h-9 rounded-lg bg-white border-2 border-[#3b1f1c] active-press flex items-center justify-center"
+                        className="w-10 h-10 rounded-lg bg-white border border-[#D8C9C1] active-press flex items-center justify-center"
                       >
-                        <Minus className="w-3.5 h-3.5" />
+                        <Minus className="w-4 h-4" />
                       </button>
                       <span className="w-7 text-center font-display font-extrabold text-sm tabular-nums">
                         {item.quantity}
@@ -472,13 +570,13 @@ export function BagDrawer({
                         type="button"
                         onClick={() => onUpdateQty(item.id, 1)}
                         aria-label={`Aumentar quantidade de ${item.title}`}
-                        className="w-9 h-9 rounded-lg bg-white border-2 border-[#3b1f1c] active-press flex items-center justify-center"
+                        className="w-10 h-10 rounded-lg bg-white border border-[#D8C9C1] active-press flex items-center justify-center"
                       >
-                        <Plus className="w-3.5 h-3.5" />
+                        <Plus className="w-4 h-4" />
                       </button>
                     </div>
 
-                    <span className="font-display font-extrabold text-base text-[#B3243F] tabular-nums">
+                    <span className="font-display font-extrabold text-base text-[#B81D38] tabular-nums">
                       {formatBRL(item.unitPrice * item.quantity)}
                     </span>
                   </div>
@@ -490,23 +588,25 @@ export function BagDrawer({
 
         {/* Sticky Drawer Footer */}
         {hasAnyContent && (
-          <div className="p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] bg-white border-t-[2.5px] border-[#3b1f1c] space-y-3">
+          <div className="p-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] bg-[#FDFBF8] border-t border-[#E7DCD6] space-y-3">
             <div className="space-y-1 text-sm">
-              <div className="flex justify-between text-[#3b1f1c]/80">
+              <div className="flex justify-between text-[#432724]/80">
                 <span>Subtotal</span>
-                <span className="tabular-nums font-medium">{formatBRL(subtotal)}</span>
+                <span className="tabular-nums font-medium">
+                  {formatBRL(subtotal)}
+                </span>
               </div>
-              <div className="flex justify-between text-[#3b1f1c]/80">
-                <span>Frete</span>
-                <span className="tabular-nums font-bold text-[#3b1f1c]">
+              <div className="flex justify-between items-start gap-2 text-[#432724]/80">
+                <span className="text-xs leading-snug">{shippingMethodLabel}</span>
+                <span className="tabular-nums font-bold text-[#1E5631] shrink-0">
                   {shipping === 0 ? "Grátis" : formatBRL(shipping)}
                 </span>
               </div>
-              <div className="flex justify-between items-baseline pt-1.5 border-t border-[#3b1f1c]/15">
-                <span className="font-display font-extrabold text-base text-[#3b1f1c]">
+              <div className="flex justify-between items-baseline pt-1.5 border-t border-[#E7DCD6]">
+                <span className="font-display font-extrabold text-base text-[#432724]">
                   Total
                 </span>
-                <span className="font-display font-extrabold text-2xl text-[#B3243F] tabular-nums">
+                <span className="font-display font-extrabold text-2xl text-[#B81D38] tabular-nums">
                   {formatBRL(total)}
                 </span>
               </div>
@@ -515,9 +615,9 @@ export function BagDrawer({
             <button
               type="button"
               onClick={onProceedToCheckout}
-              className="w-full min-h-[50px] px-4 py-3 rounded-2xl bg-[#B3243F] hover:bg-[#9c1d35] text-[#FBF1DE] border-[2.5px] border-[#3b1f1c] shadow-neubas active-press font-display font-extrabold text-base flex items-center justify-center gap-2"
+              className="w-full min-h-[54px] px-4 py-3 rounded-2xl bg-[#B81D38] hover:bg-[#9E172F] text-white shadow-neubas active-press font-display font-extrabold text-base flex items-center justify-center gap-2"
             >
-              <span>Finalizar pedido</span>
+              <span>Passo 3: Finalizar pedido</span>
               <ArrowRight className="w-5 h-5" />
             </button>
           </div>

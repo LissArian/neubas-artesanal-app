@@ -1,0 +1,1204 @@
+import express, { type Express, type Request, type Response, Router } from "express";
+import {
+  checkLoginRateLimit,
+  issueAdminToken,
+  recordLoginAttempt,
+  requireAdmin,
+  verifyServerStaffCode,
+} from "./auth.ts";
+import {
+  type BrandRow,
+  ensureSchema,
+  getPool,
+  isDatabaseConfigured,
+  mapBrandRow,
+  mapProductRow,
+  type ProductRow,
+} from "./db.ts";
+import {
+  ALLOWED_MEDIA_MIMES,
+  isObjectStorageConfigured,
+  isValidMediaId,
+  MAX_MEDIA_UPLOAD_BYTES,
+  readMediaAsset,
+  saveMediaBuffer,
+} from "./storage.ts";
+
+const VALID_CATEGORIES = new Set([
+  "Cookies",
+  "Bolos & Bakes",
+  "Patisserie",
+  "Geleias & Doces de Tacho",
+  "Direto da Fazenda",
+  "Linha Fitness",
+  "Saladas de fruta",
+]);
+
+const VALID_ILLUSTRATIONS = new Set([
+  "cookie-belga",
+  "cookie-red",
+  "cookie-caramel",
+  "cookie-pistache",
+  "cookie-limao",
+  "cake-pistache",
+  "bake-brownie",
+  "cake-laranja",
+  "bake-roll",
+  "patisserie-berry",
+  "patisserie-choux",
+  "patisserie-mille",
+  "patisserie-lemon",
+  "fruit-tropical",
+  "fruit-yogurt",
+  "fruit-citrus",
+]);
+
+const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
+const SAFE_ID_RE = /^[a-zA-Z0-9_-]{2,80}$/;
+const INFINITEPAY_HANDLE_RE = /^[a-zA-Z0-9._-]{2,45}$/;
+
+function cleanString(value: unknown, maxLen: number): string {
+  return String(value ?? "").trim().slice(0, maxLen);
+}
+
+function sanitizeInfinitePayHandle(raw: unknown): string | null {
+  const cleaned = cleanString(raw, 50).replace(/^\$+/, "");
+  if (!cleaned) return null;
+  return INFINITEPAY_HANDLE_RE.test(cleaned) ? cleaned : null;
+}
+
+function sanitizeStoreConfig(body: Record<string, unknown>) {
+  const out: Record<string, unknown> = {};
+
+  if (typeof body.christmasTheme === "boolean") {
+    out.christmasTheme = body.christmasTheme;
+  }
+
+  if (body.shippingConfig && typeof body.shippingConfig === "object") {
+    const s = body.shippingConfig as Record<string, unknown>;
+    const num = (v: unknown, fallback: number, max: number) => {
+      const n = Number(v);
+      return Number.isFinite(n) && n >= 0 && n <= max ? Number(n.toFixed(2)) : fallback;
+    };
+    out.shippingConfig = {
+      pinheirosFee: num(s.pinheirosFee, 7, 500),
+      pinheirosFreeThreshold: num(s.pinheirosFreeThreshold, 120, 5000),
+      esFee: num(s.esFee, 19.9, 500),
+      esFreeThreshold: num(s.esFreeThreshold, 150, 5000),
+      brasilFee: num(s.brasilFee, 28.9, 500),
+      brasilFreeThreshold: num(s.brasilFreeThreshold, 180, 5000),
+    };
+  }
+
+  if (Array.isArray(body.clubPlans)) {
+    const plans = body.clubPlans
+      .slice(0, 12)
+      .map((item, idx) => {
+        if (!item || typeof item !== "object") return null;
+        const p = item as Record<string, unknown>;
+        const id = cleanString(p.id, 60) || `club-${idx + 1}`;
+        const name = cleanString(p.name, 80);
+        const price = Number(p.price);
+        if (!SAFE_ID_RE.test(id) || !name || !Number.isFinite(price) || price <= 0 || price > 10000) {
+          return null;
+        }
+        const perks = Array.isArray(p.perks)
+          ? p.perks
+              .slice(0, 10)
+              .map((pk) => cleanString(pk, 160))
+              .filter(Boolean)
+          : [];
+        const accentRaw = cleanString(p.accentColor, 16);
+        return {
+          id,
+          name,
+          price: Number(price.toFixed(2)),
+          frequencyLabel: cleanString(p.frequencyLabel, 30) || "mês",
+          highlight: cleanString(p.highlight, 40) || undefined,
+          accentColor: HEX_COLOR_RE.test(accentRaw) ? accentRaw : "#B81D38",
+          summary: cleanString(p.summary, 240),
+          perks,
+        };
+      })
+      .filter(Boolean);
+    if (plans.length > 0) {
+      out.clubPlans = plans;
+    }
+  }
+
+  if (Array.isArray(body.basketTiers)) {
+    const tiers = body.basketTiers
+      .slice(0, 10)
+      .map((item, idx) => {
+        if (!item || typeof item !== "object") return null;
+        const t = item as Record<string, unknown>;
+        const id = cleanString(t.id, 60) || `cesta-${idx + 1}`;
+        const name = cleanString(t.name, 60);
+        const capacity = Math.floor(Number(t.capacity));
+        const discountPercent = Number(t.discountPercent ?? 0);
+        if (
+          !SAFE_ID_RE.test(id) ||
+          !name ||
+          !Number.isFinite(capacity) ||
+          capacity < 1 ||
+          capacity > 50 ||
+          !Number.isFinite(discountPercent) ||
+          discountPercent < 0 ||
+          discountPercent > 60
+        ) {
+          return null;
+        }
+        const accentRaw = cleanString(t.accentColor, 16);
+        return {
+          id,
+          name,
+          capacity,
+          discountPercent: Number(discountPercent.toFixed(1)),
+          subtitle:
+            cleanString(t.subtitle, 100) ||
+            `${capacity} pacotes ou potes${discountPercent > 0 ? ` · ${discountPercent}% off` : ""}`,
+          accentColor: HEX_COLOR_RE.test(accentRaw) ? accentRaw : "#B81D38",
+        };
+      })
+      .filter(Boolean);
+    if (tiers.length > 0) {
+      out.basketTiers = tiers;
+    }
+  }
+
+  if (Array.isArray(body.packagingOptions)) {
+    const packs = body.packagingOptions
+      .slice(0, 10)
+      .map((item, idx) => {
+        if (!item || typeof item !== "object") return null;
+        const pk = item as Record<string, unknown>;
+        const id = cleanString(pk.id, 60) || `emb-${idx + 1}`;
+        const name = cleanString(pk.name, 80);
+        const fee = Number(pk.fee ?? 0);
+        if (!SAFE_ID_RE.test(id) || !name || !Number.isFinite(fee) || fee < 0 || fee > 500) {
+          return null;
+        }
+        return {
+          id,
+          name,
+          description: cleanString(pk.description, 160),
+          fee: Number(fee.toFixed(2)),
+        };
+      })
+      .filter(Boolean);
+    if (packs.length > 0) {
+      out.packagingOptions = packs;
+    }
+  }
+
+  return out;
+}
+
+function sanitizeMediaUrl(raw: unknown): string | null {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed || trimmed.length > 2048) return null;
+
+  if (trimmed.startsWith("/api/media/")) {
+    const id = trimmed.slice("/api/media/".length);
+    return isValidMediaId(id) ? trimmed : null;
+  }
+
+  if (trimmed.startsWith("/src/assets/") && !trimmed.includes("..")) {
+    return trimmed;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+
+  if (parsed.protocol !== "https:") return null;
+
+  const gdriveMatch = trimmed.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i);
+  if (gdriveMatch?.[1]) {
+    return `https://drive.google.com/uc?export=download&id=${gdriveMatch[1]}`;
+  }
+  const gdriveOpen = trimmed.match(/drive\.google\.com\/open\?id=([a-zA-Z0-9_-]+)/i);
+  if (gdriveOpen?.[1]) {
+    return `https://drive.google.com/uc?export=download&id=${gdriveOpen[1]}`;
+  }
+
+  return parsed.toString();
+}
+
+function getClientIp(req: Request): string {
+  const fwd = req.headers["x-forwarded-for"];
+  if (typeof fwd === "string" && fwd.length > 0) {
+    return fwd.split(",")[0].trim();
+  }
+  return req.socket.remoteAddress || "unknown";
+}
+
+function resolvePublicOrigin(req: Request): string {
+  const envUrl = process.env.APP_URL?.trim();
+  if (envUrl && /^https?:\/\//i.test(envUrl)) {
+    return envUrl.replace(/\/+$/, "");
+  }
+  const protoHeader = req.headers["x-forwarded-proto"];
+  const proto =
+    typeof protoHeader === "string" && protoHeader.split(",")[0].trim() === "https"
+      ? "https"
+      : req.protocol || "https";
+  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim();
+  if (!host || !/^[a-zA-Z0-9.:-]+$/.test(host)) {
+    return "https://www.neubas.com.br";
+  }
+  return `${proto}://${host}`;
+}
+
+function parseProductInput(body: Record<string, unknown>, idOverride?: string) {
+  const id = cleanString(idOverride ?? body.id, 80);
+  if (!SAFE_ID_RE.test(id)) {
+    return { error: "Identificador do produto inválido." };
+  }
+
+  const name = cleanString(body.name, 140);
+  if (!name) {
+    return { error: "Nome do produto é obrigatório." };
+  }
+
+  const category = cleanString(body.category, 40);
+  if (!VALID_CATEGORIES.has(category)) {
+    return { error: "Categoria inválida." };
+  }
+
+  const price = Number(body.price);
+  if (!Number.isFinite(price) || price <= 0 || price > 100_000) {
+    return { error: "Preço inválido." };
+  }
+
+  const pidRaw =
+    body.pid !== undefined && body.pid !== null && body.pid !== ""
+      ? Number(body.pid)
+      : null;
+  const pid = pidRaw !== null && Number.isInteger(pidRaw) && pidRaw > 0 ? pidRaw : null;
+
+  const weight = cleanString(body.weight, 40) || null;
+  const unitLabel = cleanString(body.unitLabel, 60) || null;
+  const availability = body.availability === "encomenda" ? "encomenda" : "semanal";
+  const tag = cleanString(body.tag, 40) || null;
+  const dietaryInfo = cleanString(body.dietaryInfo, 80) || null;
+  const localOnlyPinheiros =
+    body.localOnlyPinheiros !== undefined
+      ? Boolean(body.localOnlyPinheiros)
+      : category === "Saladas de fruta" || category === "Direto da Fazenda";
+  const description =
+    cleanString(body.description, 600) ||
+    "Receita artesanal da cozinha Neubas preparada em pequenos lotes.";
+  const imageUrl = sanitizeMediaUrl(body.image);
+  const videoUrl = sanitizeMediaUrl(body.videoUrl);
+
+  const rawIllustration = cleanString(body.illustration, 40);
+  const illustration = VALID_ILLUSTRATIONS.has(rawIllustration)
+    ? rawIllustration
+    : "cookie-belga";
+
+  const rawAccent = cleanString(body.accentColor, 16);
+  const accentColor = HEX_COLOR_RE.test(rawAccent) ? rawAccent : "#B81D38";
+
+  const featuredReel = Boolean(body.featuredReel);
+  const visible = body.visible === undefined ? true : Boolean(body.visible);
+
+  return {
+    data: {
+      id,
+      pid,
+      name,
+      category,
+      price: Number(price.toFixed(2)),
+      weight,
+      unitLabel,
+      availability,
+      tag,
+      dietaryInfo,
+      localOnlyPinheiros,
+      description,
+      imageUrl,
+      videoUrl,
+      illustration,
+      accentColor,
+      featuredReel,
+      visible,
+    },
+  };
+}
+
+async function resolveActiveInfinitePayHandle(): Promise<string | null> {
+  const fromEnv = sanitizeInfinitePayHandle(process.env.INFINITEPAY_HANDLE);
+  if (fromEnv) return fromEnv;
+
+  if (!isDatabaseConfigured()) return null;
+  try {
+    await ensureSchema();
+    const pool = getPool();
+    const res = await pool.query<{ infinite_pay_handle: string | null }>(
+      `SELECT infinite_pay_handle FROM brand_settings WHERE id = 'default'`
+    );
+    return sanitizeInfinitePayHandle(res.rows[0]?.infinite_pay_handle);
+  } catch {
+    return null;
+  }
+}
+
+export function createApiRouter(): Router {
+  const router = Router();
+
+  // Health & status check (safe metadata only, never exposes credentials)
+  router.get("/health", async (_req: Request, res: Response) => {
+    const dbConfigured = isDatabaseConfigured();
+    if (!dbConfigured) {
+      res.json({
+        ok: true,
+        database: "unconfigured",
+        storage: isObjectStorageConfigured() ? "object-storage" : "none",
+        infinitePay: Boolean(sanitizeInfinitePayHandle(process.env.INFINITEPAY_HANDLE)),
+      });
+      return;
+    }
+
+    try {
+      await ensureSchema();
+      const pool = getPool();
+      await pool.query("SELECT 1");
+      const ipHandle = await resolveActiveInfinitePayHandle();
+      res.json({
+        ok: true,
+        database: "neon",
+        storage: isObjectStorageConfigured() ? "object-storage" : "postgres",
+        infinitePay: Boolean(ipHandle),
+      });
+    } catch (err) {
+      console.error("Neon health check failed:", err);
+      res.status(503).json({
+        ok: false,
+        database: "error",
+        storage: isObjectStorageConfigured() ? "object-storage" : "postgres",
+      });
+    }
+  });
+
+  // Public bootstrap: returns live catalog + brand/store settings from Neon Postgres
+  router.get("/bootstrap", async (_req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store, max-age=0");
+
+    const envHandle = sanitizeInfinitePayHandle(process.env.INFINITEPAY_HANDLE);
+
+    if (!isDatabaseConfigured()) {
+      res.json({
+        configured: false,
+        products: [],
+        brand: envHandle ? { infinitePayHandle: envHandle } : {},
+        infinitePayConfigured: Boolean(envHandle),
+      });
+      return;
+    }
+
+    try {
+      await ensureSchema();
+      const pool = getPool();
+
+      const [productsRes, brandRes] = await Promise.all([
+        pool.query<ProductRow>(
+          `
+          SELECT id, pid, name, category, price, weight, unit_label, availability,
+                 tag, dietary_info, local_only_pinheiros, description, image_url,
+                 video_url, illustration, accent_color, featured_reel, visible
+          FROM products
+          ORDER BY sort_order ASC, created_at DESC
+          `
+        ),
+        pool.query<BrandRow>(
+          `SELECT logo_url, app_icon_url, brand_name, infinite_pay_handle, store_config_json FROM brand_settings WHERE id = 'default'`
+        ),
+      ]);
+
+      const brand = mapBrandRow(brandRes.rows[0]);
+      res.json({
+        configured: true,
+        source: "neon",
+        products: productsRes.rows.map(mapProductRow),
+        brand,
+        infinitePayConfigured: Boolean(envHandle || brand.infinitePayHandle),
+      });
+    } catch (err) {
+      console.error("GET /api/bootstrap failed:", err);
+      res.status(500).json({ error: "Não foi possível carregar os dados do banco Neon." });
+    }
+  });
+
+  // Public media streaming with HTTP Range support (for mobile MP4 video playback)
+  router.get("/media/:id", async (req: Request, res: Response) => {
+    if (!isDatabaseConfigured()) {
+      res.status(404).end();
+      return;
+    }
+
+    const id = String(req.params.id || "");
+    if (!isValidMediaId(id)) {
+      res.status(400).json({ error: "Identificador de mídia inválido." });
+      return;
+    }
+
+    try {
+      const asset = await readMediaAsset(id);
+      if (!asset) {
+        res.status(404).end();
+        return;
+      }
+
+      const totalLength = asset.buffer.length;
+      res.setHeader("Content-Type", asset.mimeType);
+      res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Content-Security-Policy", "default-src 'none'");
+      res.setHeader("Accept-Ranges", "bytes");
+
+      const rangeHeader = req.headers.range;
+      if (rangeHeader && rangeHeader.startsWith("bytes=")) {
+        const [startStr, endStr] = rangeHeader.slice("bytes=".length).split("-");
+        const start = startStr ? Number.parseInt(startStr, 10) : 0;
+        const end = endStr ? Number.parseInt(endStr, 10) : totalLength - 1;
+
+        if (
+          Number.isFinite(start) &&
+          Number.isFinite(end) &&
+          start >= 0 &&
+          end < totalLength &&
+          start <= end
+        ) {
+          const chunk = asset.buffer.subarray(start, end + 1);
+          res.status(206);
+          res.setHeader("Content-Range", `bytes ${start}-${end}/${totalLength}`);
+          res.setHeader("Content-Length", String(chunk.length));
+          res.end(chunk);
+          return;
+        }
+      }
+
+      res.setHeader("Content-Length", String(totalLength));
+      res.status(200).end(asset.buffer);
+    } catch (err) {
+      console.error("GET /api/media/:id failed:", err);
+      res.status(500).end();
+    }
+  });
+
+  // Server-side Admin login (rate-limited, issues signed Bearer token)
+  router.post("/admin/login", express.json({ limit: "16kb" }), (req: Request, res: Response) => {
+    const clientKey = getClientIp(req);
+    const rate = checkLoginRateLimit(clientKey);
+    if (!rate.allowed) {
+      res.status(429).json({
+        ok: false,
+        lockedSeconds: rate.lockedSeconds,
+        error: `Muitas tentativas. Aguarde ${rate.lockedSeconds}s.`,
+      });
+      return;
+    }
+
+    const code = typeof req.body?.code === "string" ? req.body.code : "";
+    const valid = verifyServerStaffCode(code);
+    if (!valid) {
+      const lockedSeconds = recordLoginAttempt(clientKey, false);
+      res.status(401).json({
+        ok: false,
+        lockedSeconds,
+        error: lockedSeconds
+          ? `Muitas tentativas. Aguarde ${lockedSeconds}s.`
+          : "Código da equipe inválido.",
+      });
+      return;
+    }
+
+    recordLoginAttempt(clientKey, true);
+    const session = issueAdminToken();
+    res.json({ ok: true, token: session.token, expiresAt: session.expiresAt });
+  });
+
+  // Admin: Upload image/video directly to Neon Object Storage or Neon Postgres
+  router.post(
+    "/admin/media",
+    requireAdmin,
+    express.raw({ type: () => true, limit: "4200kb" }),
+    async (req: Request, res: Response) => {
+      if (!isDatabaseConfigured()) {
+        res.status(503).json({ error: "Banco Neon não configurado neste ambiente." });
+        return;
+      }
+
+      const contentTypeHeader = String(req.headers["content-type"] || "")
+        .split(";")[0]
+        .trim()
+        .toLowerCase();
+
+      if (!ALLOWED_MEDIA_MIMES.has(contentTypeHeader)) {
+        res.status(400).json({
+          error:
+            "Formato não suportado. Envie PNG, JPG, WebP, GIF ou vídeo MP4/WebM/MOV.",
+        });
+        return;
+      }
+
+      const buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      if (buffer.length === 0) {
+        res.status(400).json({ error: "Arquivo vazio." });
+        return;
+      }
+      if (buffer.length > MAX_MEDIA_UPLOAD_BYTES) {
+        res.status(413).json({
+          error:
+            "Arquivo maior que 4 MB. Para vídeos maiores, use um link público (Google Drive ou URL .mp4).",
+        });
+        return;
+      }
+
+      try {
+        const saved = await saveMediaBuffer(buffer, contentTypeHeader);
+        res.status(201).json(saved);
+      } catch (err) {
+        console.error("POST /api/admin/media failed:", err);
+        res.status(500).json({
+          error:
+            err instanceof Error
+              ? err.message
+              : "Não foi possível salvar a mídia no banco Neon.",
+        });
+      }
+    }
+  );
+
+  // Admin: Create product
+  router.post(
+    "/admin/products",
+    requireAdmin,
+    express.json({ limit: "64kb" }),
+    async (req: Request, res: Response) => {
+      if (!isDatabaseConfigured()) {
+        res.status(503).json({ error: "Banco Neon não configurado neste ambiente." });
+        return;
+      }
+
+      const parsed = parseProductInput((req.body ?? {}) as Record<string, unknown>);
+      if ("error" in parsed) {
+        res.status(400).json({ error: parsed.error });
+        return;
+      }
+
+      const p = parsed.data;
+      try {
+        await ensureSchema();
+        const pool = getPool();
+        const minOrderRes = await pool.query<{ min_order: number | null }>(
+          `SELECT MIN(sort_order) AS min_order FROM products`
+        );
+        const nextSortOrder = (minOrderRes.rows[0]?.min_order ?? 1) - 1;
+
+        const result = await pool.query<ProductRow>(
+          `
+          INSERT INTO products (
+            id, pid, name, category, price, weight, unit_label, availability,
+            tag, dietary_info, local_only_pinheiros, description, image_url,
+            video_url, illustration, accent_color, featured_reel, visible,
+            sort_order, updated_at
+          )
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,now())
+          ON CONFLICT (id) DO UPDATE SET
+            pid = EXCLUDED.pid,
+            name = EXCLUDED.name,
+            category = EXCLUDED.category,
+            price = EXCLUDED.price,
+            weight = EXCLUDED.weight,
+            unit_label = EXCLUDED.unit_label,
+            availability = EXCLUDED.availability,
+            tag = EXCLUDED.tag,
+            dietary_info = EXCLUDED.dietary_info,
+            local_only_pinheiros = EXCLUDED.local_only_pinheiros,
+            description = EXCLUDED.description,
+            image_url = EXCLUDED.image_url,
+            video_url = EXCLUDED.video_url,
+            illustration = EXCLUDED.illustration,
+            accent_color = EXCLUDED.accent_color,
+            featured_reel = EXCLUDED.featured_reel,
+            visible = EXCLUDED.visible,
+            updated_at = now()
+          RETURNING id, pid, name, category, price, weight, unit_label, availability,
+                    tag, dietary_info, local_only_pinheiros, description, image_url,
+                    video_url, illustration, accent_color, featured_reel, visible
+          `,
+          [
+            p.id,
+            p.pid,
+            p.name,
+            p.category,
+            p.price,
+            p.weight,
+            p.unitLabel,
+            p.availability,
+            p.tag,
+            p.dietaryInfo,
+            p.localOnlyPinheiros,
+            p.description,
+            p.imageUrl,
+            p.videoUrl,
+            p.illustration,
+            p.accentColor,
+            p.featuredReel,
+            p.visible,
+            nextSortOrder,
+          ]
+        );
+
+        res.status(201).json({ product: mapProductRow(result.rows[0]) });
+      } catch (err) {
+        console.error("POST /api/admin/products failed:", err);
+        res.status(500).json({ error: "Não foi possível salvar o produto no Neon." });
+      }
+    }
+  );
+
+  // Admin: Update product
+  router.put(
+    "/admin/products/:id",
+    requireAdmin,
+    express.json({ limit: "64kb" }),
+    async (req: Request, res: Response) => {
+      if (!isDatabaseConfigured()) {
+        res.status(503).json({ error: "Banco Neon não configurado neste ambiente." });
+        return;
+      }
+
+      const routeId = String(req.params.id || "");
+      const parsed = parseProductInput((req.body ?? {}) as Record<string, unknown>, routeId);
+      if ("error" in parsed) {
+        res.status(400).json({ error: parsed.error });
+        return;
+      }
+
+      const p = parsed.data;
+      try {
+        await ensureSchema();
+        const pool = getPool();
+        const result = await pool.query<ProductRow>(
+          `
+          INSERT INTO products (
+            id, pid, name, category, price, weight, unit_label, availability,
+            tag, dietary_info, local_only_pinheiros, description, image_url,
+            video_url, illustration, accent_color, featured_reel, visible, updated_at
+          )
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,now())
+          ON CONFLICT (id) DO UPDATE SET
+            pid = EXCLUDED.pid,
+            name = EXCLUDED.name,
+            category = EXCLUDED.category,
+            price = EXCLUDED.price,
+            weight = EXCLUDED.weight,
+            unit_label = EXCLUDED.unit_label,
+            availability = EXCLUDED.availability,
+            tag = EXCLUDED.tag,
+            dietary_info = EXCLUDED.dietary_info,
+            local_only_pinheiros = EXCLUDED.local_only_pinheiros,
+            description = EXCLUDED.description,
+            image_url = EXCLUDED.image_url,
+            video_url = EXCLUDED.video_url,
+            illustration = EXCLUDED.illustration,
+            accent_color = EXCLUDED.accent_color,
+            featured_reel = EXCLUDED.featured_reel,
+            visible = EXCLUDED.visible,
+            updated_at = now()
+          RETURNING id, pid, name, category, price, weight, unit_label, availability,
+                    tag, dietary_info, local_only_pinheiros, description, image_url,
+                    video_url, illustration, accent_color, featured_reel, visible
+          `,
+          [
+            p.id,
+            p.pid,
+            p.name,
+            p.category,
+            p.price,
+            p.weight,
+            p.unitLabel,
+            p.availability,
+            p.tag,
+            p.dietaryInfo,
+            p.localOnlyPinheiros,
+            p.description,
+            p.imageUrl,
+            p.videoUrl,
+            p.illustration,
+            p.accentColor,
+            p.featuredReel,
+            p.visible,
+          ]
+        );
+
+        res.json({ product: mapProductRow(result.rows[0]) });
+      } catch (err) {
+        console.error("PUT /api/admin/products/:id failed:", err);
+        res.status(500).json({ error: "Não foi possível atualizar o produto no Neon." });
+      }
+    }
+  );
+
+  // Admin: Delete product
+  router.delete(
+    "/admin/products/:id",
+    requireAdmin,
+    async (req: Request, res: Response) => {
+      if (!isDatabaseConfigured()) {
+        res.status(503).json({ error: "Banco Neon não configurado neste ambiente." });
+        return;
+      }
+
+      const id = cleanString(req.params.id, 80);
+      if (!SAFE_ID_RE.test(id)) {
+        res.status(400).json({ error: "ID do produto inválido." });
+        return;
+      }
+
+      try {
+        await ensureSchema();
+        const pool = getPool();
+        await pool.query(`DELETE FROM products WHERE id = $1`, [id]);
+        res.json({ ok: true, id });
+      } catch (err) {
+        console.error("DELETE /api/admin/products/:id failed:", err);
+        res.status(500).json({ error: "Não foi possível excluir o produto no Neon." });
+      }
+    }
+  );
+
+  // Admin: Update Brand Settings (Logo, App Icon, InfinitePay, Shipping, Clubs, Baskets & Christmas Theme)
+  router.put(
+    "/admin/brand",
+    requireAdmin,
+    express.json({ limit: "128kb" }),
+    async (req: Request, res: Response) => {
+      if (!isDatabaseConfigured()) {
+        res.status(503).json({ error: "Banco Neon não configurado neste ambiente." });
+        return;
+      }
+
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const logoUrl = body.logoUrl ? sanitizeMediaUrl(body.logoUrl) : null;
+      const appIconUrl = body.appIconUrl ? sanitizeMediaUrl(body.appIconUrl) : null;
+      const brandName = cleanString(body.brandName, 80) || null;
+      const rawHandle = cleanString(body.infinitePayHandle, 50);
+      const infinitePayHandle = rawHandle
+        ? sanitizeInfinitePayHandle(rawHandle)
+        : null;
+
+      if (body.logoUrl && !logoUrl) {
+        res.status(400).json({ error: "URL da logo inválida." });
+        return;
+      }
+      if (body.appIconUrl && !appIconUrl) {
+        res.status(400).json({ error: "URL do ícone inválida." });
+        return;
+      }
+      if (rawHandle && !infinitePayHandle) {
+        res.status(400).json({
+          error:
+            "InfiniteTag inválida. Use apenas letras, números, ponto, hífen ou underline (sem $).",
+        });
+        return;
+      }
+
+      const sanitizedConfig = sanitizeStoreConfig(body);
+
+      try {
+        await ensureSchema();
+        const pool = getPool();
+
+        const existingRes = await pool.query<{ store_config_json: Record<string, unknown> | null }>(
+          `SELECT store_config_json FROM brand_settings WHERE id = 'default' LIMIT 1`
+        );
+        const existingConfig =
+          existingRes.rows[0]?.store_config_json &&
+          typeof existingRes.rows[0].store_config_json === "object"
+            ? existingRes.rows[0].store_config_json
+            : {};
+
+        const mergedConfig = {
+          ...existingConfig,
+          ...sanitizedConfig,
+        };
+
+        const result = await pool.query<BrandRow>(
+          `
+          INSERT INTO brand_settings (
+            id, logo_url, app_icon_url, brand_name, infinite_pay_handle, store_config_json, updated_at
+          )
+          VALUES ('default', $1, $2, $3, $4, $5::jsonb, now())
+          ON CONFLICT (id) DO UPDATE SET
+            logo_url = EXCLUDED.logo_url,
+            app_icon_url = EXCLUDED.app_icon_url,
+            brand_name = EXCLUDED.brand_name,
+            infinite_pay_handle = EXCLUDED.infinite_pay_handle,
+            store_config_json = EXCLUDED.store_config_json,
+            updated_at = now()
+          RETURNING logo_url, app_icon_url, brand_name, infinite_pay_handle, store_config_json
+          `,
+          [
+            logoUrl,
+            appIconUrl,
+            brandName,
+            infinitePayHandle,
+            JSON.stringify(mergedConfig),
+          ]
+        );
+
+        res.json({ brand: mapBrandRow(result.rows[0]) });
+      } catch (err) {
+        console.error("PUT /api/admin/brand failed:", err);
+        res.status(500).json({
+          error: "Não foi possível salvar as configurações no Neon.",
+        });
+      }
+    }
+  );
+
+  // Public: Save order record to Neon Postgres
+  router.post("/orders", express.json({ limit: "64kb" }), async (req: Request, res: Response) => {
+    if (!isDatabaseConfigured()) {
+      res.status(503).json({ ok: false, configured: false });
+      return;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const code = cleanString(body.code, 32);
+    const customer = (body.customer ?? {}) as Record<string, unknown>;
+    const customerName = cleanString(customer.name, 120);
+    const payment = cleanString(body.payment, 60);
+    const subtotal = Number(body.subtotal);
+    const shipping = Number(body.shipping);
+    const total = Number(body.total);
+    const deliveryZone = cleanString(body.deliveryZone, 32) || null;
+    const deliveryMethod = cleanString(body.deliveryMethod, 120) || null;
+    const items = Array.isArray(body.items) ? body.items.slice(0, 60) : [];
+
+    if (!code || !customerName || !payment || !Number.isFinite(total) || total < 0) {
+      res.status(400).json({ error: "Dados do pedido incompletos." });
+      return;
+    }
+
+    try {
+      await ensureSchema();
+      const pool = getPool();
+      await pool.query(
+        `
+        INSERT INTO orders (
+          code, customer_name, customer_email, customer_whatsapp,
+          customer_cep, customer_number, customer_address,
+          payment, subtotal, shipping, total, delivery_zone, delivery_method,
+          whatsapp_summary, items_json
+        )
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+        ON CONFLICT (code) DO NOTHING
+        `,
+        [
+          code,
+          customerName,
+          cleanString(customer.email, 160),
+          cleanString(customer.whatsapp, 40),
+          cleanString(customer.cep, 20),
+          cleanString(customer.number, 20),
+          cleanString(customer.address, 300),
+          payment,
+          Number.isFinite(subtotal) ? subtotal : 0,
+          Number.isFinite(shipping) ? shipping : 0,
+          total,
+          deliveryZone,
+          deliveryMethod,
+          cleanString(body.whatsappSummary, 4000),
+          JSON.stringify(items),
+        ]
+      );
+
+      res.status(201).json({ ok: true, code });
+    } catch (err) {
+      console.error("POST /api/orders failed:", err);
+      res.status(500).json({ error: "Falha ao registrar pedido." });
+    }
+  });
+
+  // Public: Generate real InfinitePay Checkout Link (Checkout Integrado)
+  router.post(
+    "/payments/infinitepay",
+    express.json({ limit: "32kb" }),
+    async (req: Request, res: Response) => {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const orderCode = cleanString(body.orderCode, 40);
+      if (!SAFE_ID_RE.test(orderCode)) {
+        res.status(400).json({ ok: false, error: "Código do pedido inválido." });
+        return;
+      }
+
+      const rawItems = Array.isArray(body.items) ? body.items.slice(0, 50) : [];
+      const shipping = Number(body.shipping ?? 0);
+
+      const lineItems: { quantity: number; price: number; description: string }[] = [];
+      for (const entry of rawItems) {
+        if (!entry || typeof entry !== "object") continue;
+        const obj = entry as Record<string, unknown>;
+        const description = cleanString(obj.description, 120);
+        const quantity = Math.floor(Number(obj.quantity));
+        const unitPrice = Number(obj.unitPrice);
+        if (
+          !description ||
+          !Number.isFinite(quantity) ||
+          quantity < 1 ||
+          quantity > 99 ||
+          !Number.isFinite(unitPrice) ||
+          unitPrice <= 0
+        ) {
+          continue;
+        }
+        lineItems.push({
+          quantity,
+          price: Math.round(unitPrice * 100),
+          description,
+        });
+      }
+
+      if (lineItems.length === 0) {
+        res.status(400).json({ ok: false, error: "Nenhum item válido para cobrança." });
+        return;
+      }
+
+      if (Number.isFinite(shipping) && shipping > 0 && shipping <= 500) {
+        lineItems.push({
+          quantity: 1,
+          price: Math.round(shipping * 100),
+          description: cleanString(body.shippingLabel, 80) || "Frete de entrega",
+        });
+      }
+
+      const handle =
+        (await resolveActiveInfinitePayHandle()) ||
+        sanitizeInfinitePayHandle(body.fallbackHandle);
+
+      if (!handle) {
+        res.status(200).json({
+          ok: false,
+          configured: false,
+          error:
+            "A InfiniteTag da loja ainda não foi cadastrada. Cadastre em Painel Admin → Logo & Pagamento.",
+        });
+        return;
+      }
+
+      const origin = resolvePublicOrigin(req);
+      const redirectUrl = `${origin}/?pagamento=infinitepay&order_nsu=${encodeURIComponent(orderCode)}`;
+      const webhookUrl = origin.startsWith("https://")
+        ? `${origin}/api/webhooks/infinitepay`
+        : undefined;
+
+      const customerInput = (body.customer ?? {}) as Record<string, unknown>;
+      const customerPayload: Record<string, string> = {};
+      const cName = cleanString(customerInput.name, 100);
+      const cEmail = cleanString(customerInput.email, 140);
+      const cPhoneDigits = cleanString(customerInput.phone, 24).replace(/\D/g, "");
+      if (cName) customerPayload.name = cName;
+      if (cEmail && cEmail.includes("@")) customerPayload.email = cEmail;
+      if (cPhoneDigits.length >= 10) {
+        customerPayload.phone_number = cPhoneDigits.startsWith("55")
+          ? `+${cPhoneDigits}`
+          : `+55${cPhoneDigits}`;
+      }
+
+      const payload: Record<string, unknown> = {
+        handle,
+        order_nsu: orderCode,
+        redirect_url: redirectUrl,
+        items: lineItems,
+      };
+      if (webhookUrl) {
+        payload.webhook_url = webhookUrl;
+      }
+      if (Object.keys(customerPayload).length > 0) {
+        payload.customer = customerPayload;
+      }
+
+      const endpoints = [
+        "https://api.infinitepay.io/invoices/public/checkout/links",
+        "https://api.checkout.infinitepay.io/links",
+      ];
+
+      let checkoutUrl: string | null = null;
+      let lastStatus = 502;
+
+      for (const endpoint of endpoints) {
+        try {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 10_000);
+          const apiRes = await fetch(endpoint, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Accept: "application/json",
+            },
+            body: JSON.stringify(payload),
+            signal: controller.signal,
+          });
+          clearTimeout(timer);
+          lastStatus = apiRes.status;
+
+          if (!apiRes.ok) {
+            continue;
+          }
+
+          const data = (await apiRes.json().catch(() => ({}))) as {
+            url?: string;
+            checkout_url?: string;
+            link?: string;
+          };
+          const candidate = data.url || data.checkout_url || data.link;
+          if (typeof candidate === "string" && candidate.startsWith("https://")) {
+            checkoutUrl = candidate;
+            break;
+          }
+        } catch {
+          // Try next endpoint
+        }
+      }
+
+      if (!checkoutUrl) {
+        res.status(lastStatus >= 400 && lastStatus < 500 ? 400 : 502).json({
+          ok: false,
+          configured: true,
+          error:
+            "Não foi possível gerar o link na InfinitePay agora. Confira se sua InfiniteTag está correta ou finalize pelo WhatsApp.",
+        });
+        return;
+      }
+
+      if (isDatabaseConfigured()) {
+        try {
+          await ensureSchema();
+          const pool = getPool();
+          await pool.query(
+            `UPDATE orders SET payment_url = $1, payment_status = 'awaiting_payment' WHERE code = $2`,
+            [checkoutUrl, orderCode]
+          );
+        } catch (err) {
+          console.error("Failed to store InfinitePay payment URL on order:", err);
+        }
+      }
+
+      res.status(200).json({ ok: true, configured: true, url: checkoutUrl });
+    }
+  );
+
+  // Public: InfinitePay Webhook receiver (marks order as paid in Neon Postgres)
+  router.post(
+    "/webhooks/infinitepay",
+    express.json({ limit: "32kb" }),
+    async (req: Request, res: Response) => {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const orderNsu = cleanString(body.order_nsu, 40);
+      if (!SAFE_ID_RE.test(orderNsu)) {
+        res.status(400).json({ ok: false, error: "order_nsu inválido." });
+        return;
+      }
+
+      if (!isDatabaseConfigured()) {
+        res.status(200).json({ ok: true });
+        return;
+      }
+
+      try {
+        await ensureSchema();
+        const pool = getPool();
+        await pool.query(
+          `UPDATE orders SET payment_status = 'paid' WHERE code = $1`,
+          [orderNsu]
+        );
+        res.status(200).json({ ok: true, order_nsu: orderNsu });
+      } catch (err) {
+        console.error("POST /api/webhooks/infinitepay failed:", err);
+        res.status(500).json({ ok: false });
+      }
+    }
+  );
+
+  // Public: Save contact message
+  router.post("/messages", express.json({ limit: "32kb" }), async (req: Request, res: Response) => {
+    if (!isDatabaseConfigured()) {
+      res.status(503).json({ ok: false, configured: false });
+      return;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const name = cleanString(body.name, 120);
+    const contact = cleanString(body.contact, 120);
+    const subject = cleanString(body.subject, 120);
+    const message = cleanString(body.message, 2000);
+
+    if (!name || !contact || !message) {
+      res.status(400).json({ error: "Preencha nome, contato e mensagem." });
+      return;
+    }
+
+    try {
+      await ensureSchema();
+      const pool = getPool();
+      await pool.query(
+        `INSERT INTO contact_messages (name, contact, subject, message) VALUES ($1,$2,$3,$4)`,
+        [name, contact, subject || "Contato", message]
+      );
+      res.status(201).json({ ok: true });
+    } catch (err) {
+      console.error("POST /api/messages failed:", err);
+      res.status(500).json({ error: "Falha ao salvar mensagem." });
+    }
+  });
+
+  // Public: Save newsletter email
+  router.post(
+    "/newsletter",
+    express.json({ limit: "8kb" }),
+    async (req: Request, res: Response) => {
+      if (!isDatabaseConfigured()) {
+        res.status(503).json({ ok: false, configured: false });
+        return;
+      }
+
+      const email = cleanString((req.body as Record<string, unknown>)?.email, 180).toLowerCase();
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        res.status(400).json({ error: "E-mail inválido." });
+        return;
+      }
+
+      try {
+        await ensureSchema();
+        const pool = getPool();
+        await pool.query(
+          `INSERT INTO newsletter_subscribers (email) VALUES ($1) ON CONFLICT (email) DO NOTHING`,
+          [email]
+        );
+        res.status(201).json({ ok: true });
+      } catch (err) {
+        console.error("POST /api/newsletter failed:", err);
+        res.status(500).json({ error: "Falha ao cadastrar e-mail." });
+      }
+    }
+  );
+
+  return router;
+}
+
+export function createApiApp(): Express {
+  const app = express();
+  app.disable("x-powered-by");
+  const router = createApiRouter();
+  app.use("/api", router);
+  app.use("/", router);
+  return app;
+}

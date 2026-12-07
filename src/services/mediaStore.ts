@@ -51,6 +51,11 @@ export function normalizeExternalMediaUrl(raw?: string): string | undefined {
   const trimmed = raw?.trim();
   if (!trimmed) return undefined;
 
+  // Allow safe first-party Neon media URLs
+  if (/^\/api\/media\/[0-9a-f-]{36}$/i.test(trimmed)) {
+    return trimmed;
+  }
+
   // Allow safe internal static asset paths bundled by the app
   if (trimmed.startsWith("/src/assets/") && !trimmed.includes("..")) {
     return trimmed;

@@ -1,6 +1,7 @@
 import {
   ArrowLeft,
   CheckCircle2,
+  Crown,
   Eye,
   EyeOff,
   Film,
@@ -18,32 +19,39 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { formatBRL, verifyStaffCodeWithLimit } from "../config/neubasConfig";
+import { formatBRL } from "../config/neubasConfig";
+import { CATEGORY_DISPLAY_LABELS } from "../data/initialProducts";
 import {
   deleteLocalMedia,
   isIdbMediaUrl,
   normalizeExternalMediaUrl,
-  saveLocalMediaFile,
   useResolvedMedia,
 } from "../services/mediaStore";
+import { loginAdminSession, uploadMediaAsset } from "../services/neonApi";
 import type {
   BrandSettings,
   IllustrationKey,
   Product,
+  ProductAvailability,
   ProductCategory,
 } from "../types/neubas";
+import { ClubsAndBasketsManager, ShippingAndThemeManager } from "./AdminStoreConfig";
 import { ProductMedia } from "./ArtisanalArtwork";
 
 const CATEGORY_OPTIONS: ProductCategory[] = [
   "Cookies",
   "Bolos & Bakes",
   "Patisserie",
+  "Geleias & Doces de Tacho",
+  "Direto da Fazenda",
+  "Linha Fitness",
   "Saladas de fruta",
 ];
 
 const ACCENT_OPTIONS = [
-  { label: "Morango", hex: "#B3243F" },
-  { label: "Doce de leite", hex: "#C98A4B" },
+  { label: "Vermelho Natal / Morango", hex: "#B81D38" },
+  { label: "Verde Pinheiro", hex: "#1E5631" },
+  { label: "Dourado / Doce de leite", hex: "#C89B3C" },
   { label: "Ameixa", hex: "#5A2A45" },
   { label: "Laranja", hex: "#F28C28" },
   { label: "Limão", hex: "#A9C93A" },
@@ -54,7 +62,7 @@ interface AdminPanelProps {
   isAuthenticated: boolean;
   products: Product[];
   brand: BrandSettings;
-  sheetsStatus: { source: "sheets" | "local"; count: number };
+  sheetsStatus: { source: "neon" | "sheets" | "local"; count: number };
   onAuthenticated: () => void;
   onExitAdmin: () => void;
   onCreateProduct: (product: Product) => Promise<void>;
@@ -71,6 +79,10 @@ interface ProductDraft {
   category: ProductCategory;
   price: string;
   weight: string;
+  unitLabel: string;
+  availability: ProductAvailability;
+  dietaryInfo: string;
+  localOnlyPinheiros: boolean;
   description: string;
   image: string;
   videoUrl: string;
@@ -83,11 +95,15 @@ const EMPTY_DRAFT: ProductDraft = {
   name: "",
   category: "Cookies",
   price: "18",
-  weight: "115g",
+  weight: "180g",
+  unitLabel: "Pacote artesanal",
+  availability: "semanal",
+  dietaryInfo: "",
+  localOnlyPinheiros: false,
   description: "",
   image: "",
   videoUrl: "",
-  accentColor: "#B3243F",
+  accentColor: "#B81D38",
   featuredReel: false,
   visible: true,
 };
@@ -100,6 +116,12 @@ function defaultIllustration(cat: ProductCategory): IllustrationKey {
       return "cake-laranja";
     case "Patisserie":
       return "patisserie-berry";
+    case "Geleias & Doces de Tacho":
+      return "patisserie-berry";
+    case "Direto da Fazenda":
+      return "cake-laranja";
+    case "Linha Fitness":
+      return "cookie-belga";
     case "Saladas de fruta":
       return "fruit-tropical";
   }
@@ -146,24 +168,24 @@ function InlineProductEditor({
     setUploadError("");
     setUploadingField(kind);
     try {
-      const idbUri = await saveLocalMediaFile(file, kind);
+      const uploaded = await uploadMediaAsset(file, kind);
       if (kind === "video") {
         onChange({
           ...draft,
-          videoUrl: idbUri,
+          videoUrl: uploaded.url,
           featuredReel: true,
         });
       } else {
         onChange({
           ...draft,
-          image: idbUri,
+          image: uploaded.url,
         });
       }
     } catch (err) {
       setUploadError(
         err instanceof Error
           ? err.message
-          : "Não foi possível salvar este arquivo no aparelho. Tente um arquivo menor."
+          : "Não foi possível salvar este arquivo. Tente um arquivo menor."
       );
     } finally {
       setUploadingField(null);
@@ -222,11 +244,11 @@ function InlineProductEditor({
             onChange={(e) =>
               onChange({ ...draft, category: e.target.value as ProductCategory })
             }
-            className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/50 px-3 text-sm"
+            className="w-full min-h-[44px] rounded-xl border border-[#D8C9C1] bg-[#FDFBF8] px-3 text-sm"
           >
             {CATEGORY_OPTIONS.map((c) => (
               <option key={c} value={c}>
-                {c}
+                {CATEGORY_DISPLAY_LABELS[c] ?? c}
               </option>
             ))}
           </select>
@@ -241,18 +263,48 @@ function InlineProductEditor({
             value={draft.price}
             onChange={(e) => onChange({ ...draft, price: e.target.value })}
             placeholder="18.00"
-            className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/50 px-3 text-sm tabular-nums"
+            className="w-full min-h-[44px] rounded-xl border border-[#D8C9C1] bg-[#FDFBF8] px-3 text-sm tabular-nums"
           />
         </div>
 
         <div>
-          <label className="block text-xs font-bold mb-1">Peso / porção</label>
+          <label className="block text-xs font-bold mb-1">
+            Formato / embalagem (ex.: Pacote c/ 6, Pote 240g, Garrafa 1L)
+          </label>
+          <input
+            type="text"
+            value={draft.unitLabel}
+            onChange={(e) => onChange({ ...draft, unitLabel: e.target.value })}
+            placeholder="Pacote c/ 6 unidades"
+            className="w-full min-h-[44px] rounded-xl border border-[#D8C9C1] bg-[#FDFBF8] px-3 text-sm"
+          />
+        </div>
+
+        <div>
+          <label className="block text-xs font-bold mb-1">Disponibilidade</label>
+          <select
+            value={draft.availability}
+            onChange={(e) =>
+              onChange({
+                ...draft,
+                availability: e.target.value as ProductAvailability,
+              })
+            }
+            className="w-full min-h-[44px] rounded-xl border border-[#D8C9C1] bg-[#FDFBF8] px-3 text-sm"
+          >
+            <option value="semanal">Fornada da semana (pronta entrega)</option>
+            <option value="encomenda">Sazonal / Feito sob encomenda</option>
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-xs font-bold mb-1">Peso / volume</label>
           <input
             type="text"
             value={draft.weight}
             onChange={(e) => onChange({ ...draft, weight: e.target.value })}
-            placeholder="120g"
-            className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/50 px-3 text-sm"
+            placeholder="180g"
+            className="w-full min-h-[44px] rounded-xl border border-[#D8C9C1] bg-[#FDFBF8] px-3 text-sm"
           />
         </div>
 
@@ -261,7 +313,7 @@ function InlineProductEditor({
           <select
             value={draft.accentColor}
             onChange={(e) => onChange({ ...draft, accentColor: e.target.value })}
-            className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/50 px-3 text-sm"
+            className="w-full min-h-[44px] rounded-xl border border-[#D8C9C1] bg-[#FDFBF8] px-3 text-sm"
           >
             {ACCENT_OPTIONS.map((c) => (
               <option key={c.hex} value={c.hex}>
@@ -269,6 +321,19 @@ function InlineProductEditor({
               </option>
             ))}
           </select>
+        </div>
+
+        <div className="sm:col-span-2">
+          <label className="block text-xs font-bold mb-1">
+            Restrição alimentar / Linha Fitness (opcional)
+          </label>
+          <input
+            type="text"
+            value={draft.dietaryInfo}
+            onChange={(e) => onChange({ ...draft, dietaryInfo: e.target.value })}
+            placeholder="Ex.: Zero açúcar · Apto p/ diabéticos · Sem glúten"
+            className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FBF1DE]/50 px-3 text-sm"
+          />
         </div>
 
         <div className="sm:col-span-2">
@@ -455,6 +520,18 @@ function InlineProductEditor({
           />
           <span>Visível na loja</span>
         </label>
+
+        <label className="inline-flex items-center gap-2 cursor-pointer min-h-[36px]">
+          <input
+            type="checkbox"
+            checked={draft.localOnlyPinheiros}
+            onChange={(e) =>
+              onChange({ ...draft, localOnlyPinheiros: e.target.checked })
+            }
+            className="w-4 h-4 accent-[#B3243F]"
+          />
+          <span>Apenas entrega pessoal em Pinheiros - ES (não vai pelos Correios)</span>
+        </label>
       </div>
 
       <button
@@ -590,7 +667,7 @@ function ReelVideoAdminCard({
 
 interface BrandIdentityManagerProps {
   brand: BrandSettings;
-  sheetsStatus: { source: "sheets" | "local"; count: number };
+  sheetsStatus: { source: "neon" | "sheets" | "local"; count: number };
   refreshing: boolean;
   onUpdateBrand: (next: BrandSettings) => Promise<void>;
   onRefreshFromSheets: () => Promise<void>;
@@ -612,11 +689,37 @@ function BrandIdentityManager({
   const [iconUrlInput, setIconUrlInput] = useState(
     isIdbMediaUrl(brand.appIconUrl) ? "" : brand.appIconUrl ?? ""
   );
+  const [infinitePayInput, setInfinitePayInput] = useState(
+    brand.infinitePayHandle ?? ""
+  );
+  const [savingHandle, setSavingHandle] = useState(false);
   const [uploading, setUploading] = useState<"logo" | "icon" | null>(null);
   const [brandError, setBrandError] = useState("");
 
+  useEffect(() => {
+    setInfinitePayInput(brand.infinitePayHandle ?? "");
+  }, [brand.infinitePayHandle]);
+
   const resolvedLogo = useResolvedMedia(brand.logoUrl);
   const resolvedIcon = useResolvedMedia(brand.appIconUrl);
+
+  const handleSaveInfinitePay = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBrandError("");
+    const cleaned = infinitePayInput.trim().replace(/^\$+/, "");
+    if (cleaned && !/^[a-zA-Z0-9._-]{2,45}$/.test(cleaned)) {
+      setBrandError(
+        "InfiniteTag inválida. Digite apenas o nome da sua InfiniteTag sem o símbolo $ (ex.: neubas)."
+      );
+      return;
+    }
+    setSavingHandle(true);
+    await onUpdateBrand({
+      ...brand,
+      infinitePayHandle: cleaned || undefined,
+    });
+    setSavingHandle(false);
+  };
 
   const handleUploadBrandAsset = async (
     kind: "logo" | "icon",
@@ -629,23 +732,23 @@ function BrandIdentityManager({
     setBrandError("");
     setUploading(kind);
     try {
-      const idbUri = await saveLocalMediaFile(file, "image");
+      const uploaded = await uploadMediaAsset(file, "image");
       const previous = kind === "logo" ? brand.logoUrl : brand.appIconUrl;
       if (isIdbMediaUrl(previous)) {
         await deleteLocalMedia(previous);
       }
       if (kind === "logo") {
         setLogoUrlInput("");
-        await onUpdateBrand({ ...brand, logoUrl: idbUri });
+        await onUpdateBrand({ ...brand, logoUrl: uploaded.url });
       } else {
         setIconUrlInput("");
-        await onUpdateBrand({ ...brand, appIconUrl: idbUri });
+        await onUpdateBrand({ ...brand, appIconUrl: uploaded.url });
       }
     } catch (err) {
       setBrandError(
         err instanceof Error
           ? err.message
-          : "Não foi possível salvar a imagem neste aparelho."
+          : "Não foi possível salvar a imagem."
       );
     } finally {
       setUploading(null);
@@ -891,24 +994,68 @@ function BrandIdentityManager({
         </div>
       </section>
 
-      {/* 3. Status da Planilha Google Sheets (apenas no Admin) */}
+      {/* 3. InfinitePay (Pagamento Online Pix e Cartão) */}
+      <section className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-white p-4 sm:p-5 shadow-neubas-sm space-y-3">
+        <div>
+          <p className="text-[11px] font-bold text-[#5A2A45]">Pagamento online integrado</p>
+          <h3 className="font-display font-extrabold text-lg text-[#3b1f1c]">
+            InfinitePay (sua InfiniteTag)
+          </h3>
+          <p className="text-xs text-[#3b1f1c]/80 mt-0.5 leading-relaxed">
+            Digite abaixo a sua <strong>InfiniteTag</strong> da conta InfinitePay (sem o símbolo <code>$</code>). Assim, quando o cliente finalizar a compra escolhendo InfinitePay, o app gera automaticamente o link oficial para ele pagar no Pix ou Cartão!
+          </p>
+        </div>
+
+        <form onSubmit={handleSaveInfinitePay} className="flex flex-col sm:flex-row gap-2">
+          <input
+            type="text"
+            value={infinitePayInput}
+            onChange={(e) => setInfinitePayInput(e.target.value)}
+            placeholder="Ex.: neubasdoces (sem $)"
+            className="flex-1 min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FAF7F7] px-3 text-sm font-medium"
+          />
+          <button
+            type="submit"
+            disabled={savingHandle}
+            className="min-h-[44px] px-4 rounded-xl bg-[#B3243F] hover:bg-[#9c1d35] text-white border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold whitespace-nowrap shrink-0"
+          >
+            {savingHandle ? "Salvando..." : "Salvar InfiniteTag"}
+          </button>
+        </form>
+
+        {brand.infinitePayHandle && (
+          <p className="text-xs font-bold text-[#5b7514] inline-flex items-center gap-1.5">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>InfinitePay ativa para: ${brand.infinitePayHandle}</span>
+          </p>
+        )}
+      </section>
+
+      {/* 3.5. Frete para Pinheiros - ES, Correios & Decoração de Natal */}
+      <ShippingAndThemeManager brand={brand} onUpdateBrand={onUpdateBrand} />
+
+      {/* 4. Status da Sincronização na Nuvem (Neon / Planilha) */}
       <section className="rounded-2xl border-2 border-[#3b1f1c] bg-white p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
         <div className="flex items-start gap-2.5">
-          {sheetsStatus.source === "sheets" ? (
+          {sheetsStatus.source === "neon" || sheetsStatus.source === "sheets" ? (
             <CheckCircle2 className="w-5 h-5 text-[#5b7514] shrink-0 mt-0.5" />
           ) : (
             <WifiOff className="w-5 h-5 text-[#B3243F] shrink-0 mt-0.5" />
           )}
           <div className="text-xs text-[#3b1f1c]/85 space-y-0.5">
             <p className="font-bold text-sm text-[#3b1f1c]">
-              {sheetsStatus.source === "sheets"
+              {sheetsStatus.source === "neon"
+                ? `Banco Neon conectado (${sheetsStatus.count} produtos)`
+                : sheetsStatus.source === "sheets"
                 ? `Planilha Google conectada (${sheetsStatus.count} produtos)`
-                : `Modo offline ativo (${sheetsStatus.count} produtos)`}
+                : `Modo local ativo (${sheetsStatus.count} produtos)`}
             </p>
             <p>
-              {sheetsStatus.source === "sheets"
-                ? "Os produtos da sua planilha foram sincronizados e pedidos/mensagens são enviados automaticamente."
-                : "Não foi possível responder pela planilha agora; usando cópia local até a próxima sincronização."}
+              {sheetsStatus.source === "neon"
+                ? "Tudo o que você edita aqui (produtos, preços, vídeos, logo e ícone) salva no Neon e sincroniza entre computador e celular."
+                : sheetsStatus.source === "sheets"
+                ? "Lendo cardápio da planilha. Publique na Vercel com o Neon conectado para sincronizar edições e uploads entre dispositivos."
+                : "Sem conexão com o banco na nuvem neste ambiente; usando cópia local até conectar ao Neon."}
             </p>
           </div>
         </div>
@@ -920,7 +1067,7 @@ function BrandIdentityManager({
           className="min-h-[42px] px-3.5 rounded-xl bg-white border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
-          <span>Testar conexão</span>
+          <span>Sincronizar agora</span>
         </button>
       </section>
     </div>
@@ -945,7 +1092,9 @@ export function AdminPanel({
   const [authError, setAuthError] = useState("");
   const [checking, setChecking] = useState(false);
 
-  const [adminSection, setAdminSection] = useState<"reels" | "produtos" | "identidade">("reels");
+  const [adminSection, setAdminSection] = useState<
+    "reels" | "produtos" | "clubes" | "identidade"
+  >("reels");
   const [isCreatingNew, setIsCreatingNew] = useState(false);
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const [draft, setDraft] = useState<ProductDraft>(EMPTY_DRAFT);
@@ -958,7 +1107,7 @@ export function AdminPanel({
     e.preventDefault();
     setAuthError("");
     setChecking(true);
-    const result = await verifyStaffCodeWithLimit(code);
+    const result = await loginAdminSession(code);
     setChecking(false);
     if (result.ok) {
       setCode("");
@@ -968,7 +1117,7 @@ export function AdminPanel({
         `Muitas tentativas. Aguarde ${result.lockedSeconds}s para tentar novamente.`
       );
     } else {
-      setAuthError("Código da equipe inválido.");
+      setAuthError(result.error || "Código da equipe inválido.");
     }
   };
 
@@ -1042,6 +1191,14 @@ export function AdminPanel({
       category: product.category,
       price: String(product.price),
       weight: product.weight ?? "",
+      unitLabel: product.unitLabel ?? "",
+      availability: product.availability ?? "semanal",
+      dietaryInfo: product.dietaryInfo ?? "",
+      localOnlyPinheiros: Boolean(
+        product.localOnlyPinheiros ||
+          product.category === "Saladas de fruta" ||
+          product.category === "Direto da Fazenda"
+      ),
       description: product.description,
       image: product.image ?? "",
       videoUrl: product.videoUrl ?? "",
@@ -1087,6 +1244,10 @@ export function AdminPanel({
       category: draft.category,
       price: Number(numericPrice.toFixed(2)),
       weight: draft.weight.trim() || undefined,
+      unitLabel: draft.unitLabel.trim() || undefined,
+      availability: draft.availability,
+      dietaryInfo: draft.dietaryInfo.trim() || undefined,
+      localOnlyPinheiros: draft.localOnlyPinheiros,
       description:
         draft.description.trim() ||
         "Receita artesanal da cozinha Neubas preparada em pequenos lotes.",
@@ -1109,10 +1270,10 @@ export function AdminPanel({
   };
 
   const handleQuickUploadVideo = async (product: Product, file: File) => {
-    const idbUri = await saveLocalMediaFile(file, "video");
+    const uploaded = await uploadMediaAsset(file, "video");
     await onUpdateProduct({
       ...product,
-      videoUrl: idbUri,
+      videoUrl: uploaded.url,
       featuredReel: true,
     });
   };
@@ -1152,17 +1313,17 @@ export function AdminPanel({
             type="button"
             onClick={handleRefresh}
             disabled={refreshing}
-            className="min-h-[42px] px-3.5 rounded-xl bg-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center gap-1.5"
+            className="min-h-[42px] px-3.5 rounded-xl bg-white border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center gap-1.5"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
             <span>Sincronizar</span>
           </button>
 
-          {adminSection !== "identidade" && (
+          {(adminSection === "reels" || adminSection === "produtos") && (
             <button
               type="button"
               onClick={() => openNewForm(adminSection === "reels")}
-              className="min-h-[42px] px-3.5 rounded-xl bg-[#B3243F] text-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center gap-1.5"
+              className="min-h-[42px] px-3.5 rounded-xl bg-[#B81D38] text-white shadow-neubas-sm active-press text-xs font-bold inline-flex items-center gap-1.5"
             >
               <Plus className="w-4 h-4" />
               <span>{adminSection === "reels" ? "Novo destaque" : "Novo doce"}</span>
@@ -1172,17 +1333,17 @@ export function AdminPanel({
       </div>
 
       <header>
-        <p className="text-xs font-medium text-[#5A2A45]">Painel administrativo</p>
-        <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-[#3b1f1c]">
+        <p className="text-xs font-bold text-[#1E5631]">Painel administrativo</p>
+        <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-[#432724]">
           Gestão Neubas
         </h2>
       </header>
 
-      {/* Admin Section Switcher: Destaques, Produtos, Logo & Ícone */}
+      {/* Admin Section Switcher: Vídeos, Produtos, Clubes & Cestas, Logo/Frete/Natal */}
       <div
         role="tablist"
         aria-label="Seções do painel administrativo"
-        className="grid grid-cols-3 gap-1.5 p-1.5 rounded-2xl bg-[#FBF1DE] border-2 border-[#3b1f1c]"
+        className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1.5 rounded-2xl bg-[#FDFBF8] border border-[#E7DCD6]"
       >
         <button
           type="button"
@@ -1192,10 +1353,10 @@ export function AdminPanel({
             setAdminSection("reels");
             closeEditor();
           }}
-          className={`min-h-[44px] px-2 sm:px-3 rounded-xl text-[11px] sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
+          className={`min-h-[44px] px-2 sm:px-3 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
             adminSection === "reels"
-              ? "bg-[#B3243F] text-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm"
-              : "text-[#3b1f1c] hover:bg-white/70"
+              ? "bg-[#B81D38] text-white shadow-neubas-sm"
+              : "text-[#432724] hover:bg-white"
           }`}
         >
           <Film className="w-4 h-4 shrink-0" />
@@ -1210,14 +1371,32 @@ export function AdminPanel({
             setAdminSection("produtos");
             closeEditor();
           }}
-          className={`min-h-[44px] px-2 sm:px-3 rounded-xl text-[11px] sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
+          className={`min-h-[44px] px-2 sm:px-3 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
             adminSection === "produtos"
-              ? "bg-[#B3243F] text-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm"
-              : "text-[#3b1f1c] hover:bg-white/70"
+              ? "bg-[#B81D38] text-white shadow-neubas-sm"
+              : "text-[#432724] hover:bg-white"
           }`}
         >
           <Pencil className="w-4 h-4 shrink-0" />
           <span className="truncate">Produtos ({products.length})</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={adminSection === "clubes"}
+          onClick={() => {
+            setAdminSection("clubes");
+            closeEditor();
+          }}
+          className={`min-h-[44px] px-2 sm:px-3 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
+            adminSection === "clubes"
+              ? "bg-[#1E5631] text-white shadow-neubas-sm"
+              : "text-[#432724] hover:bg-white"
+          }`}
+        >
+          <Crown className="w-4 h-4 shrink-0" />
+          <span className="truncate">Clubes &amp; Cestas</span>
         </button>
 
         <button
@@ -1228,19 +1407,19 @@ export function AdminPanel({
             setAdminSection("identidade");
             closeEditor();
           }}
-          className={`min-h-[44px] px-2 sm:px-3 rounded-xl text-[11px] sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
+          className={`min-h-[44px] px-2 sm:px-3 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
             adminSection === "identidade"
-              ? "bg-[#B3243F] text-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm"
-              : "text-[#3b1f1c] hover:bg-white/70"
+              ? "bg-[#B81D38] text-white shadow-neubas-sm"
+              : "text-[#432724] hover:bg-white"
           }`}
         >
           <Palette className="w-4 h-4 shrink-0" />
-          <span className="truncate">Logo & Ícone</span>
+          <span className="truncate">Logo, Frete &amp; Natal</span>
         </button>
       </div>
 
       {/* New Product / Highlight Editor */}
-      {isCreatingNew && adminSection !== "identidade" && (
+      {isCreatingNew && (adminSection === "reels" || adminSection === "produtos") && (
         <InlineProductEditor
           draft={draft}
           onChange={setDraft}
@@ -1255,7 +1434,7 @@ export function AdminPanel({
         />
       )}
 
-      {/* SECTION 0: Logo & Ícone do Aplicativo */}
+      {/* SECTION 0: Logo, Frete, InfinitePay & Tema Natal */}
       {adminSection === "identidade" ? (
         <BrandIdentityManager
           brand={brand}
@@ -1263,6 +1442,11 @@ export function AdminPanel({
           refreshing={refreshing}
           onUpdateBrand={onUpdateBrand}
           onRefreshFromSheets={handleRefresh}
+        />
+      ) : adminSection === "clubes" ? (
+        <ClubsAndBasketsManager
+          brand={brand}
+          onUpdateBrand={onUpdateBrand}
         />
       ) : adminSection === "reels" ? (
         <div className="space-y-4">

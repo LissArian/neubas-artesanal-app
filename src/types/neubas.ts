@@ -2,9 +2,14 @@ export type ProductCategory =
   | "Cookies"
   | "Bolos & Bakes"
   | "Patisserie"
+  | "Geleias & Doces de Tacho"
+  | "Direto da Fazenda"
+  | "Linha Fitness"
   | "Saladas de fruta";
 
 export type CategoryFilter = "Todos" | ProductCategory;
+
+export type ProductAvailability = "semanal" | "encomenda";
 
 export type IllustrationKey =
   | "cookie-belga"
@@ -32,7 +37,11 @@ export interface Product {
   price: number;
   description: string;
   weight?: string;
+  unitLabel?: string; // Ex.: "Pacote c/ 6 un.", "Pote de vidro 240g", "Garrafa 1L (unitário)"
+  availability?: ProductAvailability; // "semanal" (fornada da semana) | "encomenda" (sazonal / sob encomenda)
   tag?: string;
+  dietaryInfo?: string;
+  localOnlyPinheiros?: boolean;
   image?: string;
   videoUrl?: string;
   illustration: IllustrationKey;
@@ -41,13 +50,50 @@ export interface Product {
   visible: boolean;
 }
 
+export interface PackagingOption {
+  id: string;
+  name: string;
+  description: string;
+  fee: number;
+}
+
+export interface ShippingConfig {
+  pinheirosFee: number;
+  pinheirosFreeThreshold: number;
+  esFee: number;
+  esFreeThreshold: number;
+  brasilFee: number;
+  brasilFreeThreshold: number;
+}
+
 export interface BrandSettings {
   logoUrl?: string;
   appIconUrl?: string;
   brandName?: string;
+  infinitePayHandle?: string;
+  christmasTheme?: boolean;
+  shippingConfig?: ShippingConfig;
+  clubPlans?: ClubPlan[];
+  basketTiers?: BasketTier[];
+  packagingOptions?: PackagingOption[];
 }
 
-export type BasketTierId = "mini" | "classica" | "festa";
+export type DeliveryZone = "pinheiros" | "es" | "brasil";
+
+export interface DeliveryLocation {
+  cep: string;
+  city: string;
+  uf: string;
+  neighborhood?: string;
+  street?: string;
+  zone: DeliveryZone;
+  shippingFee: number;
+  freeShippingThreshold: number;
+  methodLabel: string;
+  estimatedDays: string;
+}
+
+export type BasketTierId = string;
 
 export interface BasketTier {
   id: BasketTierId;
@@ -58,7 +104,7 @@ export interface BasketTier {
   accentColor: string;
 }
 
-export type PackagingId = "kraft" | "presente";
+export type PackagingId = string;
 
 export interface ActiveBasketState {
   tierId: BasketTierId;
@@ -85,6 +131,7 @@ export interface BagBasketLine {
   name: string;
   qty: number;
   unitPrice: number;
+  unitLabel?: string;
 }
 
 export interface BagItem {
@@ -119,7 +166,11 @@ export interface CustomerProfile {
   address: string;
 }
 
-export type PaymentMethod = "Pix" | "Cartão de crédito" | "Dinheiro na entrega";
+export type PaymentMethod =
+  | "InfinitePay (Pix ou Cartão online)"
+  | "Pix"
+  | "Cartão de crédito"
+  | "Dinheiro na entrega";
 
 export interface CheckoutFormData extends CustomerProfile {
   payment: PaymentMethod;
@@ -134,6 +185,10 @@ export interface OrderRecord {
   subtotal: number;
   shipping: number;
   total: number;
+  deliveryZone?: DeliveryZone;
+  deliveryMethod?: string;
+  paymentUrl?: string;
+  paymentStatus?: string;
   whatsappSummary: string;
   syncedToSheets: boolean;
 }

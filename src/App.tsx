@@ -1,28 +1,59 @@
 import {
   ArrowRight,
+  CalendarClock,
+  CheckCircle2,
   Crown,
+  ExternalLink,
   Flame,
+  HeartHandshake,
+  HelpCircle,
+  MapPin,
+  Minus,
+  Plus,
   ShoppingBag,
   ShoppingBasket,
   User,
+  X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AccountAndPages, NewsletterCard } from "./components/AccountAndPages";
 import { AdminPanel } from "./components/AdminPanel";
-import { WickerBasketIllustration } from "./components/ArtisanalArtwork";
-import { BagDrawer, type LiveBasketPreview } from "./components/BagDrawer";
+import {
+  ProductMedia,
+  WickerBasketIllustration,
+} from "./components/ArtisanalArtwork";
+import {
+  BagDrawer,
+  calculateBagTotals,
+  type LiveBasketPreview,
+} from "./components/BagDrawer";
 import { CheckoutModal } from "./components/CheckoutModal";
+import {
+  ChristmasGarlandStrip,
+  ChristmasHollyAccent,
+  ChristmasWreathBadge,
+} from "./components/ChristmasDecor";
 import { ClubNeubas } from "./components/ClubNeubas";
+import {
+  HowToBuyModal,
+  LocationOnboardingModal,
+} from "./components/LocationAndTutorial";
 import { MesaBuilder } from "./components/MesaBuilder";
 import { OfflineIndicator, PWAInstallButton } from "./components/PWAInstallButton";
 import { ReelsCarousel } from "./components/ReelsCarousel";
+import { formatBRL, STORAGE_KEYS } from "./config/neubasConfig";
 import {
-  formatBRL,
-  GIFT_PACKAGING_FEE,
-  STORAGE_KEYS,
-} from "./config/neubasConfig";
-import { BASKET_TIERS, INITIAL_PRODUCTS } from "./data/initialProducts";
+  BASKET_TIERS,
+  CLUB_PLANS,
+  DEFAULT_PACKAGING_OPTIONS,
+  INITIAL_PRODUCTS,
+} from "./data/initialProducts";
 import { useResolvedMedia } from "./services/mediaStore";
+import {
+  clearAdminBearerToken,
+  saveBrandToNeon,
+  saveProductToNeon,
+} from "./services/neonApi";
 import {
   fetchProductsCatalog,
   loadBrandSettings,
@@ -37,12 +68,19 @@ import type {
   BagItem,
   BasketTierId,
   BrandSettings,
+  CategoryFilter,
   ClubPlan,
   CustomerProfile,
+  DeliveryLocation,
   OrderRecord,
   PackagingId,
   Product,
 } from "./types/neubas";
+import {
+  applyShippingConfigToLocation,
+  isProductAvailableForLocation,
+  resolveShippingConfig,
+} from "./utils/shippingZones";
 
 const DEFAULT_FAVICON_URL = "/icon.svg";
 const DEFAULT_APPLE_ICON_URL = "/apple-touch-icon.png";
@@ -56,13 +94,13 @@ const DEFAULT_BASKET: ActiveBasketState = {
 };
 
 const FESTIM_PARTICLES = [
-  { tx: "-36px", ty: "-22px", rot: "-120deg", color: "#F28C28", shape: "circle" },
-  { tx: "-18px", ty: "-34px", rot: "80deg", color: "#A9C93A", shape: "rect" },
-  { tx: "6px", ty: "-38px", rot: "160deg", color: "#E98A7B", shape: "circle" },
-  { tx: "28px", ty: "-28px", rot: "210deg", color: "#FBF1DE", shape: "rect" },
-  { tx: "38px", ty: "6px", rot: "110deg", color: "#F28C28", shape: "circle" },
-  { tx: "24px", ty: "28px", rot: "-90deg", color: "#A9C93A", shape: "rect" },
-  { tx: "-8px", ty: "32px", rot: "150deg", color: "#B3243F", shape: "circle" },
+  { tx: "-36px", ty: "-22px", rot: "-120deg", color: "#C89B3C", shape: "circle" },
+  { tx: "-18px", ty: "-34px", rot: "80deg", color: "#1E5631", shape: "rect" },
+  { tx: "6px", ty: "-38px", rot: "160deg", color: "#B81D38", shape: "circle" },
+  { tx: "28px", ty: "-28px", rot: "210deg", color: "#F6DA8B", shape: "rect" },
+  { tx: "38px", ty: "6px", rot: "110deg", color: "#C89B3C", shape: "circle" },
+  { tx: "24px", ty: "28px", rot: "-90deg", color: "#1E5631", shape: "rect" },
+  { tx: "-8px", ty: "32px", rot: "150deg", color: "#B81D38", shape: "circle" },
   { tx: "-32px", ty: "20px", rot: "-145deg", color: "#E98A7B", shape: "rect" },
 ] as const;
 
@@ -79,6 +117,8 @@ function loadJsonStorage<T>(key: string, fallback: T): T {
 export default function App() {
   const [products, setProducts] = useState<Product[]>(INITIAL_PRODUCTS);
   const [activeTab, setActiveTab] = useState<AppTab>("destaques");
+  const [mesaInitialCategory, setMesaInitialCategory] =
+    useState<CategoryFilter>("Todos");
   const [isAdminRoute, setIsAdminRoute] = useState(
     () => window.location.hash === "#/admin"
   );
@@ -87,13 +127,69 @@ export default function App() {
 
   const [brand, setBrand] = useState<BrandSettings>(() => loadBrandSettings());
   const [sheetsStatus, setSheetsStatus] = useState<{
-    source: "sheets" | "local";
+    source: "neon" | "sheets" | "local";
     count: number;
   }>({ source: "local", count: INITIAL_PRODUCTS.length });
   const [logoImgFailed, setLogoImgFailed] = useState(false);
 
   const resolvedLogoUrl = useResolvedMedia(brand.logoUrl);
   const resolvedAppIconUrl = useResolvedMedia(brand.appIconUrl);
+
+  const activeClubPlans = useMemo(
+    () => (brand.clubPlans && brand.clubPlans.length > 0 ? brand.clubPlans : CLUB_PLANS),
+    [brand.clubPlans]
+  );
+
+  const activeBasketTiers = useMemo(
+    () =>
+      brand.basketTiers && brand.basketTiers.length > 0
+        ? brand.basketTiers
+        : BASKET_TIERS,
+    [brand.basketTiers]
+  );
+
+  const activePackagingOptions = useMemo(
+    () =>
+      brand.packagingOptions && brand.packagingOptions.length > 0
+        ? brand.packagingOptions
+        : DEFAULT_PACKAGING_OPTIONS,
+    [brand.packagingOptions]
+  );
+
+  const activeShippingConfig = useMemo(
+    () => resolveShippingConfig(brand.shippingConfig),
+    [brand.shippingConfig]
+  );
+
+  const christmasEnabled = brand.christmasTheme !== false;
+
+  const [deliveryLocation, setDeliveryLocation] = useState<DeliveryLocation | null>(
+    () => loadJsonStorage<DeliveryLocation | null>(STORAGE_KEYS.LOCATION, null)
+  );
+
+  const effectiveDeliveryLocation = useMemo(
+    () =>
+      deliveryLocation
+        ? applyShippingConfigToLocation(deliveryLocation, activeShippingConfig)
+        : null,
+    [deliveryLocation, activeShippingConfig]
+  );
+
+  const [locationModalOpen, setLocationModalOpen] = useState(() => {
+    if (window.location.hash === "#/admin") return false;
+    try {
+      const seen = localStorage.getItem(STORAGE_KEYS.ONBOARDING_SEEN);
+      const savedLoc = localStorage.getItem(STORAGE_KEYS.LOCATION);
+      return !seen && !savedLoc;
+    } catch {
+      return false;
+    }
+  });
+  const [tutorialOpen, setTutorialOpen] = useState(false);
+  const [paymentReturnBanner, setPaymentReturnBanner] = useState<{
+    orderCode: string;
+    receiptUrl?: string;
+  } | null>(null);
 
   const [basket, setBasket] = useState<ActiveBasketState>(() =>
     loadJsonStorage(STORAGE_KEYS.BASKET, DEFAULT_BASKET)
@@ -113,7 +209,9 @@ export default function App() {
   const [bagBurstKey, setBagBurstKey] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
-  const tabSwipeStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
+  const tabSwipeStartRef = useRef<{ x: number; y: number; time: number } | null>(
+    null
+  );
 
   const triggerBagFestim = useCallback(() => {
     setBagBurstKey((k) => k + 1);
@@ -126,10 +224,33 @@ export default function App() {
     }
     toastTimerRef.current = window.setTimeout(() => {
       setToast(null);
-    }, 2800);
+    }, 3000);
   }, []);
 
-  // Reset logo fallback state whenever the custom logo URL changes
+  // Detect return from InfinitePay Checkout Integrado
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const orderNsu = params.get("order_nsu")?.trim();
+      const paymentSource = params.get("pagamento");
+      const rawReceipt = params.get("receipt_url")?.trim();
+      if (orderNsu && (paymentSource === "infinitepay" || rawReceipt)) {
+        const safeReceipt =
+          rawReceipt && rawReceipt.startsWith("https://")
+            ? rawReceipt
+            : undefined;
+        setPaymentReturnBanner({ orderCode: orderNsu, receiptUrl: safeReceipt });
+        window.history.replaceState(
+          {},
+          document.title,
+          window.location.pathname + window.location.hash
+        );
+      }
+    } catch {
+      // ignore URL parsing issues
+    }
+  }, []);
+
   useEffect(() => {
     setLogoImgFailed(false);
   }, [resolvedLogoUrl]);
@@ -157,15 +278,34 @@ export default function App() {
     }
   }, [resolvedAppIconUrl]);
 
-  // Load products from Google Sheets (or offline Neubas fallback)
+  // Load products & brand identity from Neon Postgres (or Sheets/local fallback)
   const refreshProducts = useCallback(async () => {
-    const { products: loaded, source } = await fetchProductsCatalog();
+    const {
+      products: loaded,
+      brand: remoteBrand,
+      source,
+    } = await fetchProductsCatalog();
     setProducts(loaded);
+    if (remoteBrand) {
+      setBrand(remoteBrand);
+    }
     setSheetsStatus({ source, count: loaded.length });
   }, []);
 
   useEffect(() => {
     refreshProducts();
+  }, [refreshProducts]);
+
+  // Automatically pull fresh catalog/logo/prices when switching back to the app on mobile
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        refreshProducts();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () =>
+      document.removeEventListener("visibilitychange", onVisibilityChange);
   }, [refreshProducts]);
 
   // Listen to /#/admin hash navigation
@@ -194,9 +334,45 @@ export default function App() {
     }
   }, [bag]);
 
+  const handleSelectLocation = (loc: DeliveryLocation) => {
+    setDeliveryLocation(loc);
+    try {
+      localStorage.setItem(STORAGE_KEYS.LOCATION, JSON.stringify(loc));
+      localStorage.setItem(STORAGE_KEYS.ONBOARDING_SEEN, "1");
+    } catch {
+      // ignore storage errors
+    }
+    showToast(
+      loc.zone === "pinheiros"
+        ? "Pinheiros - ES selecionada! Entrega pessoal e todos os produtos liberados."
+        : `${loc.city}${
+            loc.uf ? ` - ${loc.uf}` : ""
+          } selecionada! Frete pelos Correios calculado.`
+    );
+  };
+
+  const handleCloseLocationModal = () => {
+    setLocationModalOpen(false);
+    try {
+      localStorage.setItem(STORAGE_KEYS.ONBOARDING_SEEN, "1");
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   const activeTier = useMemo(
-    () => BASKET_TIERS.find((t) => t.id === basket.tierId) ?? BASKET_TIERS[1],
-    [basket.tierId]
+    () =>
+      activeBasketTiers.find((t) => t.id === basket.tierId) ??
+      activeBasketTiers[1] ??
+      activeBasketTiers[0],
+    [activeBasketTiers, basket.tierId]
+  );
+
+  const selectedPackaging = useMemo(
+    () =>
+      activePackagingOptions.find((p) => p.id === basket.packaging) ??
+      activePackagingOptions[0],
+    [activePackagingOptions, basket.packaging]
   );
 
   const productMap = useMemo(() => {
@@ -204,6 +380,24 @@ export default function App() {
     products.forEach((p) => m.set(p.id, p));
     return m;
   }, [products]);
+
+  const seasonalProducts = useMemo(
+    () =>
+      products.filter(
+        (p) => p.visible && p.availability === "encomenda"
+      ),
+    [products]
+  );
+
+  const lowestClubPrice = useMemo(() => {
+    if (activeClubPlans.length === 0) return 59;
+    return Math.min(...activeClubPlans.map((p) => p.price));
+  }, [activeClubPlans]);
+
+  const maxTierDiscount = useMemo(() => {
+    if (activeBasketTiers.length === 0) return 10;
+    return Math.max(...activeBasketTiers.map((t) => t.discountPercent));
+  }, [activeBasketTiers]);
 
   const flatBasketProducts = useMemo(() => {
     const list: Product[] = [];
@@ -234,9 +428,13 @@ export default function App() {
     const discountAmount = Number(
       ((subtotalBeforeDiscount * activeTier.discountPercent) / 100).toFixed(2)
     );
-    const packagingFee = basket.packaging === "presente" ? GIFT_PACKAGING_FEE : 0;
+    const packagingFee = selectedPackaging?.fee ?? 0;
+    const packagingLabel = selectedPackaging?.name ?? "Caixa Kraft";
     const total = Number(
-      Math.max(0, subtotalBeforeDiscount - discountAmount + packagingFee).toFixed(2)
+      Math.max(
+        0,
+        subtotalBeforeDiscount - discountAmount + packagingFee
+      ).toFixed(2)
     );
 
     return {
@@ -247,25 +445,36 @@ export default function App() {
       subtotalBeforeDiscount,
       discountAmount,
       packagingFee,
+      packagingLabel,
       total,
     };
-  }, [basket, productMap, activeTier]);
+  }, [basket, productMap, activeTier, selectedPackaging]);
 
   const basketCount = flatBasketProducts.length;
   const savedBagCount = bag.reduce((sum, item) => sum + item.quantity, 0);
-  // Live Sacola badge always updates immediately with every sweet added!
   const topSacolaCount = savedBagCount + basketCount;
+
+  const { subtotal: combinedSubtotal } = useMemo(
+    () =>
+      calculateBagTotals(
+        bag,
+        liveBasket?.total ?? 0,
+        effectiveDeliveryLocation,
+        activeShippingConfig
+      ),
+    [bag, liveBasket, effectiveDeliveryLocation, activeShippingConfig]
+  );
 
   const buildBagItemFromLiveBasket = useCallback((): BagItem | null => {
     if (!liveBasket) return null;
     return {
       id: `basket-${Date.now().toString(36)}`,
       type: "basket",
-      title: `Cesta ${liveBasket.tier.name} (${liveBasket.itemCount} doces)`,
+      title: `Cesta ${liveBasket.tier.name} (${liveBasket.itemCount} itens)`,
       subtitle:
         liveBasket.tier.discountPercent > 0
           ? `${liveBasket.tier.discountPercent}% de desconto aplicado`
-          : "Seleção artesanal da Mesa da Neubas",
+          : "Seleção artesanal Neubas",
       unitPrice: liveBasket.total,
       quantity: 1,
       accentColor: liveBasket.tier.accentColor,
@@ -274,10 +483,7 @@ export default function App() {
         discountPercent: liveBasket.tier.discountPercent,
         subtotalBeforeDiscount: liveBasket.subtotalBeforeDiscount,
         discountAmount: liveBasket.discountAmount,
-        packagingLabel:
-          liveBasket.basket.packaging === "presente"
-            ? "Caixa presente com laço e cartão"
-            : "Caixa kraft",
+        packagingLabel: liveBasket.packagingLabel,
         packagingFee: liveBasket.packagingFee,
         cardMessage: liveBasket.basket.cardMessage.trim(),
         lines: liveBasket.lines.map((l) => ({
@@ -295,18 +501,29 @@ export default function App() {
     return liveEntry ? [liveEntry, ...bag] : bag;
   }, [buildBagItemFromLiveBasket, bag]);
 
-  const switchTab = (tab: AppTab) => {
+  const switchTab = (tab: AppTab, categoryOverride?: CategoryFilter) => {
     if (isAdminRoute) {
       window.location.hash = "";
       setIsAdminRoute(false);
+    }
+    if (tab === "mesa") {
+      setMesaInitialCategory(categoryOverride ?? "Todos");
     }
     setActiveTab(tab);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  // Native Android swipe left/right between the 4 main tabs (never blocks carousels or inputs)
+  // Native mobile swipe left/right between the 4 main tabs
   const handleMainTouchStart = (e: React.TouchEvent<HTMLElement>) => {
-    if (isAdminRoute || bagOpen || checkoutOpen) return;
+    if (
+      isAdminRoute ||
+      bagOpen ||
+      checkoutOpen ||
+      locationModalOpen ||
+      tutorialOpen
+    ) {
+      return;
+    }
     const target = e.target as HTMLElement | null;
     if (
       target?.closest(
@@ -324,7 +541,16 @@ export default function App() {
   const handleMainTouchEnd = (e: React.TouchEvent<HTMLElement>) => {
     const start = tabSwipeStartRef.current;
     tabSwipeStartRef.current = null;
-    if (!start || isAdminRoute || bagOpen || checkoutOpen) return;
+    if (
+      !start ||
+      isAdminRoute ||
+      bagOpen ||
+      checkoutOpen ||
+      locationModalOpen ||
+      tutorialOpen
+    ) {
+      return;
+    }
 
     const t = e.changedTouches[0];
     if (!t) return;
@@ -332,8 +558,11 @@ export default function App() {
     const dy = t.clientY - start.y;
     const elapsed = Date.now() - start.time;
 
-    // Require clear intentional horizontal swipe
-    if (elapsed > 650 || Math.abs(dx) < 68 || Math.abs(dx) < Math.abs(dy) * 1.6) {
+    if (
+      elapsed > 650 ||
+      Math.abs(dx) < 68 ||
+      Math.abs(dx) < Math.abs(dy) * 1.6
+    ) {
       return;
     }
 
@@ -353,7 +582,7 @@ export default function App() {
   };
 
   const handleSelectTier = (tierId: BasketTierId) => {
-    const targetTier = BASKET_TIERS.find((t) => t.id === tierId);
+    const targetTier = activeBasketTiers.find((t) => t.id === tierId);
     if (!targetTier) return;
 
     setBasket((prev) => {
@@ -378,13 +607,20 @@ export default function App() {
   };
 
   const handleAddToBasket = (product: Product) => {
+    if (!isProductAvailableForLocation(product, effectiveDeliveryLocation)) {
+      showToast(
+        `${product.name} é exclusivo para entrega pessoal em Pinheiros - ES.`
+      );
+      return;
+    }
+
     const tier = activeTier;
     const currentTotal = Object.values(basket.items).reduce((a, b) => a + b, 0);
 
     if (currentTotal >= tier.capacity) {
       triggerBagFestim();
       showToast(
-        `Cesta ${tier.name} completa! Abra a Sacola lá em cima para finalizar.`
+        `Cesta ${tier.name} completa! Toque em “Ver cesta e finalizar” lá embaixo.`
       );
       return;
     }
@@ -402,10 +638,12 @@ export default function App() {
 
     if (nextTotal >= tier.capacity) {
       showToast(
-        `Cesta ${tier.name} completa (${nextTotal}/${tier.capacity})! Toque na Sacola para finalizar.`
+        `Cesta ${tier.name} completa (${nextTotal}/${tier.capacity})! Toque na barra abaixo para finalizar.`
       );
     } else {
-      showToast(`${product.name} na cesta (${nextTotal}/${tier.capacity})`);
+      showToast(
+        `${product.name} colocado na cesta (${nextTotal}/${tier.capacity})`
+      );
     }
   };
 
@@ -428,7 +666,12 @@ export default function App() {
   };
 
   const handleSurpriseMe = () => {
-    const visible = products.filter((p) => p.visible);
+    const visible = products.filter(
+      (p) =>
+        p.visible &&
+        p.availability !== "encomenda" &&
+        isProductAvailableForLocation(p, effectiveDeliveryLocation)
+    );
     if (visible.length === 0) return;
 
     const currentTotal = Object.values(basket.items).reduce((a, b) => a + b, 0);
@@ -447,7 +690,7 @@ export default function App() {
 
     triggerBagFestim();
     showToast(
-      `Cesta preenchida com ${slotsLeft} favoritos! Toque na Sacola lá em cima para finalizar.`
+      `Cesta preenchida com ${slotsLeft} favoritos da semana! Toque em “Ver cesta e finalizar” abaixo.`
     );
   };
 
@@ -474,16 +717,16 @@ export default function App() {
 
     setBag((prev) => [bagEntry, ...prev]);
     setBasket({
-      tierId: basket.tierId,
+      tierId: activeTier.id,
       items: {},
-      packaging: "kraft",
+      packaging: activePackagingOptions[0]?.id ?? "kraft",
       cardMessage: "",
     });
     triggerBagFestim();
     if (openDrawer) {
       setBagOpen(true);
     }
-    showToast(`Cesta ${activeTier.name} salva! Você já pode montar outra se quiser.`);
+    showToast(`Cesta ${activeTier.name} pronta na sacola!`);
   };
 
   const handleSubscribePlan = (plan: ClubPlan) => {
@@ -515,7 +758,9 @@ export default function App() {
     setBag((prev) =>
       prev
         .map((item) =>
-          item.id === itemId ? { ...item, quantity: item.quantity + delta } : item
+          item.id === itemId
+            ? { ...item, quantity: item.quantity + delta }
+            : item
         )
         .filter((item) => item.quantity > 0)
     );
@@ -548,9 +793,9 @@ export default function App() {
   ) => {
     setBag([]);
     setBasket({
-      tierId: basket.tierId,
+      tierId: activeTier.id,
       items: {},
-      packaging: "kraft",
+      packaging: activePackagingOptions[0]?.id ?? "kraft",
       cardMessage: "",
     });
     handleSaveCustomer(updatedCustomer);
@@ -576,6 +821,7 @@ export default function App() {
   };
 
   const handleLogoutStaff = () => {
+    clearAdminBearerToken();
     setIsStaffAuthenticated(false);
     if (isAdminRoute) {
       window.location.hash = "";
@@ -587,8 +833,17 @@ export default function App() {
   const handleUpdateBrand = async (next: BrandSettings) => {
     setBrand(next);
     saveBrandSettings(next);
+    const neonRes = await saveBrandToNeon(next);
+    if (neonRes.synced) {
+      showToast("Configurações salvas no Neon para todos os aparelhos!");
+      return;
+    }
+    if (neonRes.error && !neonRes.unconfigured) {
+      showToast(neonRes.error);
+      return;
+    }
     await syncBrandSettingsToSheets(next);
-    showToast("Identidade visual atualizada!");
+    showToast("Configurações atualizadas!");
   };
 
   const handleCreateProduct = async (product: Product) => {
@@ -597,6 +852,15 @@ export default function App() {
       saveLocalProducts(next);
       return next;
     });
+    const neonRes = await saveProductToNeon("create", product);
+    if (neonRes.synced) {
+      showToast(`${product.name} salvo no Neon!`);
+      return;
+    }
+    if (neonRes.error && !neonRes.unconfigured) {
+      showToast(neonRes.error);
+      return;
+    }
     await syncProductMutation("create", product);
     showToast(`${product.name} criado!`);
   };
@@ -607,6 +871,15 @@ export default function App() {
       saveLocalProducts(next);
       return next;
     });
+    const neonRes = await saveProductToNeon("update", product);
+    if (neonRes.synced) {
+      showToast(`${product.name} atualizado no Neon!`);
+      return;
+    }
+    if (neonRes.error && !neonRes.unconfigured) {
+      showToast(neonRes.error);
+      return;
+    }
     await syncProductMutation("update", product);
     showToast(`${product.name} atualizado!`);
   };
@@ -618,9 +891,24 @@ export default function App() {
       saveLocalProducts(next);
       return next;
     });
+    const neonRes = await saveProductToNeon("update", updated);
+    if (neonRes.synced) {
+      showToast(
+        updated.visible
+          ? `${updated.name} visível no Neon.`
+          : `${updated.name} ocultado no Neon.`
+      );
+      return;
+    }
+    if (neonRes.error && !neonRes.unconfigured) {
+      showToast(neonRes.error);
+      return;
+    }
     await syncProductMutation("toggle", updated);
     showToast(
-      updated.visible ? `${updated.name} visível na loja.` : `${updated.name} ocultado.`
+      updated.visible
+        ? `${updated.name} visível na loja.`
+        : `${updated.name} ocultado.`
     );
   };
 
@@ -630,16 +918,35 @@ export default function App() {
       saveLocalProducts(next);
       return next;
     });
+    const neonRes = await saveProductToNeon("delete", product);
+    if (neonRes.synced) {
+      showToast(`${product.name} excluído no Neon.`);
+      return;
+    }
+    if (neonRes.error && !neonRes.unconfigured) {
+      showToast(neonRes.error);
+      return;
+    }
     await syncProductMutation("delete", product);
     showToast(`${product.name} excluído.`);
   };
 
   const bagPlanIds = bag.filter((i) => i.type === "club").map((i) => i.id);
+  const showFloatingBasketBar =
+    !isAdminRoute &&
+    !bagOpen &&
+    !checkoutOpen &&
+    !locationModalOpen &&
+    !tutorialOpen &&
+    topSacolaCount > 0;
 
   return (
-    <div className="min-h-dvh w-full bg-gingham-fine flex flex-col">
+    <div className="min-h-dvh w-full bg-white flex flex-col">
+      {/* Slim Festive Christmas Pine Garland Strip (toggleable in Admin) */}
+      {!isAdminRoute && christmasEnabled && <ChristmasGarlandStrip />}
+
       {/* Unified Full-Width Sticky Top App Bar */}
-      <header className="sticky top-0 z-30 w-full safe-top bg-white/95 backdrop-blur-sm border-b-[2.5px] border-[#3b1f1c]">
+      <header className="sticky top-0 z-30 w-full safe-top bg-white/95 backdrop-blur-sm border-b border-[#E7DCD6] shadow-[0_2px_10px_rgba(67,39,36,0.04)]">
         <div className="max-w-6xl mx-auto min-h-[76px] sm:min-h-[92px] md:min-h-[108px] py-1.5 px-4 sm:px-6 flex items-center justify-between gap-3 sm:gap-6">
           <button
             type="button"
@@ -658,7 +965,7 @@ export default function App() {
                 />
               </span>
             ) : (
-              <span className="font-display font-extrabold text-3xl sm:text-4xl tracking-tight text-[#B3243F]">
+              <span className="font-display font-extrabold text-3xl sm:text-4xl tracking-tight text-[#B81D38]">
                 Neubas
               </span>
             )}
@@ -686,13 +993,13 @@ export default function App() {
                   aria-current={isActive ? "page" : undefined}
                   className={`relative py-2 text-sm font-bold whitespace-nowrap shrink-0 transition-colors ${
                     isActive
-                      ? "text-[#B3243F] underline decoration-[2.5px] underline-offset-8"
-                      : "text-[#3b1f1c]/80 hover:text-[#3b1f1c]"
+                      ? "text-[#B81D38] underline decoration-[2.5px] underline-offset-8"
+                      : "text-[#432724]/75 hover:text-[#432724]"
                   }`}
                 >
                   <span>{tab.label}</span>
                   {tab.id === "mesa" && basketCount > 0 && (
-                    <span className="ml-1.5 inline-flex items-center justify-center min-w-[20px] h-5 px-1 rounded-md bg-[#F28C28] text-[#3b1f1c] border border-[#3b1f1c] font-display font-extrabold text-[11px] tabular-nums">
+                    <span className="ml-1.5 inline-flex items-center justify-center min-w-[20px] h-5 px-1 rounded-md bg-[#1E5631] text-white font-display font-extrabold text-[11px] tabular-nums">
                       {basketCount}
                     </span>
                   )}
@@ -701,7 +1008,7 @@ export default function App() {
             })}
           </nav>
 
-          {/* Right Actions: Install App (Android/iOS) + Sacola with Festive Burst */}
+          {/* Right Actions: Install App + Sacola with Festive Burst */}
           <div className="flex items-center gap-2 shrink-0">
             <PWAInstallButton compact />
 
@@ -719,7 +1026,7 @@ export default function App() {
                         p.shape === "circle"
                           ? "w-2.5 h-2.5 rounded-full"
                           : "w-2.5 h-1.5 rounded-xs"
-                      } border border-[#3b1f1c]/60`}
+                      }`}
                       style={
                         {
                           backgroundColor: p.color,
@@ -738,13 +1045,13 @@ export default function App() {
                 type="button"
                 onClick={() => setBagOpen(true)}
                 aria-label={`Abrir sacola com ${topSacolaCount} itens`}
-                className={`min-h-[42px] px-3.5 py-1.5 rounded-xl bg-[#B3243F] hover:bg-[#9c1d35] text-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm active-press flex items-center gap-2 whitespace-nowrap shrink-0 ${
+                className={`min-h-[44px] px-3.5 py-1.5 rounded-xl bg-[#B81D38] hover:bg-[#9E172F] text-white shadow-neubas-sm active-press flex items-center gap-2 whitespace-nowrap shrink-0 ${
                   bagBurstKey > 0 ? "animate-bag-pop" : ""
                 }`}
               >
                 <ShoppingBag className="w-4 h-4" />
                 <span className="text-xs font-bold">Sacola</span>
-                <span className="min-w-[22px] h-[22px] px-1 rounded-md bg-[#FBF1DE] text-[#3b1f1c] border border-[#3b1f1c] font-display font-extrabold text-xs tabular-nums flex items-center justify-center">
+                <span className="min-w-[22px] h-[22px] px-1 rounded-md bg-white text-[#B81D38] font-display font-extrabold text-xs tabular-nums flex items-center justify-center">
                   {topSacolaCount}
                 </span>
               </button>
@@ -753,11 +1060,109 @@ export default function App() {
         </div>
       </header>
 
-      {/* Unified Full-Screen Scrollable Content (supports horizontal swipe between tabs on mobile) */}
+      {/* Non-Sticky Regional Delivery Strip + "Como comprar?" Senior Help Button */}
+      {!isAdminRoute && (
+        <div className="w-full bg-[#FDFBF8] border-b border-[#E7DCD6]">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+            <button
+              type="button"
+              onClick={() => setLocationModalOpen(true)}
+              className="min-h-[38px] inline-flex items-center gap-1.5 text-left text-[#432724] hover:text-[#B81D38] transition-colors"
+            >
+              <MapPin className="w-4 h-4 text-[#B81D38] shrink-0" />
+              <span>
+                {effectiveDeliveryLocation ? (
+                  <>
+                    Entrega em{" "}
+                    <strong>
+                      {effectiveDeliveryLocation.city}
+                      {effectiveDeliveryLocation.uf
+                        ? ` - ${effectiveDeliveryLocation.uf}`
+                        : ""}
+                    </strong>{" "}
+                    <span className="text-[#1E5631] font-medium">
+                      (
+                      {effectiveDeliveryLocation.zone === "pinheiros"
+                        ? effectiveDeliveryLocation.shippingFee === 0
+                          ? "Entrega pessoal grátis"
+                          : `Entrega pessoal · ${formatBRL(
+                              effectiveDeliveryLocation.shippingFee
+                            )}`
+                        : "Correios"}
+                      )
+                    </span>
+                  </>
+                ) : (
+                  <strong>Informe seu CEP para calcular o frete</strong>
+                )}
+              </span>
+              <span className="underline font-bold text-[#B81D38] ml-1 whitespace-nowrap">
+                {effectiveDeliveryLocation ? "Trocar" : "Informar"}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTutorialOpen(true)}
+              className="min-h-[38px] px-3 rounded-lg bg-white border border-[#E7DCD6] text-xs font-bold text-[#432724] hover:border-[#B81D38] inline-flex items-center gap-1.5 whitespace-nowrap active-press"
+            >
+              <HelpCircle className="w-4 h-4 text-[#1E5631]" />
+              <span>Como comprar?</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* InfinitePay Return Confirmation Banner */}
+      {paymentReturnBanner && (
+        <div className="max-w-6xl mx-auto w-full px-4 sm:px-6 pt-4">
+          <div className="rounded-2xl border border-[#1E5631]/30 bg-[#F2F8F4] p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 text-sm text-[#432724]">
+              <CheckCircle2 className="w-5 h-5 text-[#1E5631] shrink-0 mt-0.5" />
+              <div>
+                <p className="font-display font-extrabold text-base text-[#1E5631]">
+                  Pagamento recebido na InfinitePay! Pedido{" "}
+                  {paymentReturnBanner.orderCode}
+                </p>
+                <p className="text-xs sm:text-sm text-[#432724]/85">
+                  Obrigado pela sua compra na Neubas! Já estamos cuidando da sua fornada com todo carinho.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {paymentReturnBanner.receiptUrl && (
+                <a
+                  href={paymentReturnBanner.receiptUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[42px] px-3.5 rounded-xl bg-white border border-[#E7DCD6] text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <span>Ver comprovante</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => setPaymentReturnBanner(null)}
+                aria-label="Fechar aviso de pagamento"
+                className="w-10 h-10 rounded-xl bg-white border border-[#E7DCD6] flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Unified Full-Screen Scrollable Content */}
       <main
         onTouchStart={handleMainTouchStart}
         onTouchEnd={handleMainTouchEnd}
-        className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 pt-5 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] md:pb-12"
+        className={`flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 pt-5 md:pb-24 ${
+          showFloatingBasketBar
+            ? "pb-[calc(10.5rem+env(safe-area-inset-bottom,0px))]"
+            : "pb-[calc(6rem+env(safe-area-inset-bottom,0px))]"
+        }`}
       >
         {isAdminRoute ? (
           <AdminPanel
@@ -778,39 +1183,189 @@ export default function App() {
             }}
           />
         ) : activeTab === "destaques" ? (
-          <div className="space-y-7 pb-4">
-            <div className="max-w-2xl">
-              <p className="text-xs font-medium text-[#5A2A45]">
-                Cookies, bakes e patisserie artesanais
-              </p>
-              <h1 className="font-display font-extrabold text-[28px] sm:text-4xl leading-[1.12] text-[#3b1f1c] mt-1">
-                Feito à mão, quentinho e com recheio de verdade.
-              </h1>
+          <div className="space-y-8 pb-4">
+            {/* Luminous Hero Header with Subtle Holiday Ornament */}
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+              <div className="max-w-2xl">
+                <div className="flex items-center gap-2">
+                  {christmasEnabled && (
+                    <ChristmasWreathBadge className="w-8 h-8 shrink-0" />
+                  )}
+                  <p className="text-xs font-bold text-[#1E5631]">
+                    Biscoitos, bolos da roça, geleias de tacho &amp; Linha Fitness
+                  </p>
+                </div>
+                <h1 className="font-display font-extrabold text-[28px] sm:text-4xl leading-[1.12] text-[#432724] mt-1">
+                  Feito à mão, quentinho e com recheio de verdade.
+                </h1>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => switchTab("mesa", "Todos")}
+                className="min-h-[50px] px-5 py-2.5 rounded-2xl bg-[#B81D38] hover:bg-[#9E172F] text-white shadow-neubas active-press font-display font-extrabold text-sm sm:text-base inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+              >
+                <ShoppingBasket className="w-5 h-5" />
+                <span>Ver cardápio completo</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
             </div>
 
+            {/* Weekly Ready-to-Deliver Reels */}
             <ReelsCarousel
               products={products}
               basketQuantities={basket.items}
+              deliveryLocation={effectiveDeliveryLocation}
               onAddToBasket={handleAddToBasket}
+              onRemoveFromBasket={handleRemoveFromBasket}
             />
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
-              <section className="rounded-2xl border-[3px] border-[#3b1f1c] bg-white p-4 sm:p-5 shadow-neubas flex flex-col justify-between gap-4">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="space-y-1">
-                    <p className="text-xs font-bold text-[#B3243F]">
-                      A Mesa da Neubas
+            {/* Seasonal / Made-to-Order Showcase Section */}
+            {seasonalProducts.length > 0 && (
+              <section
+                aria-label="Sazonais e sob encomenda"
+                className="rounded-3xl border border-[#C89B3C]/35 bg-[#FDFBF8] p-4 sm:p-5 space-y-4"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-[#9A6B16] inline-flex items-center gap-1.5">
+                      <CalendarClock className="w-4 h-4" />
+                      <span>Preparados especialmente para o seu pedido</span>
                     </p>
-                    <h2 className="font-display font-extrabold text-xl sm:text-2xl leading-tight text-[#3b1f1c]">
-                      Monte sua cesta com até 10% off
+                    <h2 className="font-display font-extrabold text-2xl sm:text-[26px] leading-tight text-[#432724] mt-0.5">
+                      Sazonais e sob encomenda
                     </h2>
-                    <p className="text-xs sm:text-sm text-[#3b1f1c]/80 leading-relaxed">
-                      {basketCount > 0
-                        ? `Você já escolheu ${basketCount} de ${activeTier.capacity} itens na Cesta ${activeTier.name}.`
-                        : "Escolha Mini (4), Clássica (8) ou Festa (12) com embalagem presente e recado."}
+                    <p className="text-xs sm:text-sm text-[#432724]/75 mt-0.5">
+                      Receitas tradicionais da roça, geleias de tacho e sobremesas feitas por encomenda (não ficam a pronta entrega todos os dias).
                     </p>
                   </div>
-                  <div className="shrink-0">
+
+                  <button
+                    type="button"
+                    onClick={() => switchTab("mesa", "Todos")}
+                    className="self-start sm:self-auto min-h-[40px] px-3.5 rounded-xl bg-white border border-[#C89B3C]/45 text-xs font-extrabold text-[#432724] hover:border-[#B81D38] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 active-press"
+                  >
+                    <span>Ver todos ({seasonalProducts.length})</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div
+                  data-horizontal-scroll="true"
+                  className="flex gap-3.5 overflow-x-auto snap-x snap-mandatory pb-2 -mx-2 px-2 sm:mx-0 sm:px-0 no-scrollbar swipe-scroll-x"
+                >
+                  {seasonalProducts.slice(0, 10).map((product) => {
+                    const qty = basket.items[product.id] ?? 0;
+                    const available = isProductAvailableForLocation(
+                      product,
+                      effectiveDeliveryLocation
+                    );
+                    return (
+                      <article
+                        key={product.id}
+                        className="shrink-0 snap-start w-[235px] sm:w-[250px] rounded-2xl border border-[#E7DCD6] bg-white shadow-neubas-sm overflow-hidden flex flex-col"
+                      >
+                        <div className="relative aspect-[4/3] w-full overflow-hidden border-b border-[#E7DCD6] bg-[#FDFBF8]">
+                          <ProductMedia
+                            product={product}
+                            imgClassName="w-full h-full object-cover"
+                          />
+                          {qty > 0 && (
+                            <span className="absolute top-2 right-2 min-w-[26px] h-[26px] px-1.5 rounded-lg bg-[#B81D38] text-white font-display font-extrabold text-xs tabular-nums flex items-center justify-center">
+                              {qty}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="p-3 flex-1 flex flex-col justify-between gap-2.5">
+                          <div className="space-y-0.5">
+                            <p className="text-[11px] font-bold text-[#9A6B16]">
+                              Feito sob encomenda
+                            </p>
+                            <h3 className="font-display font-extrabold text-sm leading-snug text-[#432724] line-clamp-2">
+                              {product.name}
+                            </h3>
+                            {(product.unitLabel || product.weight) && (
+                              <p className="text-xs text-[#5A2A45] font-medium truncate">
+                                {product.unitLabel || product.weight}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="space-y-2">
+                            <div className="font-display font-extrabold text-lg text-[#432724] tabular-nums">
+                              {formatBRL(product.price)}
+                            </div>
+
+                            {!available ? (
+                              <div className="w-full min-h-[40px] px-2.5 py-1.5 rounded-xl bg-[#FDFBF8] border border-[#E7DCD6] text-[11px] font-bold text-[#5A2A45] flex items-center justify-center gap-1 text-center">
+                                <MapPin className="w-3.5 h-3.5 shrink-0" />
+                                <span>Exclusivo Pinheiros</span>
+                              </div>
+                            ) : qty === 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => handleAddToBasket(product)}
+                                className="w-full min-h-[40px] px-3 rounded-xl bg-[#B81D38] hover:bg-[#9E172F] text-white active-press text-xs font-extrabold flex items-center justify-center gap-1"
+                              >
+                                <Plus className="w-4 h-4 stroke-[2.75]" />
+                                <span>Encomendar</span>
+                              </button>
+                            ) : (
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleRemoveFromBasket(product.id)
+                                  }
+                                  aria-label={`Remover ${product.name}`}
+                                  className="w-10 h-10 rounded-xl bg-white border border-[#D8C9C1] flex items-center justify-center"
+                                >
+                                  <Minus className="w-4 h-4" />
+                                </button>
+                                <span className="flex-1 text-center font-display font-extrabold text-sm tabular-nums">
+                                  {qty}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleAddToBasket(product)}
+                                  aria-label={`Adicionar mais ${product.name}`}
+                                  className="w-10 h-10 rounded-xl bg-[#B81D38] text-white flex items-center justify-center"
+                                >
+                                  <Plus className="w-4 h-4" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {/* 3 Feature Cards: Monte sua Cesta, Linha Fitness & Club Neubas */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
+              <section className="rounded-2xl border border-[#E7DCD6] bg-white p-5 shadow-neubas flex flex-col justify-between gap-4 relative overflow-hidden">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <p className="text-xs font-bold text-[#B81D38]">
+                      Cestas Artesanais
+                    </p>
+                    <h2 className="font-display font-extrabold text-xl leading-tight text-[#432724]">
+                      Monte sua cesta
+                      {maxTierDiscount > 0 ? ` com até ${maxTierDiscount}% off` : ""}
+                    </h2>
+                    <p className="text-sm text-[#432724]/80 leading-relaxed">
+                      {basketCount > 0
+                        ? `Você já escolheu ${basketCount} de ${activeTier.capacity} itens na Cesta ${activeTier.name}.`
+                        : `Escolha entre ${activeBasketTiers
+                            .map((t) => `${t.name} (${t.capacity})`)
+                            .join(", ")} com embalagem presente ou de Natal.`}
+                    </p>
+                  </div>
+                  <div className="shrink-0 hidden sm:block">
                     <WickerBasketIllustration
                       capacity={activeTier.capacity}
                       items={flatBasketProducts}
@@ -821,35 +1376,64 @@ export default function App() {
 
                 <button
                   type="button"
-                  onClick={() => switchTab("mesa")}
-                  className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#B3243F] hover:bg-[#9c1d35] text-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm active-press font-display font-extrabold text-sm flex items-center justify-center gap-2"
+                  onClick={() => switchTab("mesa", "Todos")}
+                  className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-[#B81D38] hover:bg-[#9E172F] text-white shadow-neubas-sm active-press font-display font-extrabold text-sm flex items-center justify-center gap-2"
                 >
                   <span>
                     {basketCount > 0
                       ? `Continuar cesta (${basketCount}/${activeTier.capacity})`
-                      : "Ir para a Mesa da Neubas"}
+                      : "Montar minha cesta"}
                   </span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </section>
 
-              <section className="rounded-2xl border-[3px] border-[#3b1f1c] bg-white p-4 sm:p-5 shadow-neubas flex flex-col justify-between gap-4">
+              <section className="rounded-2xl border border-[#1E5631]/25 bg-[#F2F8F4] p-5 shadow-neubas flex flex-col justify-between gap-4">
                 <div className="space-y-1.5">
-                  <p className="text-xs font-bold text-[#5A2A45]">
-                    Assinatura mensal · Frete grátis
+                  <p className="text-xs font-bold text-[#1E5631] inline-flex items-center gap-1.5">
+                    <HeartHandshake className="w-4 h-4" />
+                    <span>Zero açúcar &amp; Sem glúten</span>
                   </p>
-                  <h2 className="font-display font-extrabold text-xl sm:text-2xl text-[#3b1f1c] leading-tight">
-                    Club Neubas a partir de {formatBRL(59)}/mês
+                  <h2 className="font-display font-extrabold text-xl text-[#432724] leading-tight">
+                    Linha Fitness &amp; Restrições Alimentares
                   </h2>
-                  <p className="text-xs sm:text-sm text-[#3b1f1c]/75 leading-relaxed">
-                    Receba fornadas fresquinhas todo mês com curadoria da confeiteira e frete grátis garantido em qualquer plano.
+                  <p className="text-sm text-[#432724]/80 leading-relaxed">
+                    Cookies, brownies e bolos preparados para quem faz dieta, tem diabetes ou alergia a glúten — sem abrir mão do sabor.
                   </p>
                 </div>
 
                 <button
                   type="button"
+                  onClick={() => switchTab("mesa", "Linha Fitness")}
+                  className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-[#1E5631] hover:bg-[#174627] text-white shadow-neubas-sm active-press font-display font-extrabold text-sm flex items-center justify-center gap-2"
+                >
+                  <span>Ver Linha Fitness</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </section>
+
+              <section className="rounded-2xl border border-[#C89B3C]/40 bg-[#FDFBF8] p-5 shadow-neubas flex flex-col justify-between gap-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-bold text-[#9A6B16]">
+                      Assinatura mensal · Frete grátis
+                    </p>
+                    <h2 className="font-display font-extrabold text-xl text-[#432724] leading-tight">
+                      Club Neubas a partir de {formatBRL(lowestClubPrice)}/mês
+                    </h2>
+                    <p className="text-sm text-[#432724]/80 leading-relaxed">
+                      Receba fornadas fresquinhas todo mês com curadoria da confeiteira e frete grátis garantido em qualquer plano.
+                    </p>
+                  </div>
+                  {christmasEnabled && (
+                    <ChristmasHollyAccent className="w-12 h-8 shrink-0" />
+                  )}
+                </div>
+
+                <button
+                  type="button"
                   onClick={() => switchTab("club")}
-                  className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#F28C28] hover:bg-[#df7d1e] text-[#3b1f1c] border-2 border-[#3b1f1c] shadow-neubas-sm active-press font-display font-extrabold text-sm flex items-center justify-center gap-2"
+                  className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-[#C89B3C] hover:bg-[#b5892f] text-white shadow-neubas-sm active-press font-display font-extrabold text-sm flex items-center justify-center gap-2"
                 >
                   <span>Conhecer planos do Club</span>
                   <ArrowRight className="w-4 h-4" />
@@ -863,6 +1447,11 @@ export default function App() {
           <MesaBuilder
             products={products}
             basket={basket}
+            basketTiers={activeBasketTiers}
+            packagingOptions={activePackagingOptions}
+            christmasTheme={christmasEnabled}
+            deliveryLocation={effectiveDeliveryLocation}
+            initialCategory={mesaInitialCategory}
             onSelectTier={handleSelectTier}
             onAddProduct={handleAddToBasket}
             onRemoveProduct={handleRemoveFromBasket}
@@ -871,9 +1460,12 @@ export default function App() {
             onChangePackaging={handleChangePackaging}
             onChangeCardMessage={handleChangeCardMessage}
             onCommitBasketToBag={() => handleCommitBasketToBag(true)}
+            onOpenLocationModal={() => setLocationModalOpen(true)}
           />
         ) : activeTab === "club" ? (
           <ClubNeubas
+            plans={activeClubPlans}
+            christmasTheme={christmasEnabled}
             bagPlanIds={bagPlanIds}
             onSubscribePlan={handleSubscribePlan}
           />
@@ -881,6 +1473,7 @@ export default function App() {
           <AccountAndPages
             customer={customer}
             orders={orders}
+            shippingConfig={activeShippingConfig}
             isStaffAuthenticated={isStaffAuthenticated}
             onSaveCustomer={handleSaveCustomer}
             onLogoutCustomer={handleLogoutCustomer}
@@ -892,26 +1485,61 @@ export default function App() {
         )}
       </main>
 
+      {/* Persistent High-Visibility Bottom Basket Bar */}
+      {showFloatingBasketBar && (
+        <div
+          role="region"
+          aria-label="Resumo rápido da sua cesta"
+          className="fixed bottom-[calc(70px+env(safe-area-inset-bottom,0px))] md:bottom-5 left-3 right-3 z-30 flex justify-center pointer-events-none"
+        >
+          <div className="pointer-events-auto w-full max-w-2xl rounded-2xl border-2 border-[#B81D38]/30 bg-white shadow-neubas-lg px-3.5 py-2.5 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-[#1E5631] tabular-nums">
+                {topSacolaCount === 1
+                  ? "1 item na sua cesta"
+                  : `${topSacolaCount} itens na sua cesta`}
+              </p>
+              <p className="font-display font-extrabold text-lg text-[#432724] tabular-nums leading-tight">
+                {formatBRL(combinedSubtotal)}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setBagOpen(true)}
+              className="min-h-[48px] px-4 sm:px-5 rounded-xl bg-[#B81D38] hover:bg-[#9E172F] text-white shadow-neubas-sm active-press font-display font-extrabold text-sm sm:text-base inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+            >
+              <span>Ver cesta e finalizar</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Tactile Feedback Toast */}
       {toast && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-[78px] md:bottom-6 left-4 right-4 z-40 pointer-events-none flex justify-center"
+          className={`fixed left-4 right-4 z-40 pointer-events-none flex justify-center ${
+            showFloatingBasketBar
+              ? "bottom-[144px] md:bottom-24"
+              : "bottom-[78px] md:bottom-6"
+          }`}
         >
-          <div className="px-4 py-2.5 rounded-xl bg-[#3b1f1c] text-[#FBF1DE] border-2 border-[#FBF1DE] shadow-lg text-xs font-bold text-center max-w-md">
+          <div className="px-4 py-2.5 rounded-xl bg-[#1E5631] text-white shadow-lg text-xs font-bold text-center max-w-md">
             {toast}
           </div>
         </div>
       )}
 
-      {/* Offline Mode Indicator (only appears when disconnected) */}
+      {/* Offline Mode Indicator */}
       <OfflineIndicator />
 
       {/* Fixed Native Mobile Bottom Tab Bar */}
       <nav
         aria-label="Navegação principal"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white border-t-[2.5px] border-[#3b1f1c] safe-bottom"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white border-t border-[#E7DCD6] shadow-[0_-4px_14px_rgba(67,39,36,0.06)] safe-bottom"
       >
         <div className="h-[66px] grid grid-cols-4 items-center px-1.5">
           {(
@@ -932,14 +1560,14 @@ export default function App() {
                 aria-current={isActive ? "page" : undefined}
                 className={`relative min-h-[52px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors ${
                   isActive
-                    ? "bg-[#B3243F] text-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm"
-                    : "text-[#3b1f1c]/75 hover:text-[#3b1f1c]"
+                    ? "bg-[#B81D38] text-white shadow-neubas-sm"
+                    : "text-[#432724]/70 hover:text-[#432724]"
                 }`}
               >
                 <div className="relative">
                   <Icon className="w-5 h-5" />
                   {tab.id === "mesa" && basketCount > 0 && (
-                    <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-[#F28C28] text-[#3b1f1c] border border-[#3b1f1c] font-display font-extrabold text-[10px] leading-none tabular-nums flex items-center justify-center">
+                    <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-[#1E5631] text-white font-display font-extrabold text-[10px] leading-none tabular-nums flex items-center justify-center">
                       {basketCount}
                     </span>
                   )}
@@ -953,11 +1581,31 @@ export default function App() {
         </div>
       </nav>
 
-      {/* Slide-over Shopping Bag Drawer (shows live active basket + saved baskets/club) */}
+      {/* CEP / City Onboarding Modal */}
+      <LocationOnboardingModal
+        isOpen={locationModalOpen}
+        currentLocation={effectiveDeliveryLocation}
+        shippingConfig={activeShippingConfig}
+        onSelectLocation={handleSelectLocation}
+        onClose={handleCloseLocationModal}
+        onOpenTutorial={() => setTutorialOpen(true)}
+      />
+
+      {/* 3-Step "Como comprar?" Tutorial Modal */}
+      <HowToBuyModal
+        isOpen={tutorialOpen}
+        onClose={() => setTutorialOpen(false)}
+        onGoToMesa={() => switchTab("mesa", "Todos")}
+      />
+
+      {/* Slide-over Shopping Bag Drawer */}
       <BagDrawer
         isOpen={bagOpen}
         items={bag}
         liveBasket={liveBasket}
+        deliveryLocation={effectiveDeliveryLocation}
+        packagingOptions={activePackagingOptions}
+        shippingConfig={activeShippingConfig}
         onClose={() => setBagOpen(false)}
         onUpdateQty={handleUpdateBagQty}
         onRemoveItem={handleRemoveBagItem}
@@ -969,20 +1617,25 @@ export default function App() {
         onCommitAndStartAnotherBasket={() => {
           handleCommitBasketToBag(false);
           setBagOpen(false);
-          switchTab("mesa");
+          switchTab("mesa", "Todos");
         }}
         onProceedToCheckout={() => {
           setBagOpen(false);
           setCheckoutOpen(true);
         }}
-        onGoToMesa={() => switchTab("mesa")}
+        onGoToMesa={() => switchTab("mesa", "Todos")}
+        onOpenLocationModal={() => setLocationModalOpen(true)}
       />
 
-      {/* Checkout Modal (automatically includes live active basket + saved bag items) */}
+      {/* Checkout Modal with InfinitePay Integration */}
       <CheckoutModal
         isOpen={checkoutOpen}
         items={checkoutItems}
         savedCustomer={customer}
+        deliveryLocation={effectiveDeliveryLocation}
+        shippingConfig={activeShippingConfig}
+        brandInfinitePayHandle={brand.infinitePayHandle}
+        onLocationDetected={handleSelectLocation}
         onClose={() => setCheckoutOpen(false)}
         onOrderCompleted={handleOrderCompleted}
       />

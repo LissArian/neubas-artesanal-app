@@ -1,4 +1,4 @@
-const CACHE_NAME = "neubas-app-shell-v1";
+const CACHE_NAME = "neubas-app-shell-v3";
 const APP_SHELL_URLS = [
   "/",
   "/manifest.webmanifest",
@@ -39,40 +39,47 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
 
   const url = new URL(req.url);
-  // Skip Google Apps Script API and non-HTTP schemes
-  if (
-    url.protocol !== "http:" &&
-    url.protocol !== "https:"
-  ) {
-    return;
-  }
-  if (url.hostname.includes("script.google.com") || url.hostname.includes("googleusercontent.com")) {
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
     return;
   }
 
-  // Network-first for document navigations so updates load fresh, falling back to cache offline
-  if (req.mode === "navigate") {
+  // Never intercept API endpoints, external APIs, or Vite dev module URLs
+  if (
+    url.pathname.startsWith("/api/") ||
+    url.hostname.includes("script.google.com") ||
+    url.hostname.includes("googleusercontent.com") ||
+    url.pathname.startsWith("/src/") ||
+    url.pathname.startsWith("/@") ||
+    url.pathname.startsWith("/node_modules/")
+  ) {
+    return;
+  }
+
+  // Network-first for HTML navigations and same-origin assets so updates show immediately
+  const isSameOrigin = url.origin === self.location.origin;
+  if (req.mode === "navigate" || isSameOrigin) {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          if (res.ok) {
+          if (res && res.ok) {
             const clone = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put("/", clone));
+            const cacheKey = req.mode === "navigate" ? "/" : req;
+            caches.open(CACHE_NAME).then((cache) => cache.put(cacheKey, clone));
           }
           return res;
         })
-        .catch(() => caches.match("/") || caches.match(req))
+        .catch(() =>
+          caches.match(req).then((hit) => hit || (req.mode === "navigate" ? caches.match("/") : undefined))
+        )
     );
     return;
   }
 
-  // Cache-first for static same-origin assets & Google Fonts
-  const isSameOrigin = url.origin === self.location.origin;
-  const isGoogleFont =
+  // Cache-first for Google Fonts only
+  if (
     url.hostname === "fonts.googleapis.com" ||
-    url.hostname === "fonts.gstatic.com";
-
-  if (isSameOrigin || isGoogleFont) {
+    url.hostname === "fonts.gstatic.com"
+  ) {
     event.respondWith(
       caches.match(req).then((cached) => {
         if (cached) return cached;

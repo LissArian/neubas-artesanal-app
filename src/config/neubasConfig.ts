@@ -30,6 +30,8 @@ export const STORAGE_KEYS = {
   MESSAGES: "neubas_messages_v1",
   NEWSLETTER: "neubas_newsletter_v1",
   BRAND: "neubas_brand_v1",
+  LOCATION: "neubas_delivery_location_v1",
+  ONBOARDING_SEEN: "neubas_onboarding_seen_v1",
 } as const;
 
 export function formatBRL(value: number): string {

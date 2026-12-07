@@ -1,6 +1,9 @@
 import {
+  Check,
   ChevronLeft,
   ChevronRight,
+  MapPin,
+  Minus,
   Pause,
   Play,
   Plus,
@@ -9,23 +12,35 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { formatBRL } from "../config/neubasConfig";
+import { CATEGORY_DISPLAY_LABELS } from "../data/initialProducts";
 import { useResolvedMedia } from "../services/mediaStore";
-import type { Product } from "../types/neubas";
+import type { DeliveryLocation, Product } from "../types/neubas";
+import { isProductAvailableForLocation } from "../utils/shippingZones";
 import { ProductArtwork } from "./ArtisanalArtwork";
 
 interface ReelsCarouselProps {
   products: Product[];
   basketQuantities: Record<string, number>;
+  deliveryLocation: DeliveryLocation | null;
   onAddToBasket: (product: Product) => void;
+  onRemoveFromBasket: (productId: string) => void;
 }
 
 interface ReelCardProps {
   product: Product;
   inBasketQty: number;
+  availableInLocation: boolean;
   onAdd: () => void;
+  onRemove: () => void;
 }
 
-function ReelCard({ product, inBasketQty, onAdd }: ReelCardProps) {
+function ReelCard({
+  product,
+  inBasketQty,
+  availableInLocation,
+  onAdd,
+  onRemove,
+}: ReelCardProps) {
   const resolvedVideo = useResolvedMedia(product.videoUrl);
   const resolvedImage = useResolvedMedia(product.image);
 
@@ -48,7 +63,6 @@ function ReelCard({ product, inBasketQty, onAdd }: ReelCardProps) {
     setImageError(false);
   }, [resolvedImage]);
 
-  // Pause offscreen videos on mobile so Android scrolling stays 60fps
   useEffect(() => {
     const el = cardRef.current;
     if (!el || typeof IntersectionObserver === "undefined") return;
@@ -101,13 +115,15 @@ function ReelCard({ product, inBasketQty, onAdd }: ReelCardProps) {
     setIsPlaying((prev) => !prev);
   };
 
+  const packLine = product.unitLabel || product.weight || "";
+
   return (
     <article
       ref={cardRef}
-      className="relative shrink-0 snap-center sm:snap-start w-[256px] sm:w-[264px] md:w-[272px] aspect-[9/13] rounded-2xl border-[3px] border-[#3b1f1c] bg-[#3b1f1c] shadow-neubas overflow-hidden select-none group"
+      className="relative shrink-0 snap-center sm:snap-start w-[272px] sm:w-[280px] md:w-[288px] aspect-[9/13] rounded-2xl border border-[#E7DCD6] bg-[#432724] shadow-neubas overflow-hidden select-none group"
       aria-label={`Destaque ${product.name}`}
     >
-      {/* Tappable video/photo canvas (ignores horizontal swipes so scrolling never pauses video) */}
+      {/* Tappable video/photo canvas */}
       <div
         onTouchStart={(e) => {
           const t = e.touches[0];
@@ -132,7 +148,7 @@ function ReelCard({ product, inBasketQty, onAdd }: ReelCardProps) {
           }
           togglePlay();
         }}
-        className="absolute inset-0 overflow-hidden bg-[#FBF1DE] cursor-pointer"
+        className="absolute inset-0 overflow-hidden bg-white cursor-pointer"
       >
         {hasVideo ? (
           <video
@@ -172,10 +188,9 @@ function ReelCard({ product, inBasketQty, onAdd }: ReelCardProps) {
           </div>
         )}
 
-        {/* Center pause indicator when paused */}
         {!isPlaying && (
-          <div className="absolute inset-0 flex items-center justify-center bg-[#3b1f1c]/25 pointer-events-none">
-            <div className="w-14 h-14 rounded-full bg-[#FBF1DE]/95 border-[2.5px] border-[#3b1f1c] shadow-neubas flex items-center justify-center text-[#3b1f1c]">
+          <div className="absolute inset-0 flex items-center justify-center bg-[#432724]/25 pointer-events-none">
+            <div className="w-14 h-14 rounded-full bg-white/95 shadow-neubas flex items-center justify-center text-[#B81D38]">
               <Play className="w-6 h-6 fill-current ml-0.5" />
             </div>
           </div>
@@ -184,9 +199,9 @@ function ReelCard({ product, inBasketQty, onAdd }: ReelCardProps) {
 
       {/* Top story progress bar & media controls */}
       <div className="absolute top-3 left-3 right-3 z-20 flex items-center gap-1.5">
-        <div className="h-1.5 flex-1 rounded-full bg-[#FBF1DE]/35 overflow-hidden border border-[#3b1f1c]/40">
+        <div className="h-1.5 flex-1 rounded-full bg-white/35 overflow-hidden">
           <div
-            className="h-full bg-[#FBF1DE] transition-[width] duration-100 ease-linear"
+            className="h-full bg-white transition-[width] duration-100 ease-linear"
             style={{ width: `${Math.min(100, progress)}%` }}
           />
         </div>
@@ -199,7 +214,7 @@ function ReelCard({ product, inBasketQty, onAdd }: ReelCardProps) {
               setIsMuted((m) => !m);
             }}
             aria-label={isMuted ? "Ativar som do vídeo" : "Silenciar vídeo"}
-            className="w-9 h-9 rounded-full bg-[#FBF1DE]/95 border-2 border-[#3b1f1c] text-[#3b1f1c] flex items-center justify-center shadow-neubas-sm active-press shrink-0"
+            className="w-9 h-9 rounded-full bg-white/95 text-[#432724] flex items-center justify-center shadow-neubas-sm active-press shrink-0"
           >
             {isMuted ? (
               <VolumeX className="w-4 h-4" />
@@ -216,7 +231,7 @@ function ReelCard({ product, inBasketQty, onAdd }: ReelCardProps) {
             togglePlay();
           }}
           aria-label={isPlaying ? "Pausar vídeo" : "Reproduzir vídeo"}
-          className="w-9 h-9 rounded-full bg-[#FBF1DE]/95 border-2 border-[#3b1f1c] text-[#3b1f1c] flex items-center justify-center shadow-neubas-sm active-press shrink-0"
+          className="w-9 h-9 rounded-full bg-white/95 text-[#432724] flex items-center justify-center shadow-neubas-sm active-press shrink-0"
         >
           {isPlaying ? (
             <Pause className="w-4 h-4 fill-current" />
@@ -226,45 +241,90 @@ function ReelCard({ product, inBasketQty, onAdd }: ReelCardProps) {
         </button>
       </div>
 
-      {/* Measured contrast scrim for crisp WCAG AA legibility */}
-      <div className="absolute inset-x-0 bottom-0 h-[54%] bg-gradient-to-t from-[#2a1210]/95 via-[#2a1210]/55 to-transparent pointer-events-none" />
+      {/* Soft dark gradient scrim for crisp WCAG AA legibility */}
+      <div className="absolute inset-x-0 bottom-0 h-[62%] bg-gradient-to-t from-[#241311]/95 via-[#2c1816]/65 to-transparent pointer-events-none" />
 
       {/* Bottom editorial overlay */}
-      <div className="absolute inset-x-0 bottom-0 z-20 p-3.5 text-[#FBF1DE] flex flex-col gap-2.5">
+      <div className="absolute inset-x-0 bottom-0 z-20 p-3.5 text-white flex flex-col gap-2">
         <div>
-          <p className="text-xs font-medium text-[#FBF1DE]/80 tracking-wide">
-            {product.category}
-            {product.weight ? ` · ${product.weight}` : ""}
+          <p className="text-[11px] font-bold text-[#F6DA8B] tracking-wide">
+            Fornada da semana · {CATEGORY_DISPLAY_LABELS[product.category] ?? product.category}
           </p>
-          <h3 className="font-display font-extrabold text-[19px] leading-tight text-[#FBF1DE] mt-0.5">
+          <h3 className="font-display font-extrabold text-[19px] leading-tight text-white mt-0.5">
             {product.name}
           </h3>
+          {packLine && (
+            <p className="text-xs font-medium text-white/90 mt-0.5">
+              {packLine}
+              {product.weight && product.unitLabel && !product.unitLabel.includes(product.weight)
+                ? ` · ${product.weight}`
+                : ""}
+            </p>
+          )}
+          {product.dietaryInfo && (
+            <p className="text-xs font-bold text-[#C7F284] mt-0.5">
+              {product.dietaryInfo}
+            </p>
+          )}
         </div>
 
-        <div className="flex items-center justify-between gap-2 pt-0.5">
-          <span className="font-display font-extrabold text-xl tabular-nums text-[#FBF1DE]">
-            {formatBRL(product.price)}
-          </span>
+        <div className="space-y-2 pt-0.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-display font-extrabold text-2xl tabular-nums text-white">
+              {formatBRL(product.price)}
+            </span>
 
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onAdd();
-            }}
-            className="relative min-h-[42px] px-3.5 py-2 rounded-xl bg-[#B3243F] hover:bg-[#9c1d35] text-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-4 h-4 stroke-[2.75]" />
-            <span>Na cesta</span>
-            {inBasketQty > 0 && (
-              <span
-                aria-label={`${inBasketQty} na cesta`}
-                className="ml-0.5 min-w-[20px] h-5 px-1 rounded-md bg-[#FBF1DE] text-[#3b1f1c] font-display font-extrabold text-[11px] tabular-nums flex items-center justify-center border border-[#3b1f1c]"
-              >
-                {inBasketQty}
+            {inBasketQty > 0 && availableInLocation && (
+              <span className="text-xs font-bold text-[#C7F284] inline-flex items-center gap-1">
+                <Check className="w-3.5 h-3.5 stroke-[3]" />
+                {inBasketQty} na sua cesta
               </span>
             )}
-          </button>
+          </div>
+
+          {!availableInLocation ? (
+            <div className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#432724]/90 border border-white/35 text-white text-xs font-bold flex items-center justify-center gap-1.5 text-center">
+              <MapPin className="w-4 h-4 text-[#F6DA8B] shrink-0" />
+              <span>Exclusivo p/ Pinheiros - ES</span>
+            </div>
+          ) : inBasketQty === 0 ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onAdd();
+              }}
+              className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#B81D38] hover:bg-[#9E172F] text-white shadow-neubas-sm active-press text-sm font-extrabold flex items-center justify-center gap-2"
+            >
+              <Plus className="w-5 h-5 stroke-[2.75]" />
+              <span>Colocar na cesta</span>
+            </button>
+          ) : (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRemove();
+                }}
+                aria-label={`Tirar um item de ${product.name}`}
+                className="min-w-[46px] h-[46px] rounded-xl bg-white text-[#432724] active-press flex items-center justify-center"
+              >
+                <Minus className="w-5 h-5 stroke-[2.75]" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onAdd();
+                }}
+                className="flex-1 min-h-[46px] px-3 rounded-xl bg-[#B81D38] hover:bg-[#9E172F] text-white active-press text-sm font-extrabold flex items-center justify-center gap-1.5"
+              >
+                <Plus className="w-4 h-4 stroke-[2.75]" />
+                <span>Adicionar mais 1</span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </article>
@@ -274,19 +334,29 @@ function ReelCard({ product, inBasketQty, onAdd }: ReelCardProps) {
 export function ReelsCarousel({
   products,
   basketQuantities,
+  deliveryLocation,
   onAddToBasket,
+  onRemoveFromBasket,
 }: ReelsCarouselProps) {
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
-  const reelItems = products.filter((p) => p.visible && p.featuredReel);
+
+  const weeklyFeatured = products.filter(
+    (p) => p.visible && p.featuredReel && p.availability !== "encomenda"
+  );
+  const weeklyFallback = products.filter(
+    (p) => p.visible && p.availability !== "encomenda"
+  );
   const list =
-    reelItems.length > 0
-      ? reelItems
+    weeklyFeatured.length > 0
+      ? weeklyFeatured
+      : weeklyFallback.length > 0
+      ? weeklyFallback.slice(0, 8)
       : products.filter((p) => p.visible).slice(0, 6);
 
   const scrollByCards = (direction: -1 | 1) => {
     scrollerRef.current?.scrollBy({
-      left: direction * 276,
+      left: direction * 292,
       behavior: "smooth",
     });
   };
@@ -307,7 +377,7 @@ export function ReelsCarousel({
   const handleScroll = () => {
     const scroller = scrollerRef.current;
     if (!scroller) return;
-    const cardWidth = 272;
+    const cardWidth = 288;
     const idx = Math.round(scroller.scrollLeft / cardWidth);
     const clamped = Math.max(0, Math.min(list.length - 1, idx));
     if (clamped !== activeIndex) {
@@ -316,11 +386,13 @@ export function ReelsCarousel({
   };
 
   return (
-    <section aria-label="Vídeos em destaque da fornada">
+    <section aria-label="Fornada da semana a pronta entrega">
       <div className="flex items-end justify-between mb-3 gap-3">
         <div>
-          <p className="text-xs font-medium text-[#5A2A45]">Vídeos da fornada</p>
-          <h2 className="font-display font-extrabold text-2xl sm:text-3xl leading-tight text-[#3b1f1c]">
+          <p className="text-xs font-bold text-[#1E5631]">
+            Pronta entrega durante toda a semana · Pacotes e potes fresquinhos
+          </p>
+          <h2 className="font-display font-extrabold text-2xl sm:text-3xl leading-tight text-[#432724]">
             Saídos do forno agora
           </h2>
         </div>
@@ -330,7 +402,7 @@ export function ReelsCarousel({
             type="button"
             onClick={() => scrollByCards(-1)}
             aria-label="Ver vídeos anteriores"
-            className="hidden sm:flex w-10 h-10 rounded-xl bg-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm active-press items-center justify-center text-[#3b1f1c]"
+            className="hidden sm:flex w-10 h-10 rounded-xl bg-white border border-[#E7DCD6] shadow-neubas-sm active-press items-center justify-center text-[#432724]"
           >
             <ChevronLeft className="w-5 h-5" />
           </button>
@@ -338,11 +410,11 @@ export function ReelsCarousel({
             type="button"
             onClick={() => scrollByCards(1)}
             aria-label="Ver próximos vídeos"
-            className="hidden sm:flex w-10 h-10 rounded-xl bg-[#FBF1DE] border-2 border-[#3b1f1c] shadow-neubas-sm active-press items-center justify-center text-[#3b1f1c]"
+            className="hidden sm:flex w-10 h-10 rounded-xl bg-white border border-[#E7DCD6] shadow-neubas-sm active-press items-center justify-center text-[#432724]"
           >
             <ChevronRight className="w-5 h-5" />
           </button>
-          <span className="sm:hidden text-xs text-[#3b1f1c]/70 font-medium whitespace-nowrap">
+          <span className="sm:hidden text-xs text-[#1E5631] font-bold whitespace-nowrap">
             Deslize →
           </span>
         </div>
@@ -359,7 +431,12 @@ export function ReelsCarousel({
             key={product.id}
             product={product}
             inBasketQty={basketQuantities[product.id] ?? 0}
+            availableInLocation={isProductAvailableForLocation(
+              product,
+              deliveryLocation
+            )}
             onAdd={() => onAddToBasket(product)}
+            onRemove={() => onRemoveFromBasket(product.id)}
           />
         ))}
       </div>
@@ -375,10 +452,10 @@ export function ReelsCarousel({
               type="button"
               onClick={() => scrollToCard(idx)}
               aria-label={`Ir para vídeo ${idx + 1}`}
-              className={`h-2 rounded-full border border-[#3b1f1c] transition-all ${
+              className={`h-2.5 rounded-full transition-all ${
                 idx === activeIndex
-                  ? "w-6 bg-[#B3243F]"
-                  : "w-2 bg-[#FBF1DE]"
+                  ? "w-7 bg-[#B81D38]"
+                  : "w-2.5 bg-[#E7DCD6]"
               }`}
             />
           ))}

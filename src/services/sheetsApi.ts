@@ -9,11 +9,20 @@ import type {
   ProductCategory,
 } from "../types/neubas";
 import { isIdbMediaUrl, normalizeExternalMediaUrl } from "./mediaStore";
+import {
+  fetchNeonBootstrap,
+  postMessageToNeon,
+  postNewsletterToNeon,
+  postOrderToNeon,
+} from "./neonApi";
 
 const VALID_CATEGORIES: ProductCategory[] = [
   "Cookies",
   "Bolos & Bakes",
   "Patisserie",
+  "Geleias & Doces de Tacho",
+  "Direto da Fazenda",
+  "Linha Fitness",
   "Saladas de fruta",
 ];
 
@@ -32,7 +41,25 @@ export function sanitizeForSheets(value: unknown): string {
 
 function normalizeCategory(raw: unknown): ProductCategory {
   const s = String(raw ?? "").trim().toLowerCase();
-  if (s.includes("cookie")) return "Cookies";
+  if (s.includes("geleia") || s.includes("tacho") || s.includes("abóbora") || s.includes("mamão")) {
+    return "Geleias & Doces de Tacho";
+  }
+  if (s.includes("fazenda") || s.includes("leite de vaca")) {
+    return "Direto da Fazenda";
+  }
+  if (
+    s.includes("fit") ||
+    s.includes("zero") ||
+    s.includes("diabet") ||
+    s.includes("glúten") ||
+    s.includes("gluten") ||
+    s.includes("diet")
+  ) {
+    return "Linha Fitness";
+  }
+  if (s.includes("cookie") || s.includes("biscoito") || s.includes("sequilho") || s.includes("suspiro") || s.includes("casadinho")) {
+    return "Cookies";
+  }
   if (
     s.includes("bolo") ||
     s.includes("bake") ||
@@ -48,7 +75,12 @@ function normalizeCategory(raw: unknown): ProductCategory {
     s.includes("éclair") ||
     s.includes("eclair") ||
     s.includes("macaron") ||
-    s.includes("folhas")
+    s.includes("folhas") ||
+    s.includes("pudim") ||
+    s.includes("curau") ||
+    s.includes("manjar") ||
+    s.includes("sagu") ||
+    s.includes("ambrosia")
   ) {
     return "Patisserie";
   }
@@ -64,6 +96,20 @@ function defaultIllustrationForProduct(
   cat: ProductCategory
 ): IllustrationKey {
   const lower = name.toLowerCase();
+  if (cat === "Geleias & Doces de Tacho") {
+    if (lower.includes("morango")) return "patisserie-berry";
+    if (lower.includes("limão") || lower.includes("limao")) return "patisserie-lemon";
+    if (lower.includes("laranja") || lower.includes("abóbora") || lower.includes("abobora")) return "fruit-citrus";
+    return "fruit-tropical";
+  }
+  if (cat === "Direto da Fazenda") {
+    return "fruit-yogurt";
+  }
+  if (cat === "Linha Fitness") {
+    if (lower.includes("brownie")) return "bake-brownie";
+    if (lower.includes("bolo")) return "cake-laranja";
+    return "cookie-belga";
+  }
   if (cat === "Cookies") {
     if (lower.includes("red velvet")) return "cookie-red";
     if (lower.includes("pistache")) return "cookie-pistache";
@@ -83,7 +129,7 @@ function defaultIllustrationForProduct(
   }
   if (cat === "Patisserie") {
     if (lower.includes("limão") || lower.includes("limao")) return "patisserie-lemon";
-    if (lower.includes("folhas")) return "patisserie-mille";
+    if (lower.includes("folhas") || lower.includes("pudim") || lower.includes("arroz")) return "patisserie-mille";
     if (lower.includes("choux") || lower.includes("éclair") || lower.includes("eclair")) {
       return "patisserie-choux";
     }
@@ -97,10 +143,10 @@ function defaultIllustrationForProduct(
 function defaultAccentForProduct(name: string, cat: ProductCategory): string {
   const lower = name.toLowerCase();
   if (lower.includes("red velvet") || lower.includes("vermelha") || lower.includes("morango")) {
-    return "#B3243F";
+    return "#B81D38";
   }
   if (lower.includes("pistache") || lower.includes("limão") || lower.includes("limao")) {
-    return "#A9C93A";
+    return "#1E5631";
   }
   if (lower.includes("cenoura") || lower.includes("laranja") || lower.includes("tropical")) {
     return "#F28C28";
@@ -117,9 +163,15 @@ function defaultAccentForProduct(name: string, cat: ProductCategory): string {
     case "Bolos & Bakes":
       return "#F28C28";
     case "Patisserie":
-      return "#B3243F";
+      return "#B81D38";
+    case "Geleias & Doces de Tacho":
+      return "#B81D38";
+    case "Direto da Fazenda":
+      return "#1E5631";
+    case "Linha Fitness":
+      return "#1E5631";
     case "Saladas de fruta":
-      return "#A9C93A";
+      return "#7FA62B";
   }
 }
 
@@ -340,9 +392,23 @@ export function saveBrandSettings(settings: BrandSettings): void {
 
 export async function fetchProductsCatalog(): Promise<{
   products: Product[];
-  source: "sheets" | "local";
+  brand?: BrandSettings;
+  source: "neon" | "sheets" | "local";
   remoteCount?: number;
 }> {
+  // 1. Prefer live Neon Postgres backend (syncs products, prices, logo, icon, and media across all devices)
+  const neonData = await fetchNeonBootstrap();
+  if (neonData?.configured) {
+    saveLocalProducts(neonData.products);
+    saveBrandSettings(neonData.brand);
+    return {
+      products: neonData.products,
+      brand: neonData.brand,
+      source: "neon",
+      remoteCount: neonData.products.length,
+    };
+  }
+
   const previousLocal = loadLocalProducts();
 
   if (!SHEETS_URL.trim()) {
@@ -427,32 +493,36 @@ async function postToSheets(payload: Record<string, unknown>): Promise<boolean> 
 }
 
 export async function submitOrderToBackend(order: OrderRecord): Promise<boolean> {
-  const synced = await postToSheets({
-    aba: "Pedidos",
-    sheet: "Pedidos",
-    action: "pedido",
-    codigo: sanitizeForSheets(order.code),
-    data: order.createdAt,
-    nome: sanitizeForSheets(order.customer.name),
-    email: sanitizeForSheets(order.customer.email),
-    whatsapp: sanitizeForSheets(order.customer.whatsapp),
-    cep: sanitizeForSheets(order.customer.cep),
-    numero: sanitizeForSheets(order.customer.number),
-    endereco: sanitizeForSheets(order.customer.address),
-    pagamento: sanitizeForSheets(order.payment),
-    subtotal: order.subtotal,
-    frete: order.shipping,
-    total: order.total,
-    resumo: sanitizeForSheets(order.whatsappSummary),
-    itens: order.items.map((item) => ({
-      titulo: sanitizeForSheets(item.title),
-      tipo: item.type,
-      quantidade: item.quantity,
-      precoUnitario: item.unitPrice,
-      detalhes: sanitizeForSheets(item.subtitle),
-      recado: sanitizeForSheets(item.basketDetails?.cardMessage ?? ""),
-    })),
-  });
+  const [neonSaved, sheetsSaved] = await Promise.all([
+    postOrderToNeon(order),
+    postToSheets({
+      aba: "Pedidos",
+      sheet: "Pedidos",
+      action: "pedido",
+      codigo: sanitizeForSheets(order.code),
+      data: order.createdAt,
+      nome: sanitizeForSheets(order.customer.name),
+      email: sanitizeForSheets(order.customer.email),
+      whatsapp: sanitizeForSheets(order.customer.whatsapp),
+      cep: sanitizeForSheets(order.customer.cep),
+      numero: sanitizeForSheets(order.customer.number),
+      endereco: sanitizeForSheets(order.customer.address),
+      pagamento: sanitizeForSheets(order.payment),
+      subtotal: order.subtotal,
+      frete: order.shipping,
+      total: order.total,
+      resumo: sanitizeForSheets(order.whatsappSummary),
+      itens: order.items.map((item) => ({
+        titulo: sanitizeForSheets(item.title),
+        tipo: item.type,
+        quantidade: item.quantity,
+        precoUnitario: item.unitPrice,
+        detalhes: sanitizeForSheets(item.subtitle),
+        recado: sanitizeForSheets(item.basketDetails?.cardMessage ?? ""),
+      })),
+    }),
+  ]);
+  const synced = neonSaved || sheetsSaved;
 
   // Store minimized order history locally (avoid duplicating sensitive address/email unnecessarily)
   try {
@@ -482,16 +552,20 @@ export async function submitOrderToBackend(order: OrderRecord): Promise<boolean>
 export async function submitContactMessage(
   msg: ContactMessagePayload
 ): Promise<boolean> {
-  const synced = await postToSheets({
-    aba: "Mensagens",
-    sheet: "Mensagens",
-    action: "mensagem",
-    nome: sanitizeForSheets(msg.name),
-    contato: sanitizeForSheets(msg.contact),
-    assunto: sanitizeForSheets(msg.subject),
-    mensagem: sanitizeForSheets(msg.message),
-    data: msg.createdAt,
-  });
+  const [neonSaved, sheetsSaved] = await Promise.all([
+    postMessageToNeon(msg),
+    postToSheets({
+      aba: "Mensagens",
+      sheet: "Mensagens",
+      action: "mensagem",
+      nome: sanitizeForSheets(msg.name),
+      contato: sanitizeForSheets(msg.contact),
+      assunto: sanitizeForSheets(msg.subject),
+      mensagem: sanitizeForSheets(msg.message),
+      data: msg.createdAt,
+    }),
+  ]);
+  const synced = neonSaved || sheetsSaved;
 
   try {
     const existingRaw = localStorage.getItem(STORAGE_KEYS.MESSAGES);
@@ -509,13 +583,17 @@ export async function submitContactMessage(
 
 export async function submitNewsletterEmail(email: string): Promise<boolean> {
   const createdAt = new Date().toISOString();
-  const synced = await postToSheets({
-    aba: "Newsletter",
-    sheet: "Newsletter",
-    action: "newsletter",
-    email: sanitizeForSheets(email),
-    data: createdAt,
-  });
+  const [neonSaved, sheetsSaved] = await Promise.all([
+    postNewsletterToNeon(email),
+    postToSheets({
+      aba: "Newsletter",
+      sheet: "Newsletter",
+      action: "newsletter",
+      email: sanitizeForSheets(email),
+      data: createdAt,
+    }),
+  ]);
+  const synced = neonSaved || sheetsSaved;
 
   try {
     const existingRaw = localStorage.getItem(STORAGE_KEYS.NEWSLETTER);

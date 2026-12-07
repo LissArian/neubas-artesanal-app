@@ -1,40 +1,60 @@
-import { CheckCircle2, MessageCircle, X } from "lucide-react";
+import {
+  CheckCircle2,
+  CreditCard,
+  ExternalLink,
+  MapPin,
+  MessageCircle,
+  X,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 import {
   buildWhatsAppUrl,
   formatBRL,
   generateOrderCode,
 } from "../config/neubasConfig";
+import { createInfinitePayCheckoutLink } from "../services/neonApi";
 import { submitOrderToBackend } from "../services/sheetsApi";
 import type {
   BagItem,
   CheckoutFormData,
   CustomerProfile,
+  DeliveryLocation,
   OrderRecord,
   PaymentMethod,
+  ShippingConfig,
 } from "../types/neubas";
+import { formatCepInput, lookupCepLocation } from "../utils/shippingZones";
 import { calculateBagTotals } from "./BagDrawer";
 
-const PAYMENT_OPTIONS: PaymentMethod[] = [
-  "Pix",
-  "Cartão de crédito",
-  "Dinheiro na entrega",
+const PAYMENT_OPTIONS: { value: PaymentMethod; helper: string }[] = [
+  {
+    value: "InfinitePay (Pix ou Cartão online)",
+    helper: "Pague agora pelo link seguro da InfinitePay (Pix ou Cartão)",
+  },
+  {
+    value: "Pix",
+    helper: "Combinar chave Pix diretamente pelo WhatsApp",
+  },
+  {
+    value: "Cartão de crédito",
+    helper: "Pagar na entrega (Pinheiros) ou link enviado no WhatsApp",
+  },
+  {
+    value: "Dinheiro na entrega",
+    helper: "Disponível para entrega pessoal em Pinheiros - ES",
+  },
 ];
 
 interface CheckoutModalProps {
   isOpen: boolean;
   items: BagItem[];
   savedCustomer: CustomerProfile | null;
+  deliveryLocation: DeliveryLocation | null;
+  shippingConfig?: ShippingConfig;
+  brandInfinitePayHandle?: string;
+  onLocationDetected: (loc: DeliveryLocation) => void;
   onClose: () => void;
   onOrderCompleted: (order: OrderRecord, updatedCustomer: CustomerProfile) => void;
-}
-
-function formatCep(value: string): string {
-  const digits = value.replace(/\D/g, "").slice(0, 8);
-  if (digits.length > 5) {
-    return `${digits.slice(0, 5)}-${digits.slice(5)}`;
-  }
-  return digits;
 }
 
 function buildOrderWhatsAppSummary(
@@ -43,7 +63,9 @@ function buildOrderWhatsAppSummary(
   items: BagItem[],
   subtotal: number,
   shipping: number,
-  total: number
+  total: number,
+  deliveryMethod: string,
+  paymentUrl?: string
 ): string {
   const lines: string[] = [
     `Olá Neubas! Fiz o pedido *${code}* pelo app:`,
@@ -52,6 +74,7 @@ function buildOrderWhatsAppSummary(
     `*WhatsApp:* ${form.whatsapp}`,
     `*E-mail:* ${form.email}`,
     `*Endereço:* ${form.address}, nº ${form.number} — CEP ${form.cep}`,
+    `*Entrega:* ${deliveryMethod}`,
     `*Pagamento:* ${form.payment}`,
     "",
     "*Itens do pedido:*",
@@ -59,7 +82,9 @@ function buildOrderWhatsAppSummary(
 
   items.forEach((item) => {
     lines.push(
-      `• ${item.quantity}x ${item.title} — ${formatBRL(item.unitPrice * item.quantity)}`
+      `• ${item.quantity}x ${item.title} — ${formatBRL(
+        item.unitPrice * item.quantity
+      )}`
     );
     if (item.basketDetails) {
       const inner = item.basketDetails.lines
@@ -77,6 +102,9 @@ function buildOrderWhatsAppSummary(
   lines.push(`*Subtotal:* ${formatBRL(subtotal)}`);
   lines.push(`*Frete:* ${shipping === 0 ? "Grátis" : formatBRL(shipping)}`);
   lines.push(`*Total:* ${formatBRL(total)}`);
+  if (paymentUrl) {
+    lines.push(`*Link InfinitePay:* ${paymentUrl}`);
+  }
 
   return lines.join("\n");
 }
@@ -85,6 +113,10 @@ export function CheckoutModal({
   isOpen,
   items,
   savedCustomer,
+  deliveryLocation,
+  shippingConfig,
+  brandInfinitePayHandle,
+  onLocationDetected,
   onClose,
   onOrderCompleted,
 }: CheckoutModalProps) {
@@ -92,18 +124,20 @@ export function CheckoutModal({
     name: savedCustomer?.name ?? "",
     email: savedCustomer?.email ?? "",
     whatsapp: savedCustomer?.whatsapp ?? "",
-    cep: savedCustomer?.cep ?? "",
+    cep: savedCustomer?.cep || deliveryLocation?.cep || "",
     number: savedCustomer?.number ?? "",
     address: savedCustomer?.address ?? "",
-    payment: "Pix",
+    payment: "InfinitePay (Pix ou Cartão online)",
   });
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const [infinitePayNotice, setInfinitePayNotice] = useState("");
   const [completedOrder, setCompletedOrder] = useState<OrderRecord | null>(null);
   const [sheetOffsetY, setSheetOffsetY] = useState(0);
   const [draggingSheet, setDraggingSheet] = useState(false);
-  const sheetTouchStartY = useState<{ y: number; time: number } | null>(null);
-  const [touchStart, setTouchStart] = sheetTouchStartY;
+  const [touchStart, setTouchStart] = useState<{ y: number; time: number } | null>(
+    null
+  );
 
   useEffect(() => {
     if (!isOpen) return;
@@ -117,44 +151,65 @@ export function CheckoutModal({
   }, [isOpen]);
 
   useEffect(() => {
-    if (isOpen && !completedOrder && savedCustomer) {
-      setForm((prev) => ({
-        ...prev,
-        name: prev.name || savedCustomer.name,
-        email: prev.email || savedCustomer.email,
-        whatsapp: prev.whatsapp || savedCustomer.whatsapp,
-        cep: prev.cep || savedCustomer.cep,
-        number: prev.number || savedCustomer.number,
-        address: prev.address || savedCustomer.address,
-      }));
+    if (isOpen && !completedOrder) {
+      setForm((prev) => {
+        const locationAddr = [
+          deliveryLocation?.street,
+          deliveryLocation?.neighborhood,
+          deliveryLocation?.city
+            ? `${deliveryLocation.city}${
+                deliveryLocation.uf ? `/${deliveryLocation.uf}` : ""
+              }`
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" — ");
+
+        return {
+          ...prev,
+          name: prev.name || savedCustomer?.name || "",
+          email: prev.email || savedCustomer?.email || "",
+          whatsapp: prev.whatsapp || savedCustomer?.whatsapp || "",
+          cep: prev.cep || savedCustomer?.cep || deliveryLocation?.cep || "",
+          number: prev.number || savedCustomer?.number || "",
+          address: prev.address || savedCustomer?.address || locationAddr || "",
+        };
+      });
     }
-  }, [isOpen, savedCustomer, completedOrder]);
+  }, [isOpen, savedCustomer, deliveryLocation, completedOrder]);
 
   if (!isOpen) return null;
 
-  const { subtotal, shipping, total } = calculateBagTotals(items);
+  const { subtotal, shipping, total, shippingMethodLabel } = calculateBagTotals(
+    items,
+    0,
+    deliveryLocation,
+    shippingConfig
+  );
 
   const handleCepChange = async (raw: string) => {
-    const formatted = formatCep(raw);
+    const formatted = formatCepInput(raw);
     setForm((prev) => ({ ...prev, cep: formatted }));
     const digits = formatted.replace(/\D/g, "");
     if (digits.length === 8) {
-      try {
-        const res = await fetch(`https://viacep.com.br/ws/${digits}/json/`);
-        if (res.ok) {
-          const data = await res.json();
-          if (!data.erro && data.logradouro) {
-            const addr = [data.logradouro, data.bairro, `${data.localidade}/${data.uf}`]
-              .filter(Boolean)
-              .join(" — ");
-            setForm((prev) => ({
-              ...prev,
-              address: prev.address.trim() ? prev.address : addr,
-            }));
-          }
+      const result = await lookupCepLocation(digits, shippingConfig);
+      if (result.location) {
+        onLocationDetected(result.location);
+        const addr = [
+          result.location.street,
+          result.location.neighborhood,
+          `${result.location.city}${
+            result.location.uf ? `/${result.location.uf}` : ""
+          }`,
+        ]
+          .filter(Boolean)
+          .join(" — ");
+        if (addr) {
+          setForm((prev) => ({
+            ...prev,
+            address: prev.address.trim() ? prev.address : addr,
+          }));
         }
-      } catch {
-        // optional helper; ignore network failures
       }
     }
   };
@@ -162,6 +217,7 @@ export function CheckoutModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg("");
+    setInfinitePayNotice("");
 
     if (
       !form.name.trim() ||
@@ -187,16 +243,7 @@ export function CheckoutModal({
       address: form.address.trim(),
     };
 
-    const whatsappSummary = buildOrderWhatsAppSummary(
-      code,
-      { ...customerProfile, payment: form.payment },
-      items,
-      subtotal,
-      shipping,
-      total
-    );
-
-    const order: OrderRecord = {
+    const initialOrder: OrderRecord = {
       code,
       createdAt,
       customer: customerProfile,
@@ -205,12 +252,64 @@ export function CheckoutModal({
       subtotal,
       shipping,
       total,
-      whatsappSummary,
+      deliveryZone: deliveryLocation?.zone,
+      deliveryMethod: shippingMethodLabel,
+      whatsappSummary: buildOrderWhatsAppSummary(
+        code,
+        { ...customerProfile, payment: form.payment },
+        items,
+        subtotal,
+        shipping,
+        total,
+        shippingMethodLabel
+      ),
       syncedToSheets: false,
     };
 
-    const synced = await submitOrderToBackend(order);
-    const finalOrder: OrderRecord = { ...order, syncedToSheets: synced };
+    const synced = await submitOrderToBackend(initialOrder);
+
+    let paymentUrl: string | undefined;
+    if (form.payment === "InfinitePay (Pix ou Cartão online)") {
+      const linkRes = await createInfinitePayCheckoutLink({
+        orderCode: code,
+        items: items.map((item) => ({
+          description: item.title,
+          quantity: item.quantity,
+          unitPrice: item.unitPrice,
+        })),
+        shipping,
+        shippingLabel: shippingMethodLabel,
+        fallbackHandle: brandInfinitePayHandle,
+        customer: {
+          name: customerProfile.name,
+          email: customerProfile.email,
+          phone: customerProfile.whatsapp,
+        },
+      });
+
+      if (linkRes.ok && linkRes.url) {
+        paymentUrl = linkRes.url;
+      } else if (linkRes.error) {
+        setInfinitePayNotice(linkRes.error);
+      }
+    }
+
+    const finalOrder: OrderRecord = {
+      ...initialOrder,
+      paymentUrl,
+      paymentStatus: paymentUrl ? "awaiting_payment" : "pending",
+      whatsappSummary: buildOrderWhatsAppSummary(
+        code,
+        { ...customerProfile, payment: form.payment },
+        items,
+        subtotal,
+        shipping,
+        total,
+        shippingMethodLabel,
+        paymentUrl
+      ),
+      syncedToSheets: synced,
+    };
 
     setSubmitting(false);
     setCompletedOrder(finalOrder);
@@ -220,12 +319,13 @@ export function CheckoutModal({
   const handleCloseAll = () => {
     setCompletedOrder(null);
     setErrorMsg("");
+    setInfinitePayNotice("");
     onClose();
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#3b1f1c]/65 backdrop-blur-[2px] p-0 sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#432724]/50 backdrop-blur-[2px] p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Finalizar pedido"
@@ -238,7 +338,7 @@ export function CheckoutModal({
             ? "none"
             : "transform 220ms cubic-bezier(0.16, 1, 0.3, 1)",
         }}
-        className="w-full max-w-[460px] max-h-[92dvh] bg-white border-t-[3px] sm:border-[3px] border-[#3b1f1c] rounded-t-3xl sm:rounded-3xl shadow-neubas-lg flex flex-col overflow-hidden overscroll-contain"
+        className="w-full max-w-[480px] max-h-[92dvh] bg-white border-t sm:border border-[#E7DCD6] rounded-t-3xl sm:rounded-3xl shadow-neubas-lg flex flex-col overflow-hidden overscroll-contain"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header with swipe-down handle on mobile */}
@@ -258,9 +358,12 @@ export function CheckoutModal({
             }
           }}
           onTouchEnd={() => {
-            const elapsed = touchStart ? Math.max(1, Date.now() - touchStart.time) : 1000;
+            const elapsed = touchStart
+              ? Math.max(1, Date.now() - touchStart.time)
+              : 1000;
             const velocity = sheetOffsetY / elapsed;
-            const shouldClose = sheetOffsetY > 90 || (sheetOffsetY > 36 && velocity > 0.35);
+            const shouldClose =
+              sheetOffsetY > 90 || (sheetOffsetY > 36 && velocity > 0.35);
             setTouchStart(null);
             setDraggingSheet(false);
             setSheetOffsetY(0);
@@ -268,26 +371,28 @@ export function CheckoutModal({
               handleCloseAll();
             }
           }}
-          className="px-4 pt-2.5 pb-3.5 bg-white border-b-[2.5px] border-[#3b1f1c] space-y-2"
+          className="px-4 pt-2.5 pb-3.5 bg-[#FDFBF8] border-b border-[#E7DCD6] space-y-2"
         >
           <div
             aria-hidden="true"
-            className="sm:hidden w-10 h-1.5 rounded-full bg-[#3b1f1c]/25 mx-auto"
+            className="sm:hidden w-10 h-1.5 rounded-full bg-[#432724]/20 mx-auto"
           />
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-[11px] font-bold text-[#5A2A45]">
-                {completedOrder ? "Pedido registrado" : "Checkout rápido"}
+              <p className="text-xs font-bold text-[#1E5631]">
+                {completedOrder ? "Pedido registrado" : "Último passo"}
               </p>
-              <h2 className="font-display font-extrabold text-xl text-[#3b1f1c]">
-                {completedOrder ? `Pedido ${completedOrder.code}` : "Dados para entrega"}
+              <h2 className="font-display font-extrabold text-xl text-[#432724]">
+                {completedOrder
+                  ? `Pedido ${completedOrder.code}`
+                  : "Dados para entrega"}
               </h2>
             </div>
             <button
               type="button"
               onClick={handleCloseAll}
               aria-label="Fechar checkout"
-              className="w-10 h-10 rounded-xl bg-[#FAF7F7] border-2 border-[#3b1f1c] active-press flex items-center justify-center"
+              className="w-11 h-11 rounded-xl bg-white border border-[#E7DCD6] text-[#432724] active-press flex items-center justify-center"
             >
               <X className="w-5 h-5" />
             </button>
@@ -297,25 +402,56 @@ export function CheckoutModal({
         <div className="flex-1 overflow-y-auto p-4 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))]">
           {completedOrder ? (
             <div className="space-y-4">
-              <div className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-white p-4 text-center space-y-2 shadow-neubas-sm">
-                <div className="w-12 h-12 rounded-full bg-[#A9C93A] border-2 border-[#3b1f1c] flex items-center justify-center mx-auto">
-                  <CheckCircle2 className="w-6 h-6 text-[#3b1f1c]" />
+              <div className="rounded-2xl border border-[#1E5631]/25 bg-[#F2F8F4] p-4 text-center space-y-2 shadow-neubas-sm">
+                <div className="w-12 h-12 rounded-full bg-[#1E5631] flex items-center justify-center mx-auto">
+                  <CheckCircle2 className="w-6 h-6 text-white" />
                 </div>
-                <p className="text-xs font-bold text-[#5A2A45]">Código do pedido</p>
-                <p className="font-display font-extrabold text-3xl text-[#B3243F] tracking-wide tabular-nums">
+                <p className="text-xs font-bold text-[#1E5631]">
+                  Código do pedido
+                </p>
+                <p className="font-display font-extrabold text-3xl text-[#B81D38] tracking-wide tabular-nums">
                   {completedOrder.code}
                 </p>
-                <p className="text-xs text-[#3b1f1c]/80 leading-relaxed">
-                  Seu pedido foi salvo! Agora toque no botão abaixo para enviar o resumo pronto no WhatsApp da Neubas e combinar o horário da entrega.
+                <p className="text-sm text-[#432724]/85 leading-relaxed">
+                  {completedOrder.paymentUrl
+                    ? "Seu pedido foi salvo! Toque no botão abaixo para fazer o pagamento seguro na InfinitePay (Pix ou Cartão)."
+                    : "Seu pedido foi salvo! Agora toque no botão verde abaixo para enviar o resumo pronto no WhatsApp da Neubas."}
                 </p>
               </div>
 
-              <div className="rounded-2xl border-2 border-[#3b1f1c] bg-white p-3.5 text-xs space-y-1.5">
-                <p className="font-display font-extrabold text-sm text-[#3b1f1c]">
+              {completedOrder.paymentUrl && (
+                <a
+                  href={completedOrder.paymentUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full min-h-[56px] px-4 py-3.5 rounded-2xl bg-[#B81D38] hover:bg-[#9E172F] text-white shadow-neubas active-press font-display font-extrabold text-base flex items-center justify-center gap-2"
+                >
+                  <CreditCard className="w-5 h-5" />
+                  <span>Pagar agora na InfinitePay</span>
+                  <ExternalLink className="w-4 h-4" />
+                </a>
+              )}
+
+              {infinitePayNotice && (
+                <div className="rounded-xl border border-[#C89B3C]/60 bg-[#FDFBF8] px-3.5 py-2.5 text-xs font-bold text-[#432724]">
+                  {infinitePayNotice}
+                </div>
+              )}
+
+              <div className="rounded-2xl border border-[#E7DCD6] bg-white p-3.5 text-xs space-y-1.5">
+                <p className="font-display font-extrabold text-sm text-[#432724]">
                   Resumo do pedido
                 </p>
+                {completedOrder.deliveryMethod && (
+                  <p className="text-xs text-[#1E5631] font-bold">
+                    {completedOrder.deliveryMethod}
+                  </p>
+                )}
                 {completedOrder.items.map((item) => (
-                  <div key={item.id} className="flex justify-between gap-2 text-[#3b1f1c]/85">
+                  <div
+                    key={item.id}
+                    className="flex justify-between gap-2 text-[#432724]/85"
+                  >
                     <span>
                       {item.quantity}x {item.title}
                     </span>
@@ -324,9 +460,9 @@ export function CheckoutModal({
                     </span>
                   </div>
                 ))}
-                <div className="border-t border-[#3b1f1c]/15 pt-1.5 flex justify-between font-bold text-[#3b1f1c]">
-                  <span>Pagamento: {completedOrder.payment}</span>
-                  <span className="font-display font-extrabold text-base text-[#B3243F] tabular-nums">
+                <div className="border-t border-[#E7DCD6] pt-1.5 flex justify-between font-bold text-[#432724]">
+                  <span>{completedOrder.payment}</span>
+                  <span className="font-display font-extrabold text-base text-[#B81D38] tabular-nums">
                     {formatBRL(completedOrder.total)}
                   </span>
                 </div>
@@ -336,7 +472,7 @@ export function CheckoutModal({
                 href={buildWhatsAppUrl(completedOrder.whatsappSummary)}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="w-full min-h-[52px] px-4 py-3 rounded-2xl bg-[#25D366] hover:bg-[#1fb958] text-[#3b1f1c] border-[2.5px] border-[#3b1f1c] shadow-neubas active-press font-display font-extrabold text-base flex items-center justify-center gap-2"
+                className="w-full min-h-[54px] px-4 py-3 rounded-2xl bg-[#25D366] hover:bg-[#1fb958] text-[#17331f] shadow-neubas-sm active-press font-display font-extrabold text-base flex items-center justify-center gap-2"
               >
                 <MessageCircle className="w-5 h-5" />
                 <span>Enviar pedido no WhatsApp</span>
@@ -345,71 +481,81 @@ export function CheckoutModal({
               <button
                 type="button"
                 onClick={handleCloseAll}
-                className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-white border-2 border-[#3b1f1c] text-xs font-bold text-[#3b1f1c] active-press"
+                className="w-full min-h-[46px] px-4 py-2 rounded-xl bg-white border border-[#E7DCD6] text-sm font-bold text-[#432724] active-press"
               >
                 Voltar para a vitrine
               </button>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="space-y-3.5">
+            <form onSubmit={handleSubmit} className="space-y-4">
               {/* Order Summary Strip */}
-              <div className="rounded-xl border-2 border-[#3b1f1c] bg-white px-3.5 py-2.5 flex items-center justify-between text-xs">
-                <span className="font-medium text-[#3b1f1c]/80">
-                  {items.reduce((a, b) => a + b.quantity, 0)} item(ns) · Frete{" "}
-                  {shipping === 0 ? "Grátis" : formatBRL(shipping)}
-                </span>
-                <span className="font-display font-extrabold text-lg text-[#B3243F] tabular-nums">
-                  {formatBRL(total)}
-                </span>
+              <div className="rounded-xl border border-[#E7DCD6] bg-[#FDFBF8] px-3.5 py-3 space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-[#432724]/85">
+                    {items.reduce((a, b) => a + b.quantity, 0)} item(ns) · Frete{" "}
+                    {shipping === 0 ? "Grátis" : formatBRL(shipping)}
+                  </span>
+                  <span className="font-display font-extrabold text-xl text-[#B81D38] tabular-nums">
+                    {formatBRL(total)}
+                  </span>
+                </div>
+                <p className="text-xs font-medium text-[#1E5631] inline-flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5 shrink-0" />
+                  <span>{shippingMethodLabel}</span>
+                </p>
               </div>
 
               <div className="space-y-3">
                 <div>
-                  <label className="block text-xs font-bold text-[#3b1f1c] mb-1">
-                    Nome completo
+                  <label className="block text-sm font-bold text-[#432724] mb-1">
+                    Seu nome completo
                   </label>
                   <input
                     type="text"
                     required
                     value={form.name}
                     onChange={(e) => setForm({ ...form, name: e.target.value })}
-                    placeholder="Ex.: Mariana Silva"
-                    className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-white px-3 text-sm"
+                    placeholder="Ex.: Maria Aparecida"
+                    className="w-full min-h-[48px] rounded-xl border border-[#D8C9C1] bg-white px-3.5 text-base"
                   />
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-bold text-[#3b1f1c] mb-1">
-                      E-mail
-                    </label>
-                    <input
-                      type="email"
-                      required
-                      value={form.email}
-                      onChange={(e) => setForm({ ...form, email: e.target.value })}
-                      placeholder="voce@email.com"
-                      className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-white px-3 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-[#3b1f1c] mb-1">
-                      WhatsApp
+                    <label className="block text-sm font-bold text-[#432724] mb-1">
+                      Seu WhatsApp
                     </label>
                     <input
                       type="tel"
                       required
                       value={form.whatsapp}
-                      onChange={(e) => setForm({ ...form, whatsapp: e.target.value })}
+                      onChange={(e) =>
+                        setForm({ ...form, whatsapp: e.target.value })
+                      }
                       placeholder="(27) 99999-9999"
-                      className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-white px-3 text-sm"
+                      className="w-full min-h-[48px] rounded-xl border border-[#D8C9C1] bg-white px-3.5 text-base"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-bold text-[#432724] mb-1">
+                      Seu e-mail
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      value={form.email}
+                      onChange={(e) =>
+                        setForm({ ...form, email: e.target.value })
+                      }
+                      placeholder="voce@email.com"
+                      className="w-full min-h-[48px] rounded-xl border border-[#D8C9C1] bg-white px-3.5 text-base"
                     />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-bold text-[#3b1f1c] mb-1">
+                    <label className="block text-sm font-bold text-[#432724] mb-1">
                       CEP
                     </label>
                     <input
@@ -418,65 +564,86 @@ export function CheckoutModal({
                       inputMode="numeric"
                       value={form.cep}
                       onChange={(e) => handleCepChange(e.target.value)}
-                      placeholder="29000-000"
-                      className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-white px-3 text-sm tabular-nums"
+                      placeholder="29980-000"
+                      className="w-full min-h-[48px] rounded-xl border border-[#D8C9C1] bg-white px-3.5 text-base tabular-nums"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-[#3b1f1c] mb-1">
-                      Número
+                    <label className="block text-sm font-bold text-[#432724] mb-1">
+                      Número da casa
                     </label>
                     <input
                       type="text"
                       required
                       value={form.number}
-                      onChange={(e) => setForm({ ...form, number: e.target.value })}
-                      placeholder="142, Ap 301"
-                      className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-white px-3 text-sm"
+                      onChange={(e) =>
+                        setForm({ ...form, number: e.target.value })
+                      }
+                      placeholder="142, Casa"
+                      className="w-full min-h-[48px] rounded-xl border border-[#D8C9C1] bg-white px-3.5 text-base"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-[#3b1f1c] mb-1">
-                    Endereço completo
+                  <label className="block text-sm font-bold text-[#432724] mb-1">
+                    Rua, bairro e cidade
                   </label>
                   <input
                     type="text"
                     required
                     value={form.address}
-                    onChange={(e) => setForm({ ...form, address: e.target.value })}
-                    placeholder="Rua, bairro e referência"
-                    className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-white px-3 text-sm"
+                    onChange={(e) =>
+                      setForm({ ...form, address: e.target.value })
+                    }
+                    placeholder="Rua, bairro, cidade e ponto de referência"
+                    className="w-full min-h-[48px] rounded-xl border border-[#D8C9C1] bg-white px-3.5 text-base"
                   />
                 </div>
 
                 <div>
-                  <span className="block text-xs font-bold text-[#3b1f1c] mb-1.5">
-                    Forma de pagamento
+                  <span className="block text-sm font-bold text-[#432724] mb-2">
+                    Como prefere pagar? (toque para escolher)
                   </span>
                   <div className="grid grid-cols-1 gap-2">
                     {PAYMENT_OPTIONS.map((option) => {
-                      const active = form.payment === option;
+                      const active = form.payment === option.value;
                       return (
                         <button
-                          key={option}
+                          key={option.value}
                           type="button"
-                          onClick={() => setForm({ ...form, payment: option })}
-                          className={`min-h-[44px] px-3.5 py-2 rounded-xl border-2 border-[#3b1f1c] text-left text-sm font-bold flex items-center justify-between transition-colors ${
+                          onClick={() =>
+                            setForm({ ...form, payment: option.value })
+                          }
+                          className={`min-h-[54px] px-3.5 py-2.5 rounded-xl border-2 text-left flex items-center justify-between gap-2 transition-colors ${
                             active
-                              ? "bg-[#B3243F] text-[#FBF1DE] shadow-neubas-sm"
-                              : "bg-white text-[#3b1f1c] hover:bg-[#FBF1DE]"
+                              ? "border-[#B81D38] bg-[#B81D38] text-white shadow-neubas-sm"
+                              : "border-[#E7DCD6] bg-white text-[#432724] hover:bg-[#FDFBF8]"
                           }`}
                         >
-                          <span>{option}</span>
+                          <div>
+                            <div className="text-sm font-extrabold">
+                              {option.value}
+                            </div>
+                            <div
+                              className={`text-xs ${
+                                active ? "text-white/90" : "text-[#432724]/70"
+                              }`}
+                            >
+                              {option.helper}
+                            </div>
+                          </div>
                           <span
-                            className={`w-4 h-4 rounded-full border-2 ${
+                            className={`w-5 h-5 rounded-full border-2 shrink-0 flex items-center justify-center ${
                               active
-                                ? "border-[#FBF1DE] bg-[#FBF1DE]"
-                                : "border-[#3b1f1c] bg-transparent"
+                                ? "border-white bg-white"
+                                : "border-[#D8C9C1] bg-transparent"
                             }`}
-                          />
+                          >
+                            {active && (
+                              <span className="w-2.5 h-2.5 rounded-full bg-[#B81D38]" />
+                            )}
+                          </span>
                         </button>
                       );
                     })}
@@ -485,7 +652,7 @@ export function CheckoutModal({
               </div>
 
               {errorMsg && (
-                <p className="text-xs font-bold text-[#B3243F] bg-white border-2 border-[#B3243F] rounded-xl px-3 py-2">
+                <p className="text-sm font-bold text-[#B81D38] bg-[#B81D38]/8 border border-[#B81D38]/35 rounded-xl px-3.5 py-2.5">
                   {errorMsg}
                 </p>
               )}
@@ -493,9 +660,13 @@ export function CheckoutModal({
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full min-h-[52px] px-4 py-3 rounded-2xl bg-[#B3243F] hover:bg-[#9c1d35] disabled:opacity-60 text-[#FBF1DE] border-[2.5px] border-[#3b1f1c] shadow-neubas active-press font-display font-extrabold text-base"
+                className="w-full min-h-[56px] px-4 py-3 rounded-2xl bg-[#B81D38] hover:bg-[#9E172F] disabled:opacity-60 text-white shadow-neubas active-press font-display font-extrabold text-base"
               >
-                {submitting ? "Registrando pedido..." : `Confirmar pedido · ${formatBRL(total)}`}
+                {submitting
+                  ? form.payment === "InfinitePay (Pix ou Cartão online)"
+                    ? "Gerando link InfinitePay..."
+                    : "Registrando pedido..."
+                  : `Confirmar pedido · ${formatBRL(total)}`}
               </button>
             </form>
           )}
