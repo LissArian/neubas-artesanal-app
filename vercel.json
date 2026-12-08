@@ -11,6 +11,14 @@
   },
   "rewrites": [
     {
+      "source": "/manifest.webmanifest",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/apple-touch-icon.png",
+      "destination": "/api/index"
+    },
+    {
       "source": "/api/(.*)",
       "destination": "/api/index"
     }
@@ -34,7 +42,11 @@
       "headers": [
         {
           "key": "Content-Type",
-          "value": "application/manifest+json"
+          "value": "application/manifest+json; charset=utf-8"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, must-revalidate"
         }
       ]
     }

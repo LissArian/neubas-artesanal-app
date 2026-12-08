@@ -646,30 +646,54 @@ export function AccountAndPages({
             </h3>
           </div>
           <div className="space-y-2">
-            {orders.slice(0, 3).map((ord) => (
-              <div
-                key={ord.code}
-                className="rounded-xl bg-white border-2 border-[#3b1f1c] p-3 flex items-center justify-between gap-2 text-xs"
-              >
-                <div>
-                  <p className="font-display font-extrabold text-sm text-[#3b1f1c] tabular-nums">
-                    {ord.code} · {formatBRL(ord.total)}
-                  </p>
-                  <p className="text-[#3b1f1c]/70 mt-0.5">
-                    {ord.payment} · {new Date(ord.createdAt).toLocaleDateString("pt-BR")}
-                  </p>
-                </div>
-                <a
-                  href={buildWhatsAppUrl(ord.whatsappSummary)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="min-h-[38px] px-3 rounded-lg bg-[#A9C93A]/40 border-2 border-[#3b1f1c] font-bold text-[#3b1f1c] flex items-center gap-1 whitespace-nowrap"
+            {orders.slice(0, 5).map((ord) => {
+              const statusLabel =
+                ord.orderStatus === "em_preparo"
+                  ? "Em preparo"
+                  : ord.orderStatus === "saiu_entrega"
+                    ? "Saiu para entrega"
+                    : ord.orderStatus === "entregue"
+                      ? "Entregue"
+                      : ord.orderStatus === "cancelado"
+                        ? "Cancelado"
+                        : "Pedido recebido";
+              const statusColor =
+                ord.orderStatus === "cancelado"
+                  ? "text-[#7A6B66]"
+                  : ord.orderStatus === "entregue" || ord.orderStatus === "saiu_entrega"
+                    ? "text-[#1E5631]"
+                    : "text-[#B81D38]";
+              return (
+                <div
+                  key={ord.code}
+                  className="rounded-xl bg-white border-2 border-[#3b1f1c] p-3 flex items-center justify-between gap-2 text-xs"
                 >
-                  <MessageCircle className="w-3.5 h-3.5" />
-                  <span>WhatsApp</span>
-                </a>
-              </div>
-            ))}
+                  <div className="min-w-0">
+                    <p className="font-display font-extrabold text-sm text-[#3b1f1c] tabular-nums">
+                      {ord.code} · {formatBRL(ord.total)}
+                    </p>
+                    <p className={`font-bold mt-0.5 ${statusColor}`}>
+                      {statusLabel}
+                      {ord.orderStatus === "cancelado" && ord.cancelReason
+                        ? ` · ${ord.cancelReason}`
+                        : ""}
+                    </p>
+                    <p className="text-[#3b1f1c]/70 mt-0.5">
+                      {ord.payment} · {new Date(ord.createdAt).toLocaleDateString("pt-BR")}
+                    </p>
+                  </div>
+                  <a
+                    href={buildWhatsAppUrl(ord.whatsappSummary)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[38px] px-3 rounded-lg bg-[#A9C93A]/40 border-2 border-[#3b1f1c] font-bold text-[#3b1f1c] flex items-center gap-1 whitespace-nowrap shrink-0"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    <span>WhatsApp</span>
+                  </a>
+                </div>
+              );
+            })}
           </div>
         </section>
       )}

@@ -182,6 +182,9 @@ async function runSchemaAndSeed(): Promise<void> {
       delivery_method TEXT,
       payment_status TEXT NOT NULL DEFAULT 'pending',
       payment_url TEXT,
+      order_status TEXT NOT NULL DEFAULT 'novo',
+      cancel_reason TEXT,
+      status_updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       whatsapp_summary TEXT,
       items_json JSONB NOT NULL
     );
@@ -193,6 +196,9 @@ async function runSchemaAndSeed(): Promise<void> {
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_method TEXT;
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_status TEXT NOT NULL DEFAULT 'pending';
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_url TEXT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS order_status TEXT NOT NULL DEFAULT 'novo';
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancel_reason TEXT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS status_updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
   `);
 
   await pool.query(`

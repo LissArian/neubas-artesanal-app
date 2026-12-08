@@ -176,6 +176,13 @@ export interface CheckoutFormData extends CustomerProfile {
   payment: PaymentMethod;
 }
 
+export type OrderStatus =
+  | "novo"
+  | "em_preparo"
+  | "saiu_entrega"
+  | "entregue"
+  | "cancelado";
+
 export interface OrderRecord {
   code: string;
   createdAt: string;
@@ -189,6 +196,9 @@ export interface OrderRecord {
   deliveryMethod?: string;
   paymentUrl?: string;
   paymentStatus?: string;
+  orderStatus?: OrderStatus;
+  cancelReason?: string;
+  statusUpdatedAt?: string;
   whatsappSummary: string;
   syncedToSheets: boolean;
 }

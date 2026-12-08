@@ -1,9 +1,7 @@
-const CACHE_NAME = "neubas-app-shell-v3";
+const CACHE_NAME = "neubas-app-shell-v4";
 const APP_SHELL_URLS = [
   "/",
-  "/manifest.webmanifest",
   "/icon.svg",
-  "/apple-touch-icon.png",
   "/pwa-192x192.png",
   "/pwa-512x512.png",
   "/pwa-maskable-512x512.png",
@@ -43,9 +41,11 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Never intercept API endpoints, external APIs, or Vite dev module URLs
+  // Never intercept API endpoints, dynamic manifest/icons, external APIs, or Vite dev module URLs
   if (
     url.pathname.startsWith("/api/") ||
+    url.pathname === "/manifest.webmanifest" ||
+    url.pathname === "/apple-touch-icon.png" ||
     url.hostname.includes("script.google.com") ||
     url.hostname.includes("googleusercontent.com") ||
     url.pathname.startsWith("/src/") ||

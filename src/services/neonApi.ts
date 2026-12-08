@@ -5,6 +5,7 @@ import type {
   ContactMessagePayload,
   CustomerProfile,
   OrderRecord,
+  OrderStatus,
   Product,
 } from "../types/neubas";
 import {
@@ -475,6 +476,104 @@ export async function saveBrandToNeon(
     };
   } catch {
     return { synced: false, error: "Sem conexão com o servidor Neon." };
+  }
+}
+
+export async function fetchAdminOrders(): Promise<{
+  ok: boolean;
+  orders: OrderRecord[];
+  unconfigured?: boolean;
+  error?: string;
+}> {
+  const bearerToken = await resolveAdminBearerToken();
+  if (!bearerToken) {
+    return {
+      ok: false,
+      orders: [],
+      error: "Sessão da equipe não autenticada.",
+    };
+  }
+
+  try {
+    const res = await fetch(`/api/admin/orders?t=${Date.now()}`, {
+      method: "GET",
+      cache: "no-store",
+      headers: {
+        Authorization: `Bearer ${bearerToken}`,
+      },
+    });
+
+    if (res.status === 503) {
+      return { ok: false, orders: [], unconfigured: true };
+    }
+
+    const data = (await res.json().catch(() => ({}))) as {
+      orders?: OrderRecord[];
+      error?: string;
+    };
+
+    if (!res.ok) {
+      return {
+        ok: false,
+        orders: [],
+        error: data.error || "Não foi possível carregar os pedidos.",
+      };
+    }
+
+    return {
+      ok: true,
+      orders: Array.isArray(data.orders) ? data.orders : [],
+    };
+  } catch {
+    return {
+      ok: false,
+      orders: [],
+      error: "Sem conexão com o servidor Neon.",
+    };
+  }
+}
+
+export async function updateAdminOrderStatus(
+  code: string,
+  orderStatus: OrderStatus,
+  cancelReason?: string
+): Promise<{ ok: boolean; order?: OrderRecord; error?: string }> {
+  const bearerToken = await resolveAdminBearerToken();
+  if (!bearerToken) {
+    return { ok: false, error: "Sessão da equipe não autenticada." };
+  }
+
+  try {
+    const res = await fetch(`/api/admin/orders/${encodeURIComponent(code)}`, {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${bearerToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        orderStatus,
+        ...(orderStatus === "cancelado" && cancelReason?.trim()
+          ? { cancelReason: cancelReason.trim() }
+          : {}),
+      }),
+    });
+
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      order?: OrderRecord;
+      error?: string;
+    };
+
+    if (!res.ok || !data.ok) {
+      return {
+        ok: false,
+        error: data.error || "Não foi possível atualizar o status do pedido.",
+      };
+    }
+
+    return { ok: true, order: data.order };
+  } catch {
+    return { ok: false, error: "Sem conexão com o servidor Neon." };
   }
 }
 

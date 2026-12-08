@@ -92,8 +92,8 @@ import {
   resolveShippingConfig,
 } from "./utils/shippingZones";
 
-const DEFAULT_FAVICON_URL = "/icon.svg";
-const DEFAULT_APPLE_ICON_URL = "/apple-touch-icon.png";
+const DEFAULT_FAVICON_URL = "/api/app-icon";
+const DEFAULT_APPLE_ICON_URL = "/api/app-icon";
 const APP_TAB_ORDER: AppTab[] = ["destaques", "mesa", "club", "conta"];
 
 const DEFAULT_BASKET: ActiveBasketState = {
@@ -274,13 +274,8 @@ export default function App() {
       "neubas-favicon"
     ) as HTMLLinkElement | null;
     if (favicon) {
-      if (resolvedAppIconUrl) {
-        favicon.type = "image/png";
-        favicon.href = resolvedAppIconUrl;
-      } else {
-        favicon.type = "image/svg+xml";
-        favicon.href = DEFAULT_FAVICON_URL;
-      }
+      favicon.removeAttribute("type");
+      favicon.href = resolvedAppIconUrl || DEFAULT_FAVICON_URL;
     }
 
     const appleIcon = document.getElementById(
@@ -1324,42 +1319,33 @@ export default function App() {
             }}
           />
         ) : activeTab === "destaques" ? (
-          <div className="space-y-8 pb-4">
-            {/* Luminous Hero Header with Subtle Holiday Ornament */}
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-              <div className="max-w-2xl">
-                <div className="flex items-center gap-2">
-                  {christmasEnabled && (
-                    <ChristmasWreathBadge className="w-8 h-8 shrink-0" />
-                  )}
-                  <p className="text-xs font-bold text-[#1E5631]">
-                    Biscoitos, bolos da roça, geleias de tacho &amp; Linha Fitness
-                  </p>
-                </div>
-                <h1 className="font-display font-extrabold text-[28px] sm:text-4xl leading-[1.12] text-[#432724] mt-1">
-                  Feito à mão, quentinho e com recheio de verdade.
-                </h1>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => switchTab("mesa", "Todos")}
-                className="min-h-[50px] px-5 py-2.5 rounded-2xl bg-[#B81D38] hover:bg-[#9E172F] text-white shadow-neubas active-press font-display font-extrabold text-sm sm:text-base inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
-              >
-                <ShoppingBasket className="w-5 h-5" />
-                <span>Ver cardápio completo</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Weekly Ready-to-Deliver Reels */}
+          <div className="space-y-7 pb-4">
+            {/* Video Shop Carousel directly at the top of the home screen */}
             <ReelsCarousel
               products={products}
               basketQuantities={basket.items}
               deliveryLocation={effectiveDeliveryLocation}
+              headerOrnament={
+                christmasEnabled ? (
+                  <ChristmasWreathBadge className="w-8 h-8 shrink-0" />
+                ) : undefined
+              }
               onAddToBasket={handleAddToBasket}
               onRemoveFromBasket={handleRemoveFromBasket}
             />
+
+            {/* Clear, accessible catalog CTA placed naturally right below the Video Shop */}
+            <div className="flex justify-center sm:justify-start">
+              <button
+                type="button"
+                onClick={() => switchTab("mesa", "Todos")}
+                className="w-full sm:w-auto min-h-[54px] px-6 py-3 rounded-2xl bg-[#B81D38] hover:bg-[#9E172F] text-white shadow-neubas active-press font-display font-extrabold text-base inline-flex items-center justify-center gap-2.5 whitespace-nowrap"
+              >
+                <ShoppingBasket className="w-5 h-5 shrink-0" />
+                <span>Ver catálogo completo</span>
+                <ArrowRight className="w-5 h-5 shrink-0" />
+              </button>
+            </div>
 
             {/* Seasonal / Made-to-Order Showcase Section */}
             {seasonalProducts.length > 0 && (

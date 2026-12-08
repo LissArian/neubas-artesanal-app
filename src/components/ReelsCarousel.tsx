@@ -10,7 +10,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { formatBRL } from "../config/neubasConfig";
 import { CATEGORY_DISPLAY_LABELS } from "../data/initialProducts";
 import { useResolvedMedia } from "../services/mediaStore";
@@ -22,6 +22,7 @@ interface ReelsCarouselProps {
   products: Product[];
   basketQuantities: Record<string, number>;
   deliveryLocation: DeliveryLocation | null;
+  headerOrnament?: ReactNode;
   onAddToBasket: (product: Product) => void;
   onRemoveFromBasket: (productId: string) => void;
 }
@@ -335,6 +336,7 @@ export function ReelsCarousel({
   products,
   basketQuantities,
   deliveryLocation,
+  headerOrnament,
   onAddToBasket,
   onRemoveFromBasket,
 }: ReelsCarouselProps) {
@@ -388,13 +390,16 @@ export function ReelsCarousel({
   return (
     <section aria-label="Fornada da semana a pronta entrega">
       <div className="flex items-end justify-between mb-3 gap-3">
-        <div>
-          <p className="text-xs font-bold text-[#1E5631]">
-            Pronta entrega durante toda a semana · Pacotes e potes fresquinhos
-          </p>
-          <h2 className="font-display font-extrabold text-2xl sm:text-3xl leading-tight text-[#432724]">
-            Saídos do forno agora
-          </h2>
+        <div className="flex items-center gap-2.5 min-w-0">
+          {headerOrnament}
+          <div className="min-w-0">
+            <p className="text-xs sm:text-sm font-bold text-[#1E5631]">
+              Fornada da semana · Pronta entrega
+            </p>
+            <h1 className="font-display font-extrabold text-2xl sm:text-3xl leading-tight text-[#432724]">
+              Saídos do forno agora
+            </h1>
+          </div>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">

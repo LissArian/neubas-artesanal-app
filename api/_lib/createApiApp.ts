@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import express, { type Express, type Request, type Response, Router } from "express";
 import {
   checkLoginRateLimit,
@@ -63,6 +65,92 @@ const VALID_ILLUSTRATIONS = new Set([
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{2,80}$/;
 const INFINITEPAY_HANDLE_RE = /^[a-zA-Z0-9._-]{2,45}$/;
+const VALID_ORDER_STATUSES = new Set([
+  "novo",
+  "em_preparo",
+  "saiu_entrega",
+  "entregue",
+  "cancelado",
+]);
+const ALLOWED_ICON_PROXY_HOSTS = new Set(["lh3.googleusercontent.com"]);
+
+interface OrderDbRow {
+  code: string;
+  customer_name: string;
+  customer_email: string;
+  customer_whatsapp: string;
+  customer_cep: string;
+  customer_number: string;
+  customer_address: string;
+  payment: string;
+  subtotal: string | number;
+  shipping: string | number;
+  total: string | number;
+  delivery_zone: string | null;
+  delivery_method: string | null;
+  payment_status: string | null;
+  payment_url: string | null;
+  order_status: string | null;
+  cancel_reason: string | null;
+  status_updated_at: Date | string | null;
+  whatsapp_summary: string;
+  items_json: unknown;
+  created_at: Date | string;
+}
+
+function mapOrderDbRow(r: OrderDbRow) {
+  const rawStatus = String(r.order_status || "novo");
+  const orderStatus = VALID_ORDER_STATUSES.has(rawStatus) ? rawStatus : "novo";
+  return {
+    code: r.code,
+    createdAt:
+      r.created_at instanceof Date
+        ? r.created_at.toISOString()
+        : String(r.created_at),
+    customer: {
+      name: r.customer_name,
+      email: r.customer_email,
+      whatsapp: r.customer_whatsapp,
+      cep: r.customer_cep,
+      number: r.customer_number,
+      address: r.customer_address,
+    },
+    payment: r.payment,
+    subtotal: Number(r.subtotal),
+    shipping: Number(r.shipping),
+    total: Number(r.total),
+    deliveryZone: r.delivery_zone || undefined,
+    deliveryMethod: r.delivery_method || undefined,
+    paymentStatus: r.payment_status || undefined,
+    paymentUrl: r.payment_url || undefined,
+    orderStatus,
+    cancelReason: r.cancel_reason || undefined,
+    statusUpdatedAt:
+      r.status_updated_at instanceof Date
+        ? r.status_updated_at.toISOString()
+        : r.status_updated_at
+          ? String(r.status_updated_at)
+          : undefined,
+    whatsappSummary: r.whatsapp_summary,
+    items: Array.isArray(r.items_json) ? r.items_json : [],
+    syncedToSheets: true,
+  };
+}
+
+async function readFallbackAppIconPng(): Promise<Buffer | null> {
+  const candidates = [
+    path.resolve(process.cwd(), "public", "pwa-512x512.png"),
+    path.resolve(process.cwd(), "dist", "pwa-512x512.png"),
+  ];
+  for (const filePath of candidates) {
+    try {
+      return await readFile(filePath);
+    } catch {
+      // Try next fallback location
+    }
+  }
+  return null;
+}
 
 function cleanString(value: unknown, maxLen: number): string {
   return String(value ?? "").trim().slice(0, maxLen);
@@ -567,6 +655,241 @@ export function createApiRouter(): Router {
       console.error("GET /api/bootstrap failed:", err);
       res.status(500).json({ error: "Não foi possível carregar os dados do banco Neon." });
     }
+  });
+
+  // Dynamic App Icon for Installed Mobile PWA (Android Chrome, iOS Safari & favicon)
+  const serveDynamicAppIcon = async (_req: Request, res: Response) => {
+    const sendFallback = async () => {
+      const png = await readFallbackAppIconPng();
+      if (png) {
+        res.setHeader("Content-Type", "image/png");
+        res.setHeader("Cache-Control", "public, max-age=300, must-revalidate");
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        res.setHeader("Content-Security-Policy", "default-src 'none'");
+        res.status(200).end(png);
+        return;
+      }
+      res.redirect(302, "/pwa-512x512.png");
+    };
+
+    if (!isDatabaseConfigured()) {
+      await sendFallback();
+      return;
+    }
+
+    try {
+      await ensureSchema();
+      const pool = getPool();
+      const brandRes = await pool.query<{ app_icon_url: string | null }>(
+        `SELECT app_icon_url FROM brand_settings WHERE id = 'default' LIMIT 1`
+      );
+      const rawIconUrl = brandRes.rows[0]?.app_icon_url?.trim();
+      if (!rawIconUrl) {
+        await sendFallback();
+        return;
+      }
+
+      // Case 1: Custom icon uploaded directly to Neon Postgres (/api/media/<uuid>)
+      if (rawIconUrl.startsWith("/api/media/")) {
+        const mediaId = rawIconUrl.slice("/api/media/".length).split("?")[0];
+        if (isValidMediaId(mediaId)) {
+          const meta = await readMediaMetadata(mediaId);
+          if (
+            meta &&
+            meta.mimeType.startsWith("image/") &&
+            meta.byteSize > 0 &&
+            meta.byteSize <= 4 * 1024 * 1024
+          ) {
+            const bytes = await readMediaByteRange(meta, 0, meta.byteSize - 1);
+            if (bytes && bytes.length > 0) {
+              res.setHeader("Content-Type", meta.mimeType);
+              res.setHeader("Cache-Control", "public, max-age=300, must-revalidate");
+              res.setHeader("X-Content-Type-Options", "nosniff");
+              res.setHeader("Content-Security-Policy", "default-src 'none'");
+              res.setHeader("Content-Length", String(bytes.length));
+              res.status(200).end(bytes);
+              return;
+            }
+          }
+        }
+      }
+
+      // Case 2: Custom icon stored on Google Drive / Google Photos (allowlisted HTTPS proxy)
+      try {
+        const parsed = new URL(rawIconUrl);
+        if (
+          parsed.protocol === "https:" &&
+          !parsed.username &&
+          !parsed.password &&
+          ALLOWED_ICON_PROXY_HOSTS.has(parsed.hostname.toLowerCase())
+        ) {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 8000);
+          try {
+            const upstream = await fetch(parsed.toString(), {
+              method: "GET",
+              redirect: "error",
+              signal: controller.signal,
+            });
+            const contentType = (upstream.headers.get("content-type") || "")
+              .split(";")[0]
+              .trim()
+              .toLowerCase();
+            if (upstream.ok && contentType.startsWith("image/")) {
+              const arrayBuf = await upstream.arrayBuffer();
+              if (arrayBuf.byteLength > 0 && arrayBuf.byteLength <= 4 * 1024 * 1024) {
+                const buf = Buffer.from(arrayBuf);
+                res.setHeader("Content-Type", contentType);
+                res.setHeader("Cache-Control", "public, max-age=300, must-revalidate");
+                res.setHeader("X-Content-Type-Options", "nosniff");
+                res.setHeader("Content-Security-Policy", "default-src 'none'");
+                res.setHeader("Content-Length", String(buf.length));
+                res.status(200).end(buf);
+                return;
+              }
+            }
+          } finally {
+            clearTimeout(timer);
+          }
+        }
+      } catch {
+        // Invalid URL or upstream error — fall back cleanly
+      }
+
+      await sendFallback();
+    } catch (err) {
+      console.error("GET /api/app-icon failed:", err);
+      await sendFallback();
+    }
+  };
+
+  router.get("/app-icon", serveDynamicAppIcon);
+  router.get("/apple-touch-icon.png", serveDynamicAppIcon);
+
+  // Dynamic Web App Manifest so installed mobile apps always use the custom Admin App Icon
+  router.get("/manifest.webmanifest", async (_req: Request, res: Response) => {
+    let brandName = "Neubas";
+    let customIconUrl: string | null = null;
+    let iconMime = "image/png";
+    let iconVersion = "default";
+
+    if (isDatabaseConfigured()) {
+      try {
+        await ensureSchema();
+        const pool = getPool();
+        const brandRes = await pool.query<{
+          brand_name: string | null;
+          app_icon_url: string | null;
+          updated_at: Date | string | null;
+        }>(
+          `SELECT brand_name, app_icon_url, updated_at FROM brand_settings WHERE id = 'default' LIMIT 1`
+        );
+        const row = brandRes.rows[0];
+        if (row?.brand_name?.trim()) {
+          brandName = row.brand_name.trim().slice(0, 40);
+        }
+        if (row?.updated_at) {
+          const ts = new Date(row.updated_at).getTime();
+          if (Number.isFinite(ts)) {
+            iconVersion = String(ts);
+          }
+        }
+        const rawIcon = row?.app_icon_url?.trim() || "";
+        if (rawIcon.startsWith("/api/media/")) {
+          const mediaId = rawIcon.slice("/api/media/".length).split("?")[0];
+          if (isValidMediaId(mediaId)) {
+            const meta = await readMediaMetadata(mediaId);
+            if (meta && meta.mimeType.startsWith("image/")) {
+              customIconUrl = `/api/app-icon?v=${iconVersion}`;
+              iconMime = meta.mimeType;
+            }
+          }
+        } else if (rawIcon.startsWith("https://")) {
+          try {
+            const parsed = new URL(rawIcon);
+            if (ALLOWED_ICON_PROXY_HOSTS.has(parsed.hostname.toLowerCase())) {
+              customIconUrl = `/api/app-icon?v=${iconVersion}`;
+              iconMime = "image/png";
+            } else {
+              customIconUrl = parsed.toString();
+              iconMime = rawIcon.toLowerCase().endsWith(".webp")
+                ? "image/webp"
+                : rawIcon.toLowerCase().endsWith(".jpg") || rawIcon.toLowerCase().endsWith(".jpeg")
+                  ? "image/jpeg"
+                  : "image/png";
+            }
+          } catch {
+            // Ignore invalid URL
+          }
+        }
+      } catch (err) {
+        console.error("GET /api/manifest.webmanifest failed to load brand:", err);
+      }
+    }
+
+    const shortName = brandName.slice(0, 12);
+    const icons = customIconUrl
+      ? [
+          {
+            src: customIconUrl,
+            sizes: "192x192",
+            type: iconMime,
+            purpose: "any",
+          },
+          {
+            src: customIconUrl,
+            sizes: "512x512",
+            type: iconMime,
+            purpose: "any",
+          },
+          {
+            src: customIconUrl,
+            sizes: "512x512",
+            type: iconMime,
+            purpose: "maskable",
+          },
+        ]
+      : [
+          {
+            src: "/pwa-192x192.png",
+            sizes: "192x192",
+            type: "image/png",
+            purpose: "any",
+          },
+          {
+            src: "/pwa-512x512.png",
+            sizes: "512x512",
+            type: "image/png",
+            purpose: "any",
+          },
+          {
+            src: "/pwa-maskable-512x512.png",
+            sizes: "512x512",
+            type: "image/png",
+            purpose: "maskable",
+          },
+        ];
+
+    const manifest = {
+      id: "/",
+      name: `${brandName} — Cookies, Bakes e Patisserie`,
+      short_name: shortName,
+      description:
+        "Biscoitos, cookies, bolos caseiros, geleias de tacho, Linha Fitness e cestas artesanais Neubas.",
+      start_url: "/",
+      scope: "/",
+      display: "standalone",
+      orientation: "portrait-primary",
+      background_color: "#FFFFFF",
+      theme_color: "#FFFFFF",
+      lang: "pt-BR",
+      categories: ["food", "shopping"],
+      icons,
+    };
+
+    res.setHeader("Content-Type", "application/manifest+json; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, must-revalidate");
+    res.status(200).send(JSON.stringify(manifest, null, 2));
   });
 
   // Public media HEAD metadata check
@@ -1235,6 +1558,116 @@ export function createApiRouter(): Router {
     }
   );
 
+  // Admin: List incoming orders from Neon Postgres (newest first)
+  router.get("/admin/orders", requireAdmin, async (req: Request, res: Response) => {
+    if (!isDatabaseConfigured()) {
+      res.status(503).json({ error: "Banco Neon não configurado neste ambiente." });
+      return;
+    }
+
+    const rawStatus = typeof req.query.status === "string" ? req.query.status.trim() : "";
+    const statusFilter =
+      rawStatus && VALID_ORDER_STATUSES.has(rawStatus) ? rawStatus : null;
+
+    try {
+      await ensureSchema();
+      const pool = getPool();
+      const result = statusFilter
+        ? await pool.query<OrderDbRow>(
+            `
+            SELECT code, customer_name, customer_email, customer_whatsapp,
+                   customer_cep, customer_number, customer_address,
+                   payment, subtotal, shipping, total, delivery_zone, delivery_method,
+                   payment_status, payment_url, order_status, cancel_reason,
+                   status_updated_at, whatsapp_summary, items_json, created_at
+            FROM orders
+            WHERE order_status = $1
+            ORDER BY created_at DESC
+            LIMIT 100
+            `,
+            [statusFilter]
+          )
+        : await pool.query<OrderDbRow>(
+            `
+            SELECT code, customer_name, customer_email, customer_whatsapp,
+                   customer_cep, customer_number, customer_address,
+                   payment, subtotal, shipping, total, delivery_zone, delivery_method,
+                   payment_status, payment_url, order_status, cancel_reason,
+                   status_updated_at, whatsapp_summary, items_json, created_at
+            FROM orders
+            ORDER BY created_at DESC
+            LIMIT 100
+            `
+          );
+
+      res.json({ orders: result.rows.map(mapOrderDbRow) });
+    } catch (err) {
+      console.error("GET /api/admin/orders failed:", err);
+      res.status(500).json({ error: "Não foi possível carregar os pedidos do Neon." });
+    }
+  });
+
+  // Admin: Update order status or cancel an order with optional reason
+  router.patch(
+    "/admin/orders/:code",
+    requireAdmin,
+    express.json({ limit: "8kb" }),
+    async (req: Request, res: Response) => {
+      if (!isDatabaseConfigured()) {
+        res.status(503).json({ error: "Banco Neon não configurado neste ambiente." });
+        return;
+      }
+
+      const code = cleanString(req.params.code, 40);
+      if (!SAFE_ID_RE.test(code)) {
+        res.status(400).json({ error: "Código do pedido inválido." });
+        return;
+      }
+
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const orderStatus = cleanString(body.orderStatus, 30);
+      if (!VALID_ORDER_STATUSES.has(orderStatus)) {
+        res.status(400).json({ error: "Status do pedido inválido." });
+        return;
+      }
+
+      const cancelReason =
+        orderStatus === "cancelado"
+          ? cleanString(body.cancelReason, 300) || null
+          : null;
+
+      try {
+        await ensureSchema();
+        const pool = getPool();
+        const result = await pool.query<OrderDbRow>(
+          `
+          UPDATE orders
+          SET order_status = $1,
+              cancel_reason = $2,
+              status_updated_at = now()
+          WHERE code = $3
+          RETURNING code, customer_name, customer_email, customer_whatsapp,
+                    customer_cep, customer_number, customer_address,
+                    payment, subtotal, shipping, total, delivery_zone, delivery_method,
+                    payment_status, payment_url, order_status, cancel_reason,
+                    status_updated_at, whatsapp_summary, items_json, created_at
+          `,
+          [orderStatus, cancelReason, code]
+        );
+
+        if (result.rows.length === 0) {
+          res.status(404).json({ error: "Pedido não encontrado." });
+          return;
+        }
+
+        res.json({ ok: true, order: mapOrderDbRow(result.rows[0]) });
+      } catch (err) {
+        console.error("PATCH /api/admin/orders/:code failed:", err);
+        res.status(500).json({ error: "Não foi possível atualizar o pedido no Neon." });
+      }
+    }
+  );
+
   // Authenticated Customer (Firebase Google Sign-In): Load saved profile from Neon
   router.get("/me/profile", async (req: Request, res: Response) => {
     const fbUser = await extractFirebaseUserFromRequest(req);
@@ -1361,30 +1794,13 @@ export function createApiRouter(): Router {
     try {
       await ensureSchema();
       const pool = getPool();
-      const result = await pool.query<{
-        code: string;
-        customer_name: string;
-        customer_email: string;
-        customer_whatsapp: string;
-        customer_cep: string;
-        customer_number: string;
-        customer_address: string;
-        payment: string;
-        subtotal: string | number;
-        shipping: string | number;
-        total: string | number;
-        delivery_zone: string | null;
-        delivery_method: string | null;
-        payment_url: string | null;
-        whatsapp_summary: string;
-        items_json: unknown;
-        created_at: Date;
-      }>(
+      const result = await pool.query<OrderDbRow>(
         `
         SELECT code, customer_name, customer_email, customer_whatsapp,
                customer_cep, customer_number, customer_address,
                payment, subtotal, shipping, total, delivery_zone, delivery_method,
-               payment_url, whatsapp_summary, items_json, created_at
+               payment_status, payment_url, order_status, cancel_reason,
+               status_updated_at, whatsapp_summary, items_json, created_at
         FROM orders
         WHERE firebase_uid = $1
         ORDER BY created_at DESC
@@ -1393,33 +1809,7 @@ export function createApiRouter(): Router {
         [fbUser.uid]
       );
 
-      const orders = result.rows.map((r) => ({
-        code: r.code,
-        createdAt:
-          r.created_at instanceof Date
-            ? r.created_at.toISOString()
-            : String(r.created_at),
-        customer: {
-          name: r.customer_name,
-          email: r.customer_email,
-          whatsapp: r.customer_whatsapp,
-          cep: r.customer_cep,
-          number: r.customer_number,
-          address: r.customer_address,
-        },
-        payment: r.payment,
-        subtotal: Number(r.subtotal),
-        shipping: Number(r.shipping),
-        total: Number(r.total),
-        deliveryZone: r.delivery_zone || undefined,
-        deliveryMethod: r.delivery_method || undefined,
-        paymentUrl: r.payment_url || undefined,
-        whatsappSummary: r.whatsapp_summary,
-        items: Array.isArray(r.items_json) ? r.items_json : [],
-        syncedToSheets: true,
-      }));
-
-      res.json({ orders });
+      res.json({ orders: result.rows.map(mapOrderDbRow) });
     } catch (err) {
       console.error("GET /api/me/orders failed:", err);
       res.status(500).json({ error: "Não foi possível carregar seus pedidos." });

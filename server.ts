@@ -12,7 +12,10 @@ async function startServer() {
   app.disable("x-powered-by");
 
   // Mount shared Neon Postgres + Object Storage API routes
-  app.use("/api", createApiRouter());
+  const apiRouter = createApiRouter();
+  app.use("/api", apiRouter);
+  app.get("/manifest.webmanifest", (req, res, next) => apiRouter(req, res, next));
+  app.get("/apple-touch-icon.png", (req, res, next) => apiRouter(req, res, next));
 
   const PORT = Number(process.env.PORT || 3000);
   const isProd = process.env.NODE_ENV === "production";

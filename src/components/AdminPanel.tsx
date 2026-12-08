@@ -1,6 +1,7 @@
 import {
   ArrowLeft,
   CheckCircle2,
+  ClipboardList,
   Crown,
   Eye,
   EyeOff,
@@ -42,6 +43,7 @@ import type {
   ProductAvailability,
   ProductCategory,
 } from "../types/neubas";
+import { AdminOrdersManager } from "./AdminOrdersManager";
 import { ClubsAndBasketsManager, ShippingAndThemeManager } from "./AdminStoreConfig";
 import { ProductMedia } from "./ArtisanalArtwork";
 
@@ -1034,7 +1036,7 @@ function BrandIdentityManager({
               </span>
             </p>
             <p>
-              Ao enviar ou colar um link, o ícone da aba do navegador e o atalho do celular são atualizados na hora.
+              Ao enviar ou colar um link, o ícone do site e da instalação no celular atualizam automaticamente. Se você já tinha o app instalado na tela inicial antes, basta remover o atalho antigo e instalar novamente para o celular mostrar o ícone novo.
             </p>
           </div>
         </div>
@@ -1200,8 +1202,9 @@ export function AdminPanel({
   const [checking, setChecking] = useState(false);
 
   const [adminSection, setAdminSection] = useState<
-    "reels" | "produtos" | "clubes" | "identidade"
-  >("reels");
+    "pedidos" | "reels" | "produtos" | "clubes" | "identidade"
+  >("pedidos");
+  const [openOrdersCount, setOpenOrdersCount] = useState<number | null>(null);
   const [isCreatingNew, setIsCreatingNew] = useState(false);
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const [draft, setDraft] = useState<ProductDraft>(EMPTY_DRAFT);
@@ -1482,12 +1485,32 @@ export function AdminPanel({
         </h2>
       </header>
 
-      {/* Admin Section Switcher: Vídeos, Produtos, Clubes & Cestas, Logo/Frete/Natal */}
+      {/* Admin Section Switcher: Pedidos, Vídeos, Produtos, Clubes & Cestas, Logo/Frete/Natal */}
       <div
         role="tablist"
         aria-label="Seções do painel administrativo"
-        className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1.5 rounded-2xl bg-[#FDFBF8] border border-[#E7DCD6]"
+        className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 p-1.5 rounded-2xl bg-[#FDFBF8] border border-[#E7DCD6]"
       >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={adminSection === "pedidos"}
+          onClick={() => {
+            setAdminSection("pedidos");
+            closeEditor();
+          }}
+          className={`col-span-2 sm:col-span-1 min-h-[44px] px-2 sm:px-3 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+            adminSection === "pedidos"
+              ? "bg-[#B81D38] text-white shadow-neubas-sm"
+              : "text-[#432724] hover:bg-white"
+          }`}
+        >
+          <ClipboardList className="w-4 h-4 shrink-0" />
+          <span className="truncate tabular-nums">
+            Pedidos{openOrdersCount !== null ? ` (${openOrdersCount})` : ""}
+          </span>
+        </button>
+
         <button
           type="button"
           role="tab"
@@ -1496,14 +1519,14 @@ export function AdminPanel({
             setAdminSection("reels");
             closeEditor();
           }}
-          className={`min-h-[44px] px-2 sm:px-3 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
+          className={`min-h-[44px] px-2 sm:px-3 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
             adminSection === "reels"
               ? "bg-[#B81D38] text-white shadow-neubas-sm"
               : "text-[#432724] hover:bg-white"
           }`}
         >
           <Film className="w-4 h-4 shrink-0" />
-          <span className="truncate">Vídeos ({featuredReels.length})</span>
+          <span className="truncate tabular-nums">Vídeos ({featuredReels.length})</span>
         </button>
 
         <button
@@ -1514,14 +1537,14 @@ export function AdminPanel({
             setAdminSection("produtos");
             closeEditor();
           }}
-          className={`min-h-[44px] px-2 sm:px-3 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
+          className={`min-h-[44px] px-2 sm:px-3 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
             adminSection === "produtos"
               ? "bg-[#B81D38] text-white shadow-neubas-sm"
               : "text-[#432724] hover:bg-white"
           }`}
         >
           <Pencil className="w-4 h-4 shrink-0" />
-          <span className="truncate">Produtos ({products.length})</span>
+          <span className="truncate tabular-nums">Produtos ({products.length})</span>
         </button>
 
         <button
@@ -1532,7 +1555,7 @@ export function AdminPanel({
             setAdminSection("clubes");
             closeEditor();
           }}
-          className={`min-h-[44px] px-2 sm:px-3 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
+          className={`min-h-[44px] px-2 sm:px-3 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
             adminSection === "clubes"
               ? "bg-[#1E5631] text-white shadow-neubas-sm"
               : "text-[#432724] hover:bg-white"
@@ -1550,14 +1573,14 @@ export function AdminPanel({
             setAdminSection("identidade");
             closeEditor();
           }}
-          className={`min-h-[44px] px-2 sm:px-3 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors ${
+          className={`min-h-[44px] px-2 sm:px-3 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
             adminSection === "identidade"
               ? "bg-[#B81D38] text-white shadow-neubas-sm"
               : "text-[#432724] hover:bg-white"
           }`}
         >
           <Palette className="w-4 h-4 shrink-0" />
-          <span className="truncate">Logo, Frete &amp; Natal</span>
+          <span className="truncate">Logo &amp; Frete</span>
         </button>
       </div>
 
@@ -1577,8 +1600,10 @@ export function AdminPanel({
         />
       )}
 
-      {/* SECTION 0: Logo, Frete, InfinitePay & Tema Natal */}
-      {adminSection === "identidade" ? (
+      {/* SECTION: Pedidos, Identidade, Clubes, Vídeos ou Produtos */}
+      {adminSection === "pedidos" ? (
+        <AdminOrdersManager onOpenCountChange={setOpenOrdersCount} />
+      ) : adminSection === "identidade" ? (
         <BrandIdentityManager
           brand={brand}
           sheetsStatus={sheetsStatus}
