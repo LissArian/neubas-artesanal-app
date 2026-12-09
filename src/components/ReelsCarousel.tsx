@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { formatBRL } from "../config/neubasConfig";
-import { CATEGORY_DISPLAY_LABELS } from "../data/initialProducts";
+import { CATEGORY_DISPLAY_LABELS } from "../data/storeDefaults";
 import { useResolvedMedia } from "../services/mediaStore";
 import type { DeliveryLocation, Product } from "../types/neubas";
 import { isProductAvailableForLocation } from "../utils/shippingZones";

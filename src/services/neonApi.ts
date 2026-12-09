@@ -87,40 +87,47 @@ export interface NeonBootstrapResult {
 }
 
 export async function fetchNeonBootstrap(): Promise<NeonBootstrapResult | null> {
-  try {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 10_000);
-    const res = await fetch(`/api/bootstrap?t=${Date.now()}`, {
-      method: "GET",
-      cache: "no-store",
-      signal: controller.signal,
-    });
-    window.clearTimeout(timer);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 12_000);
+      const res = await fetch(`/api/bootstrap?t=${Date.now()}`, {
+        method: "GET",
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      window.clearTimeout(timer);
 
-    if (!res.ok) return null;
-    const data = (await res.json()) as {
-      configured?: boolean;
-      products?: Product[];
-      brand?: BrandSettings;
-      infinitePayConfigured?: boolean;
-    };
-    if (!data.configured) {
+      if (!res.ok) {
+        if (attempt === 0) continue;
+        return null;
+      }
+      const data = (await res.json()) as {
+        configured?: boolean;
+        products?: Product[];
+        brand?: BrandSettings;
+        infinitePayConfigured?: boolean;
+      };
+      if (!data.configured) {
+        return {
+          configured: false,
+          products: [],
+          brand: data.brand ?? {},
+          infinitePayConfigured: Boolean(data.infinitePayConfigured),
+        };
+      }
       return {
-        configured: false,
-        products: [],
+        configured: true,
+        products: Array.isArray(data.products) ? data.products : [],
         brand: data.brand ?? {},
         infinitePayConfigured: Boolean(data.infinitePayConfigured),
       };
+    } catch {
+      if (attempt === 0) continue;
+      return null;
     }
-    return {
-      configured: true,
-      products: Array.isArray(data.products) ? data.products : [],
-      brand: data.brand ?? {},
-      infinitePayConfigured: Boolean(data.infinitePayConfigured),
-    };
-  } catch {
-    return null;
   }
+  return null;
 }
 
 async function compressImageIfNeeded(file: File): Promise<Blob> {
@@ -476,6 +483,60 @@ export async function saveBrandToNeon(
     };
   } catch {
     return { synced: false, error: "Sem conexão com o servidor Neon." };
+  }
+}
+
+export async function fetchAdminProducts(): Promise<{
+  ok: boolean;
+  products: Product[];
+  unconfigured?: boolean;
+  error?: string;
+}> {
+  const bearerToken = await resolveAdminBearerToken();
+  if (!bearerToken) {
+    return {
+      ok: false,
+      products: [],
+      error: "Sessão da equipe não autenticada.",
+    };
+  }
+
+  try {
+    const res = await fetch(`/api/admin/products?t=${Date.now()}`, {
+      method: "GET",
+      cache: "no-store",
+      headers: {
+        Authorization: `Bearer ${bearerToken}`,
+      },
+    });
+
+    if (res.status === 503) {
+      return { ok: false, products: [], unconfigured: true };
+    }
+
+    const data = (await res.json().catch(() => ({}))) as {
+      products?: Product[];
+      error?: string;
+    };
+
+    if (!res.ok) {
+      return {
+        ok: false,
+        products: [],
+        error: data.error || "Não foi possível carregar os produtos.",
+      };
+    }
+
+    return {
+      ok: true,
+      products: Array.isArray(data.products) ? data.products : [],
+    };
+  } catch {
+    return {
+      ok: false,
+      products: [],
+      error: "Sem conexão com o servidor Neon.",
+    };
   }
 }
 

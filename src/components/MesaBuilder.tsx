@@ -19,7 +19,7 @@ import {
   BASKET_TIERS,
   CATEGORY_DISPLAY_LABELS,
   DEFAULT_PACKAGING_OPTIONS,
-} from "../data/initialProducts";
+} from "../data/storeDefaults";
 import type {
   ActiveBasketState,
   BasketTier,

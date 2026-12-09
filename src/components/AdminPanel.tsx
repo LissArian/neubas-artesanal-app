@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   ArrowLeft,
   CheckCircle2,
   ClipboardList,
@@ -12,6 +13,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Search,
   ShoppingBag,
   Smartphone,
   Trash2,
@@ -19,9 +21,9 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { formatBRL } from "../config/neubasConfig";
-import { CATEGORY_DISPLAY_LABELS } from "../data/initialProducts";
+import { CATEGORY_DISPLAY_LABELS } from "../data/storeDefaults";
 import {
   deleteLocalMedia,
   isGooglePhotosShareUrl,
@@ -1212,6 +1214,46 @@ export function AdminPanel({
   const [refreshing, setRefreshing] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [selectedProductToFeature, setSelectedProductToFeature] = useState("");
+  const [productSearch, setProductSearch] = useState("");
+  const [productVisFilter, setProductVisFilter] = useState<"todos" | "visiveis" | "ocultos">("todos");
+
+  const duplicateGroups = useMemo(() => {
+    const groups = new Map<string, Product[]>();
+    const normalize = (s: string) =>
+      s
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^a-z0-9]+/g, " ")
+        .trim();
+
+    for (const p of products) {
+      const key = normalize(p.name).split(" ").slice(0, 3).join(" ");
+      if (!key) continue;
+      const list = groups.get(key) ?? [];
+      list.push(p);
+      groups.set(key, list);
+    }
+    return Array.from(groups.values()).filter((list) => list.length > 1);
+  }, [products]);
+
+  const filteredAdminProducts = useMemo(() => {
+    const q = productSearch
+      .trim()
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "");
+    return products.filter((p) => {
+      if (productVisFilter === "visiveis" && !p.visible) return false;
+      if (productVisFilter === "ocultos" && p.visible) return false;
+      if (!q) return true;
+      const hay = `${p.name} ${p.category} ${p.price}`
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "");
+      return hay.includes(q);
+    });
+  }, [products, productSearch, productVisFilter]);
 
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1686,9 +1728,81 @@ export function AdminPanel({
           </div>
         </div>
       ) : (
-        /* SECTION 2: Todos os Produtos — Editing opens INLINE right in place! */
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-          {products.map((product) => {
+        /* SECTION 2: Todos os Produtos — Search, Visibility Filter, Duplicate Alert & Inline Editing */
+        <div className="space-y-3.5">
+          {duplicateGroups.length > 0 && (
+            <div className="rounded-2xl border-2 border-[#C89B3C] bg-[#FFFBEB] p-3.5 space-y-1.5 text-xs text-[#432724]">
+              <p className="font-display font-extrabold text-sm text-[#8A6417] inline-flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>
+                  Atenção: encontramos itens parecidos cadastrados no banco
+                </span>
+              </p>
+              <p className="text-[#432724]/80">
+                Confira se algum produto antigo ficou duplicado com outro preço — você pode excluir ou ocultar o repetido abaixo:
+              </p>
+              <ul className="space-y-1 pt-0.5">
+                {duplicateGroups.map((group, idx) => (
+                  <li key={idx} className="font-medium">
+                    •{" "}
+                    {group
+                      .map(
+                        (item) =>
+                          `${item.name} (${formatBRL(item.price)} · ${
+                            item.visible ? "Visível" : "Oculto"
+                          })`
+                      )
+                      .join("  /  ")}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <div className="flex flex-col sm:flex-row gap-2">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-[#432724]/50 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="search"
+                value={productSearch}
+                onChange={(e) => setProductSearch(e.target.value)}
+                placeholder="Buscar produto por nome ou preço (ex.: Red Velvet)..."
+                aria-label="Buscar produto no painel"
+                className="w-full min-h-[44px] pl-9 pr-3 rounded-xl border border-[#D8C9C1] bg-white text-sm"
+              />
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {(
+                [
+                  { id: "todos", label: `Todos (${products.length})` },
+                  {
+                    id: "visiveis",
+                    label: `Visíveis (${products.filter((p) => p.visible).length})`,
+                  },
+                  {
+                    id: "ocultos",
+                    label: `Ocultos (${products.filter((p) => !p.visible).length})`,
+                  },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setProductVisFilter(opt.id)}
+                  className={`min-h-[44px] px-3 rounded-xl text-xs font-bold whitespace-nowrap tabular-nums transition-colors ${
+                    productVisFilter === opt.id
+                      ? "bg-[#B81D38] text-white shadow-neubas-sm"
+                      : "bg-white text-[#432724] border border-[#D8C9C1]"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            {filteredAdminProducts.map((product) => {
             const isEditingThis = editingProductId === product.id;
 
             if (isEditingThis) {
@@ -1798,6 +1912,7 @@ export function AdminPanel({
               </article>
             );
           })}
+          </div>
         </div>
       )}
     </div>

@@ -46,8 +46,7 @@ import {
   BASKET_TIERS,
   CLUB_PLANS,
   DEFAULT_PACKAGING_OPTIONS,
-  INITIAL_PRODUCTS,
-} from "./data/initialProducts";
+} from "./data/storeDefaults";
 import { onAuthStateChanged, type User as FirebaseUser } from "firebase/auth";
 import {
   auth,
@@ -58,6 +57,7 @@ import {
 import { useResolvedMedia } from "./services/mediaStore";
 import {
   clearAdminBearerToken,
+  fetchAdminProducts,
   fetchMyNeonOrders,
   fetchMyNeonProfile,
   saveBrandToNeon,
@@ -67,6 +67,7 @@ import {
 import {
   fetchProductsCatalog,
   loadBrandSettings,
+  loadCachedProductsOnly,
   saveBrandSettings,
   saveLocalProducts,
   syncBrandSettingsToSheets,
@@ -125,7 +126,13 @@ function loadJsonStorage<T>(key: string, fallback: T): T {
 }
 
 export default function App() {
-  const [products, setProducts] = useState<Product[]>(INITIAL_PRODUCTS);
+  const [products, setProducts] = useState<Product[]>(
+    () => loadCachedProductsOnly() ?? []
+  );
+  const [adminProducts, setAdminProducts] = useState<Product[] | null>(null);
+  const [catalogLoaded, setCatalogLoaded] = useState<boolean>(
+    () => Boolean(loadCachedProductsOnly())
+  );
   const [activeTab, setActiveTab] = useState<AppTab>("destaques");
   const [mesaInitialCategory, setMesaInitialCategory] =
     useState<CategoryFilter>("Todos");
@@ -135,14 +142,13 @@ export default function App() {
   // Keep staff auth strictly in React memory (never persisted to web storage)
   const [isStaffAuthenticated, setIsStaffAuthenticated] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
-  const [firebaseAuthReady, setFirebaseAuthReady] = useState(false);
   const [isFirebaseAdmin, setIsFirebaseAdmin] = useState(false);
 
   const [brand, setBrand] = useState<BrandSettings>(() => loadBrandSettings());
   const [sheetsStatus, setSheetsStatus] = useState<{
     source: "neon" | "sheets" | "local";
     count: number;
-  }>({ source: "local", count: INITIAL_PRODUCTS.length });
+  }>({ source: "local", count: 0 });
   const [logoImgFailed, setLogoImgFailed] = useState(false);
 
   const resolvedLogoUrl = useResolvedMedia(brand.logoUrl);
@@ -340,12 +346,19 @@ export default function App() {
       } else {
         setIsFirebaseAdmin(false);
       }
-      setFirebaseAuthReady(true);
     });
     return unsubscribe;
   }, []);
 
-  // Load products & brand identity from Neon Postgres (with Sheets/local fallback)
+  const refreshAdminCatalog = useCallback(async () => {
+    const res = await fetchAdminProducts();
+    if (res.ok) {
+      setAdminProducts(res.products);
+      setSheetsStatus({ source: "neon", count: res.products.length });
+    }
+  }, []);
+
+  // Load live visible products & brand identity from Neon Postgres
   const refreshProducts = useCallback(async () => {
     const {
       products: loaded,
@@ -353,29 +366,79 @@ export default function App() {
       source,
     } = await fetchProductsCatalog();
     setProducts(loaded);
+    setCatalogLoaded(true);
     if (remoteBrand) {
       setBrand(remoteBrand);
     }
     setSheetsStatus({ source, count: loaded.length });
   }, []);
 
+  // Fetch live Neon catalog immediately on mount (never block on Firebase Auth)
   useEffect(() => {
-    if (!firebaseAuthReady) return;
-    refreshProducts();
-  }, [firebaseAuthReady, refreshProducts]);
+    void refreshProducts();
+  }, [refreshProducts]);
+
+  // Load full catalog (visible + hidden) for Admin Panel once authenticated
+  useEffect(() => {
+    if (isStaffAuthenticated) {
+      void refreshAdminCatalog();
+    } else {
+      setAdminProducts(null);
+    }
+  }, [isStaffAuthenticated, refreshAdminCatalog]);
+
+  // Publish live Schema.org JSON-LD catalog for visible Neon products only
+  useEffect(() => {
+    if (!catalogLoaded || products.length === 0) return;
+    const visibleItems = products.filter((p) => p.visible);
+    const ldData = {
+      "@context": "https://schema.org",
+      "@type": "ItemList",
+      name: `${brand.brandName || "Neubas"} — Cardápio`,
+      itemListElement: visibleItems.map((p, idx) => ({
+        "@type": "ListItem",
+        position: idx + 1,
+        item: {
+          "@type": "Product",
+          name: p.name,
+          category: p.category,
+          description: p.description,
+          offers: {
+            "@type": "Offer",
+            priceCurrency: "BRL",
+            price: Number(p.price).toFixed(2),
+            availability: "https://schema.org/InStock",
+          },
+        },
+      })),
+    };
+
+    let script = document.getElementById(
+      "neubas-catalog-jsonld"
+    ) as HTMLScriptElement | null;
+    if (!script) {
+      script = document.createElement("script");
+      script.id = "neubas-catalog-jsonld";
+      script.type = "application/ld+json";
+      document.head.appendChild(script);
+    }
+    script.textContent = JSON.stringify(ldData);
+  }, [catalogLoaded, products, brand.brandName]);
 
   // Automatically pull fresh catalog/logo/prices when switching back to the app on mobile
   useEffect(() => {
-    if (!firebaseAuthReady) return;
     const onVisibilityChange = () => {
       if (document.visibilityState === "visible") {
-        refreshProducts();
+        void refreshProducts();
+        if (isStaffAuthenticated) {
+          void refreshAdminCatalog();
+        }
       }
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () =>
       document.removeEventListener("visibilitychange", onVisibilityChange);
-  }, [firebaseAuthReady, refreshProducts]);
+  }, [isStaffAuthenticated, refreshProducts, refreshAdminCatalog]);
 
   // Listen to /#/admin hash navigation
   useEffect(() => {
@@ -973,8 +1036,9 @@ export default function App() {
   };
 
   const handleCreateProduct = async (product: Product) => {
+    setAdminProducts((prev) => (prev ? [product, ...prev] : null));
     setProducts((prev) => {
-      const next = [product, ...prev];
+      const next = product.visible ? [product, ...prev] : prev;
       saveLocalProducts(next);
       return next;
     });
@@ -993,8 +1057,16 @@ export default function App() {
   };
 
   const handleUpdateProduct = async (product: Product) => {
+    setAdminProducts((prev) =>
+      prev ? prev.map((p) => (p.id === product.id ? product : p)) : null
+    );
     setProducts((prev) => {
-      const next = prev.map((p) => (p.id === product.id ? product : p));
+      const exists = prev.some((p) => p.id === product.id);
+      const next = product.visible
+        ? exists
+          ? prev.map((p) => (p.id === product.id ? product : p))
+          : [product, ...prev]
+        : prev.filter((p) => p.id !== product.id);
       saveLocalProducts(next);
       return next;
     });
@@ -1014,8 +1086,16 @@ export default function App() {
 
   const handleToggleProductVisibility = async (product: Product) => {
     const updated = { ...product, visible: !product.visible };
+    setAdminProducts((prev) =>
+      prev ? prev.map((p) => (p.id === product.id ? updated : p)) : null
+    );
     setProducts((prev) => {
-      const next = prev.map((p) => (p.id === product.id ? updated : p));
+      const exists = prev.some((p) => p.id === product.id);
+      const next = updated.visible
+        ? exists
+          ? prev.map((p) => (p.id === product.id ? updated : p))
+          : [updated, ...prev]
+        : prev.filter((p) => p.id !== product.id);
       saveLocalProducts(next);
       return next;
     });
@@ -1042,6 +1122,9 @@ export default function App() {
   };
 
   const handleDeleteProduct = async (product: Product) => {
+    setAdminProducts((prev) =>
+      prev ? prev.filter((p) => p.id !== product.id) : null
+    );
     setProducts((prev) => {
       const next = prev.filter((p) => p.id !== product.id);
       saveLocalProducts(next);
@@ -1302,7 +1385,7 @@ export default function App() {
             isAuthenticated={isStaffAuthenticated}
             isFirebaseAdmin={isFirebaseAdmin}
             firebaseUserEmail={firebaseUser?.email ?? undefined}
-            products={products}
+            products={adminProducts ?? products}
             brand={brand}
             sheetsStatus={sheetsStatus}
             onAuthenticated={handleStaffAuthenticated}
@@ -1314,10 +1397,25 @@ export default function App() {
             onDeleteProduct={handleDeleteProduct}
             onUpdateBrand={handleUpdateBrand}
             onRefreshFromSheets={async () => {
-              await refreshProducts();
+              await Promise.all([refreshProducts(), refreshAdminCatalog()]);
               showToast("Cardápio sincronizado com o Neon!");
             }}
           />
+        ) : !catalogLoaded && products.length === 0 ? (
+          <div className="py-12 space-y-5">
+            <div className="space-y-2">
+              <div className="h-4 w-44 rounded-lg bg-[#EFE6E0] animate-pulse" />
+              <div className="h-8 w-64 rounded-xl bg-[#EFE6E0] animate-pulse" />
+            </div>
+            <div className="flex gap-4 overflow-hidden">
+              {[0, 1, 2].map((skeletonIdx) => (
+                <div
+                  key={skeletonIdx}
+                  className="shrink-0 w-[272px] sm:w-[280px] aspect-[9/13] rounded-2xl bg-[#F5EFEA] border border-[#E7DCD6] animate-pulse"
+                />
+              ))}
+            </div>
+          </div>
         ) : activeTab === "destaques" ? (
           <div className="space-y-7 pb-4">
             {/* Video Shop Carousel directly at the top of the home screen */}

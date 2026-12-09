@@ -1,6 +1,6 @@
 import { Check, Crown, Truck } from "lucide-react";
 import { formatBRL } from "../config/neubasConfig";
-import { CLUB_PLANS } from "../data/initialProducts";
+import { CLUB_PLANS } from "../data/storeDefaults";
 import type { ClubPlan } from "../types/neubas";
 import { ChristmasHollyAccent } from "./ChristmasDecor";
 

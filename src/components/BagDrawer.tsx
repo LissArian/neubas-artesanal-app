@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { formatBRL, MAX_CARD_MESSAGE_LENGTH } from "../config/neubasConfig";
-import { DEFAULT_PACKAGING_OPTIONS } from "../data/initialProducts";
+import { DEFAULT_PACKAGING_OPTIONS } from "../data/storeDefaults";
 import type {
   ActiveBasketState,
   BagItem,

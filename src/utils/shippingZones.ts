@@ -1,4 +1,4 @@
-import { DEFAULT_SHIPPING_CONFIG } from "../data/initialProducts";
+import { DEFAULT_SHIPPING_CONFIG } from "../data/storeDefaults";
 import type {
   DeliveryLocation,
   DeliveryZone,

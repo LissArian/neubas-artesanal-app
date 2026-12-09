@@ -1,9 +1,7 @@
 import { SHEETS_URL, STORAGE_KEYS } from "../config/neubasConfig";
-import { INITIAL_PRODUCTS } from "../data/initialProducts";
 import type {
   BrandSettings,
   ContactMessagePayload,
-  IllustrationKey,
   OrderRecord,
   Product,
   ProductCategory,
@@ -15,16 +13,6 @@ import {
   postNewsletterToNeon,
   postOrderToNeon,
 } from "./neonApi";
-
-const VALID_CATEGORIES: ProductCategory[] = [
-  "Cookies",
-  "Bolos & Bakes",
-  "Patisserie",
-  "Geleias & Doces de Tacho",
-  "Direto da Fazenda",
-  "Linha Fitness",
-  "Saladas de fruta",
-];
 
 /**
  * Prevents Google Sheets / CSV formula injection by prefixing cells that start
@@ -39,147 +27,6 @@ export function sanitizeForSheets(value: unknown): string {
   return str;
 }
 
-function normalizeCategory(raw: unknown): ProductCategory {
-  const s = String(raw ?? "").trim().toLowerCase();
-  if (s.includes("geleia") || s.includes("tacho") || s.includes("abóbora") || s.includes("mamão")) {
-    return "Geleias & Doces de Tacho";
-  }
-  if (s.includes("fazenda") || s.includes("leite de vaca")) {
-    return "Direto da Fazenda";
-  }
-  if (
-    s.includes("fit") ||
-    s.includes("zero") ||
-    s.includes("diabet") ||
-    s.includes("glúten") ||
-    s.includes("gluten") ||
-    s.includes("diet")
-  ) {
-    return "Linha Fitness";
-  }
-  if (s.includes("cookie") || s.includes("biscoito") || s.includes("sequilho") || s.includes("suspiro") || s.includes("casadinho")) {
-    return "Cookies";
-  }
-  if (
-    s.includes("bolo") ||
-    s.includes("bake") ||
-    s.includes("brownie") ||
-    s.includes("bread")
-  ) {
-    return "Bolos & Bakes";
-  }
-  if (
-    s.includes("patiss") ||
-    s.includes("tarte") ||
-    s.includes("choux") ||
-    s.includes("éclair") ||
-    s.includes("eclair") ||
-    s.includes("macaron") ||
-    s.includes("folhas") ||
-    s.includes("pudim") ||
-    s.includes("curau") ||
-    s.includes("manjar") ||
-    s.includes("sagu") ||
-    s.includes("ambrosia")
-  ) {
-    return "Patisserie";
-  }
-  if (s.includes("salada") || s.includes("fruta") || s.includes("bowl")) {
-    return "Saladas de fruta";
-  }
-  const exact = VALID_CATEGORIES.find((c) => c.toLowerCase() === s);
-  return exact ?? "Cookies";
-}
-
-function defaultIllustrationForProduct(
-  name: string,
-  cat: ProductCategory
-): IllustrationKey {
-  const lower = name.toLowerCase();
-  if (cat === "Geleias & Doces de Tacho") {
-    if (lower.includes("morango")) return "patisserie-berry";
-    if (lower.includes("limão") || lower.includes("limao")) return "patisserie-lemon";
-    if (lower.includes("laranja") || lower.includes("abóbora") || lower.includes("abobora")) return "fruit-citrus";
-    return "fruit-tropical";
-  }
-  if (cat === "Direto da Fazenda") {
-    return "fruit-yogurt";
-  }
-  if (cat === "Linha Fitness") {
-    if (lower.includes("brownie")) return "bake-brownie";
-    if (lower.includes("bolo")) return "cake-laranja";
-    return "cookie-belga";
-  }
-  if (cat === "Cookies") {
-    if (lower.includes("red velvet")) return "cookie-red";
-    if (lower.includes("pistache")) return "cookie-pistache";
-    if (lower.includes("limão") || lower.includes("limao") || lower.includes("goiaba")) {
-      return "cookie-limao";
-    }
-    if (lower.includes("doce de leite") || lower.includes("caramel")) {
-      return "cookie-caramel";
-    }
-    return "cookie-belga";
-  }
-  if (cat === "Bolos & Bakes") {
-    if (lower.includes("brownie")) return "bake-brownie";
-    if (lower.includes("pistache")) return "cake-pistache";
-    if (lower.includes("cinnamon") || lower.includes("roll")) return "bake-roll";
-    return "cake-laranja";
-  }
-  if (cat === "Patisserie") {
-    if (lower.includes("limão") || lower.includes("limao")) return "patisserie-lemon";
-    if (lower.includes("folhas") || lower.includes("pudim") || lower.includes("arroz")) return "patisserie-mille";
-    if (lower.includes("choux") || lower.includes("éclair") || lower.includes("eclair")) {
-      return "patisserie-choux";
-    }
-    return "patisserie-berry";
-  }
-  if (lower.includes("iogurte") || lower.includes("granola")) return "fruit-yogurt";
-  if (lower.includes("cítric") || lower.includes("laranja")) return "fruit-citrus";
-  return "fruit-tropical";
-}
-
-function defaultAccentForProduct(name: string, cat: ProductCategory): string {
-  const lower = name.toLowerCase();
-  if (lower.includes("red velvet") || lower.includes("vermelha") || lower.includes("morango")) {
-    return "#B81D38";
-  }
-  if (lower.includes("pistache") || lower.includes("limão") || lower.includes("limao")) {
-    return "#1E5631";
-  }
-  if (lower.includes("cenoura") || lower.includes("laranja") || lower.includes("tropical")) {
-    return "#F28C28";
-  }
-  if (lower.includes("éclair") || lower.includes("eclair") || lower.includes("ameixa")) {
-    return "#5A2A45";
-  }
-  if (lower.includes("iogurte") || lower.includes("macaron") || lower.includes("goiaba")) {
-    return "#E98A7B";
-  }
-  switch (cat) {
-    case "Cookies":
-      return "#C98A4B";
-    case "Bolos & Bakes":
-      return "#F28C28";
-    case "Patisserie":
-      return "#B81D38";
-    case "Geleias & Doces de Tacho":
-      return "#B81D38";
-    case "Direto da Fazenda":
-      return "#1E5631";
-    case "Linha Fitness":
-      return "#1E5631";
-    case "Saladas de fruta":
-      return "#7FA62B";
-  }
-}
-
-/**
- * Maps known Google Sheet product IDs or product titles to our bundled studio
- * photos & looping MP4 reel videos when the sheet stores a non-hosted relative
- * path (like "img/cookie-tradicional.jpg") or empty video string.
- */
 function resolveBundledFallbackMedia(
   id: string,
   name: string,
@@ -227,129 +74,26 @@ function resolveBundledFallbackMedia(
   return {};
 }
 
-function parseBool(val: unknown, fallback: boolean): boolean {
-  if (typeof val === "boolean") return val;
-  if (val === undefined || val === null || val === "") return fallback;
-  const s = String(val).trim().toLowerCase();
-  if (["false", "0", "nao", "não", "oculto", "no", "inativo"].includes(s)) {
-    return false;
-  }
-  if (["true", "1", "sim", "ativo", "yes", "visivel", "visível"].includes(s)) {
-    return true;
-  }
-  return fallback;
-}
-
-function normalizeRemoteProduct(
-  raw: Record<string, unknown>,
-  idx: number
-): Product | null {
-  const name = String(raw.name ?? raw.nome ?? raw.titulo ?? raw.produto ?? "").trim();
-  if (!name) return null;
-
-  const category = normalizeCategory(raw.cat ?? raw.category ?? raw.categoria ?? raw.tipo);
-  const rawPrice = String(raw.price ?? raw.preco ?? raw.valor ?? "0")
-    .replace("R$", "")
-    .replace(",", ".")
-    .trim();
-  const price = Number(rawPrice);
-
-  const pidNum = Number(raw.pid);
-  const pid = Number.isFinite(pidNum) && pidNum > 0 ? pidNum : undefined;
-
-  const id =
-    String(raw.__backendId ?? raw.id ?? raw.codigo ?? raw.sku ?? "").trim() ||
-    `sheet-${idx + 1}-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
-
-  const matchedSeed = INITIAL_PRODUCTS.find(
-    (p) => p.id === id || p.name.toLowerCase() === name.toLowerCase()
-  );
-  const bundledFallback = resolveBundledFallbackMedia(id, name, category);
-
-  const rawMedia = String(
-    raw.img ?? raw.image ?? raw.imagem ?? raw.foto ?? raw.mediaUrl ?? raw.url ?? ""
-  ).trim();
-  const rawVideo = String(raw.videoUrl ?? raw.video ?? "").trim();
-  const isVideoFile = /\.(mp4|webm|mov|m4v)(\?.*)?$/i.test(rawMedia);
-
-  // Only keep safe remote HTTPS URLs or bundled /src/assets paths; ignore unhosted relative "img/..." strings
-  const safeRemoteImage = isVideoFile
-    ? undefined
-    : normalizeExternalMediaUrl(rawMedia);
-  const safeRemoteVideo = normalizeExternalMediaUrl(
-    rawVideo || (isVideoFile ? rawMedia : "")
-  );
-
-  const image = safeRemoteImage ?? matchedSeed?.image ?? bundledFallback.image;
-  const videoUrl = safeRemoteVideo ?? matchedSeed?.videoUrl ?? bundledFallback.videoUrl;
-
-  const tag = String(raw.tag ?? raw.etiqueta ?? "").trim() || undefined;
-  const hiddenFlag = raw.oculto !== undefined ? parseBool(raw.oculto, false) : false;
-  const visible =
-    raw.visible !== undefined
-      ? parseBool(raw.visible, true)
-      : raw.ativo !== undefined
-      ? parseBool(raw.ativo, true)
-      : !hiddenFlag;
-
-  const tagImpliesReel = Boolean(
-    tag && /destaque|mais vendido/i.test(tag)
-  );
-  const featuredReel =
-    raw.featuredReel !== undefined
-      ? parseBool(raw.featuredReel, Boolean(videoUrl))
-      : raw.destaque !== undefined
-      ? parseBool(raw.destaque, false)
-      : raw.reel !== undefined
-      ? parseBool(raw.reel, false)
-      : matchedSeed?.featuredReel ?? Boolean(videoUrl || tagImpliesReel);
-
-  return {
-    id,
-    pid,
-    name,
-    category,
-    price: Number.isFinite(price) && price > 0 ? price : matchedSeed?.price ?? 18,
-    weight: String(raw.weight ?? raw.peso ?? matchedSeed?.weight ?? "").trim() || undefined,
-    tag,
-    description:
-      String(raw.descr ?? raw.description ?? raw.descricao ?? "").trim() ||
-      matchedSeed?.description ||
-      "Preparado artesanalmente na cozinha da Neubas com ingredientes selecionados.",
-    image,
-    videoUrl,
-    illustration:
-      matchedSeed?.illustration ?? defaultIllustrationForProduct(name, category),
-    accentColor:
-      String(raw.accentColor ?? raw.cor ?? "").trim() ||
-      matchedSeed?.accentColor ||
-      defaultAccentForProduct(name, category),
-    featuredReel,
-    visible,
-  };
-}
-
-export function loadLocalProducts(): Product[] {
+export function loadCachedProductsOnly(): Product[] | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.PRODUCTS);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
         return (parsed as Product[]).map((p) => {
-          const seed = INITIAL_PRODUCTS.find((s) => s.id === p.id);
           const bundled = resolveBundledFallbackMedia(p.id, p.name, p.category);
           return {
             ...p,
-            videoUrl: p.videoUrl || seed?.videoUrl || bundled.videoUrl,
-            image: p.image || seed?.image || bundled.image,
+            videoUrl: p.videoUrl || bundled.videoUrl,
+            image: p.image || bundled.image,
           };
         });
       }
     }
   } catch {
-    // fallback to seed catalog
+    // ignore storage errors
   }
-  return INITIAL_PRODUCTS;
+  return null;
 }
 
 export function saveLocalProducts(products: Product[]): void {
@@ -397,7 +141,7 @@ export async function fetchProductsCatalog(): Promise<{
   source: "neon" | "sheets" | "local";
   remoteCount?: number;
 }> {
-  // 1. Prefer live Neon Postgres backend (single source of truth across all devices)
+  // 1. Live Neon Postgres backend is the single source of truth across all devices
   const neonData = await fetchNeonBootstrap();
   if (neonData?.configured) {
     saveLocalProducts(neonData.products);
@@ -410,75 +154,23 @@ export async function fetchProductsCatalog(): Promise<{
     };
   }
 
-  const previousLocal = loadLocalProducts();
-
-  if (!SHEETS_URL.trim()) {
-    saveLocalProducts(previousLocal);
+  // 2. If Neon temporarily didn't respond (offline/network error), reuse last Neon cache —
+  // never overwrite live prices with outdated Google Sheets seed data.
+  const cached = loadCachedProductsOnly();
+  if (cached && cached.length > 0) {
     return {
-      products: previousLocal,
+      products: cached,
       source: "local",
     };
   }
 
-  try {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 8000);
-    const res = await fetch(`${SHEETS_URL}?t=${Date.now()}`, {
-      method: "GET",
-      redirect: "follow",
-      signal: controller.signal,
-    });
-    window.clearTimeout(timer);
-
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
-    }
-
-    const data: unknown = await res.json();
-    const list: unknown[] = Array.isArray(data)
-      ? data
-      : data && typeof data === "object" && Array.isArray((data as Record<string, unknown>).products)
-      ? ((data as Record<string, unknown>).products as unknown[])
-      : data && typeof data === "object" && Array.isArray((data as Record<string, unknown>).produtos)
-      ? ((data as Record<string, unknown>).produtos as unknown[])
-      : data && typeof data === "object" && Array.isArray((data as Record<string, unknown>).data)
-      ? ((data as Record<string, unknown>).data as unknown[])
-      : [];
-
-    const normalized = list
-      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
-      .map((item, idx) => normalizeRemoteProduct(item, idx))
-      .filter((p): p is Product => p !== null)
-      .map((remoteProd) => {
-        const prev = previousLocal.find((l) => l.id === remoteProd.id);
-        return {
-          ...remoteProd,
-          videoUrl: prev?.videoUrl?.startsWith("idb://media/")
-            ? prev.videoUrl
-            : remoteProd.videoUrl,
-          image: prev?.image?.startsWith("idb://media/")
-            ? prev.image
-            : remoteProd.image,
-          featuredReel: prev?.videoUrl?.startsWith("idb://media/")
-            ? prev.featuredReel
-            : remoteProd.featuredReel,
-        };
-      });
-
-    if (normalized.length > 0) {
-      saveLocalProducts(normalized);
-      return {
-        products: normalized,
-        source: "sheets",
-        remoteCount: normalized.length,
-      };
-    }
-  } catch {
-    // gracefully fall back to offline Neubas catalog
-  }
-
-  saveLocalProducts(previousLocal);
-  return { products: previousLocal, source: "local" };
+  // 3. Local preview sandbox without Neon configured: lazily load initial catalog
+  const { INITIAL_PRODUCTS } = await import("../data/initialProducts");
+  saveLocalProducts(INITIAL_PRODUCTS);
+  return {
+    products: INITIAL_PRODUCTS,
+    source: "local",
+  };
 }
 
 async function postToSheets(payload: Record<string, unknown>): Promise<boolean> {

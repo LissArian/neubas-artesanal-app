@@ -635,6 +635,7 @@ export function createApiRouter(): Router {
                  tag, dietary_info, local_only_pinheiros, description, image_url,
                  video_url, illustration, accent_color, featured_reel, visible
           FROM products
+          WHERE visible = true
           ORDER BY sort_order ASC, created_at DESC
           `
         ),
@@ -1265,6 +1266,32 @@ export function createApiRouter(): Router {
       res.json({ ok: true, url: parsed.toString(), provider: "direct" });
     }
   );
+
+  // Admin: List all products (including hidden ones) from Neon Postgres
+  router.get("/admin/products", requireAdmin, async (_req: Request, res: Response) => {
+    if (!isDatabaseConfigured()) {
+      res.status(503).json({ error: "Banco Neon não configurado neste ambiente." });
+      return;
+    }
+
+    try {
+      await ensureSchema();
+      const pool = getPool();
+      const result = await pool.query<ProductRow>(
+        `
+        SELECT id, pid, name, category, price, weight, unit_label, availability,
+               tag, dietary_info, local_only_pinheiros, description, image_url,
+               video_url, illustration, accent_color, featured_reel, visible
+        FROM products
+        ORDER BY sort_order ASC, created_at DESC
+        `
+      );
+      res.json({ products: result.rows.map(mapProductRow) });
+    } catch (err) {
+      console.error("GET /api/admin/products failed:", err);
+      res.status(500).json({ error: "Não foi possível carregar os produtos do Neon." });
+    }
+  });
 
   // Admin: Create product
   router.post(

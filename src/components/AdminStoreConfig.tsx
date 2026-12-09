@@ -14,7 +14,7 @@ import {
   BASKET_TIERS,
   CLUB_PLANS,
   DEFAULT_PACKAGING_OPTIONS,
-} from "../data/initialProducts";
+} from "../data/storeDefaults";
 import type {
   BasketTier,
   BrandSettings,
