@@ -24,7 +24,11 @@ import type {
   Product,
   ShippingConfig,
 } from "../types/neubas";
-import { resolveShippingConfig } from "../utils/shippingZones";
+import {
+  getSelectedShippingOption,
+  getShippingOptionsForLocation,
+  selectLocationShippingService,
+} from "../utils/shippingZones";
 
 export interface LiveBasketPreview {
   tier: BasketTier;
@@ -45,6 +49,7 @@ interface BagDrawerProps {
   deliveryLocation: DeliveryLocation | null;
   packagingOptions?: PackagingOption[];
   shippingConfig?: ShippingConfig;
+  onSelectLocation?: (loc: DeliveryLocation) => void;
   onClose: () => void;
   onUpdateQty: (itemId: string, delta: number) => void;
   onRemoveItem: (itemId: string) => void;
@@ -71,37 +76,28 @@ export function calculateBagTotals(
   );
   const subtotal = Number((savedSubtotal + extraBasketTotal).toFixed(2));
   const hasClub = items.some((i) => i.type === "club" || i.freeShippingEligible);
-  const isEmpty = items.length === 0 && extraBasketTotal <= 0;
 
-  const cfg = resolveShippingConfig(shippingConfig);
-  const baseFee = deliveryLocation?.shippingFee ?? cfg.pinheirosFee;
-  const freeThreshold =
-    deliveryLocation?.freeShippingThreshold ?? cfg.pinheirosFreeThreshold;
-
-  const freeShippingUnlocked =
-    !isEmpty && (hasClub || freeThreshold <= 0 || subtotal >= freeThreshold);
-  const shipping = isEmpty ? 0 : freeShippingUnlocked ? 0 : baseFee;
-  const remainingForFreeShipping =
-    hasClub || freeThreshold <= 0
-      ? 0
-      : Math.max(0, Number((freeThreshold - subtotal).toFixed(2)));
-  const total = Number((subtotal + shipping).toFixed(2));
-  const progressPct =
-    hasClub || freeThreshold <= 0
-      ? 100
-      : Math.min(100, Math.round((subtotal / freeThreshold) * 100));
+  const selectedOption = getSelectedShippingOption(
+    deliveryLocation,
+    shippingConfig
+  );
+  const shippingQuotePending = !hasClub && selectedOption.quoteAfterOrder;
+  const shipping = 0;
+  const total = subtotal;
 
   return {
     subtotal,
     shipping,
     total,
     hasClub,
-    freeShippingUnlocked,
-    remainingForFreeShipping,
-    freeThreshold,
-    progressPct,
-    shippingMethodLabel:
-      deliveryLocation?.methodLabel ?? "Frete estimado (informe seu CEP)",
+    shippingQuotePending,
+    requiresAddress: selectedOption.requiresAddress,
+    shippingDisplayLabel: hasClub
+      ? "Grátis (Club Neubas)"
+      : shippingQuotePending
+        ? "A calcular após o pedido"
+        : "Sem frete",
+    shippingMethodLabel: selectedOption.methodLabel,
   };
 }
 
@@ -112,6 +108,7 @@ export function BagDrawer({
   deliveryLocation,
   packagingOptions,
   shippingConfig,
+  onSelectLocation,
   onClose,
   onUpdateQty,
   onRemoveItem,
@@ -156,15 +153,17 @@ export function BagDrawer({
 
   const {
     subtotal,
-    shipping,
     total,
     hasClub,
-    freeShippingUnlocked,
-    remainingForFreeShipping,
-    freeThreshold,
-    progressPct,
+    shippingQuotePending,
+    shippingDisplayLabel,
     shippingMethodLabel,
   } = calculateBagTotals(items, liveBasketTotal, deliveryLocation, shippingConfig);
+
+  const deliveryOptions = deliveryLocation
+    ? getShippingOptionsForLocation(deliveryLocation, shippingConfig)
+    : [];
+  const selectedOption = getSelectedShippingOption(deliveryLocation, shippingConfig);
 
   const handleTouchStart = (e: React.TouchEvent<HTMLElement>) => {
     const t = e.touches[0];
@@ -248,7 +247,7 @@ export function BagDrawer({
           </button>
         </div>
 
-        {/* Regional Delivery & Free Shipping Progress Bar */}
+        {/* Regional Delivery & Mode Switcher */}
         <div className="px-4 py-3 bg-[#F2F8F4] border-b border-[#1E5631]/15 space-y-2">
           <div className="flex items-center justify-between gap-2 text-xs">
             <span className="inline-flex items-center gap-1.5 font-bold text-[#432724] truncate">
@@ -257,8 +256,8 @@ export function BagDrawer({
                 {deliveryLocation
                   ? `${deliveryLocation.city}${
                       deliveryLocation.uf ? ` - ${deliveryLocation.uf}` : ""
-                    } (${deliveryLocation.cep})`
-                  : "Informe sua cidade / CEP"}
+                    }${deliveryLocation.cep ? ` (${deliveryLocation.cep})` : ""}`
+                  : "Escolha entrega, loja, Balneário ou feira"}
               </span>
             </span>
             <button
@@ -269,39 +268,60 @@ export function BagDrawer({
               }}
               className="text-xs font-extrabold text-[#B81D38] underline whitespace-nowrap shrink-0"
             >
-              {deliveryLocation ? "Trocar CEP" : "Informar CEP"}
+              {deliveryLocation ? "Trocar local" : "Escolher local"}
             </button>
           </div>
 
-          <div className="flex items-center gap-2 text-xs font-bold text-[#432724]">
-            <Truck className="w-4 h-4 text-[#1E5631] shrink-0" />
+          <div className="flex items-start gap-2 text-xs font-bold text-[#432724]">
+            <Truck className="w-4 h-4 text-[#1E5631] shrink-0 mt-0.5" />
             {hasClub ? (
               <span className="text-[#1E5631]">
                 Frete grátis garantido pelo seu Club Neubas!
               </span>
-            ) : freeShippingUnlocked ? (
-              <span className="text-[#1E5631]">
-                Você ganhou frete grátis neste pedido!
+            ) : shippingQuotePending ? (
+              <span className="text-[#432724]/90 leading-snug">
+                Frete a calcular após finalizar o pedido — combinamos a opção mais econômica ou alguém que leve até você.
               </span>
             ) : (
-              <span>
-                Faltam{" "}
-                <strong className="text-[#B81D38] tabular-nums">
-                  {formatBRL(remainingForFreeShipping)}
-                </strong>{" "}
-                para frete grátis (acima de {formatBRL(freeThreshold)})
+              <span className="text-[#1E5631]">
+                Sem frete · {selectedOption.name}
               </span>
             )}
           </div>
-          <div className="h-2.5 w-full rounded-full bg-white border border-[#1E5631]/25 overflow-hidden">
-            <div
-              className="h-full transition-[width] duration-200"
-              style={{
-                width: `${progressPct}%`,
-                backgroundColor: freeShippingUnlocked ? "#1E5631" : "#B81D38",
-              }}
-            />
-          </div>
+
+          {/* Quick Delivery / Pickup / Presencial Mode Switcher */}
+          {deliveryLocation &&
+            deliveryOptions.length > 1 &&
+            onSelectLocation && (
+              <div className="pt-1 flex flex-wrap gap-1.5">
+                {deliveryOptions.map((opt) => {
+                  const active = selectedOption.id === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() =>
+                        onSelectLocation(
+                          selectLocationShippingService(
+                            deliveryLocation,
+                            opt.id,
+                            shippingConfig
+                          )
+                        )
+                      }
+                      aria-pressed={active}
+                      className={`min-h-[38px] px-2.5 py-1 rounded-lg border text-xs font-extrabold transition-colors inline-flex items-center gap-1.5 ${
+                        active
+                          ? "bg-[#1E5631] border-[#1E5631] text-white"
+                          : "bg-white border-[#D8C9C1] text-[#432724] hover:border-[#1E5631]"
+                      }`}
+                    >
+                      <span>{opt.shortName}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
         </div>
 
         {/* Scrollable Items */}
@@ -598,13 +618,13 @@ export function BagDrawer({
               </div>
               <div className="flex justify-between items-start gap-2 text-[#432724]/80">
                 <span className="text-xs leading-snug">{shippingMethodLabel}</span>
-                <span className="tabular-nums font-bold text-[#1E5631] shrink-0">
-                  {shipping === 0 ? "Grátis" : formatBRL(shipping)}
+                <span className="tabular-nums font-bold text-[#1E5631] shrink-0 text-xs">
+                  {shippingDisplayLabel}
                 </span>
               </div>
               <div className="flex justify-between items-baseline pt-1.5 border-t border-[#E7DCD6]">
                 <span className="font-display font-extrabold text-base text-[#432724]">
-                  Total
+                  {shippingQuotePending ? "Total dos produtos" : "Total"}
                 </span>
                 <span className="font-display font-extrabold text-2xl text-[#B81D38] tabular-nums">
                   {formatBRL(total)}

@@ -833,7 +833,7 @@ export const INITIAL_PRODUCTS: Product[] = [
     availability: "semanal",
     localOnlyPinheiros: true,
     description:
-      "Leite puro, fresquinho e encorpado direto da fazenda, envasado no dia para entregas pessoais em Pinheiros - ES.",
+      "Leite puro, fresquinho e encorpado direto da fazenda, envasado no dia para entregas em Pinheiros - ES e feiras presenciais.",
     illustration: "fruit-yogurt",
     accentColor: "#1E5631",
     featuredReel: false,

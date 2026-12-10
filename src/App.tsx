@@ -476,10 +476,12 @@ export default function App() {
     }
     showToast(
       loc.zone === "pinheiros"
-        ? "Pinheiros - ES selecionada! Entrega pessoal e todos os produtos liberados."
-        : `${loc.city}${
-            loc.uf ? ` - ${loc.uf}` : ""
-          } selecionada! Frete pelos Correios calculado.`
+        ? `${loc.methodLabel} · Todos os produtos liberados!`
+        : loc.shippingService === "feira_evento"
+          ? "Compra presencial em feira ou evento selecionada (sem frete)!"
+          : `${loc.city}${
+              loc.uf ? ` - ${loc.uf}` : ""
+            } selecionada! Frete a combinar após o pedido.`
     );
   };
 
@@ -741,7 +743,7 @@ export default function App() {
   const handleAddToBasket = (product: Product) => {
     if (!isProductAvailableForLocation(product, effectiveDeliveryLocation)) {
       showToast(
-        `${product.name} é exclusivo para entrega pessoal em Pinheiros - ES.`
+        `${product.name} é exclusivo para entrega/retirada em Pinheiros - ES ou presencial em feiras e eventos.`
       );
       return;
     }
@@ -1289,7 +1291,6 @@ export default function App() {
               <span>
                 {effectiveDeliveryLocation ? (
                   <>
-                    Entrega em{" "}
                     <strong>
                       {effectiveDeliveryLocation.city}
                       {effectiveDeliveryLocation.uf
@@ -1298,18 +1299,21 @@ export default function App() {
                     </strong>{" "}
                     <span className="text-[#1E5631] font-medium">
                       (
-                      {effectiveDeliveryLocation.zone === "pinheiros"
-                        ? effectiveDeliveryLocation.shippingFee === 0
-                          ? "Entrega pessoal grátis"
-                          : `Entrega pessoal · ${formatBRL(
-                              effectiveDeliveryLocation.shippingFee
-                            )}`
-                        : "Correios"}
+                      {effectiveDeliveryLocation.shippingService ===
+                      "cajazeiras_loja"
+                        ? "Retirada na loja · Sem frete"
+                        : effectiveDeliveryLocation.shippingService ===
+                            "cajazeiras_balneario"
+                          ? "Presencial no Balneário · Sem frete"
+                          : effectiveDeliveryLocation.shippingService ===
+                              "feira_evento"
+                            ? "Feira / Evento presencial · Sem frete"
+                            : "Frete a calcular após o pedido"}
                       )
                     </span>
                   </>
                 ) : (
-                  <strong>Informe seu CEP para calcular o frete</strong>
+                  <strong>Escolha entrega, loja, Balneário ou feira</strong>
                 )}
               </span>
               <span className="underline font-bold text-[#B81D38] ml-1 whitespace-nowrap">
@@ -1525,7 +1529,7 @@ export default function App() {
                             {!available ? (
                               <div className="w-full min-h-[40px] px-2.5 py-1.5 rounded-xl bg-[#FDFBF8] border border-[#E7DCD6] text-[11px] font-bold text-[#5A2A45] flex items-center justify-center gap-1 text-center">
                                 <MapPin className="w-3.5 h-3.5 shrink-0" />
-                                <span>Exclusivo Pinheiros</span>
+                                <span>Exclusivo Pinheiros - ES / Feiras</span>
                               </div>
                             ) : qty === 0 ? (
                               <button
@@ -1836,6 +1840,7 @@ export default function App() {
         deliveryLocation={effectiveDeliveryLocation}
         packagingOptions={activePackagingOptions}
         shippingConfig={activeShippingConfig}
+        onSelectLocation={handleSelectLocation}
         onClose={() => setBagOpen(false)}
         onUpdateQty={handleUpdateBagQty}
         onRemoveItem={handleRemoveBagItem}

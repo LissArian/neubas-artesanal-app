@@ -1,22 +1,27 @@
 import {
   ArrowRight,
+  Calendar,
   CheckCircle2,
   HelpCircle,
   MapPin,
   Package,
   Search,
   ShoppingBasket,
+  Store,
   Truck,
   X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { formatBRL } from "../config/neubasConfig";
 import type { DeliveryLocation, ShippingConfig } from "../types/neubas";
 import {
-  createPinheirosPresetLocation,
+  createCajazeirasPresetLocation,
+  createFeiraEventoPresetLocation,
   formatCepInput,
+  getSelectedShippingOption,
+  getShippingOptionsForLocation,
   lookupCepLocation,
   resolveShippingConfig,
+  selectLocationShippingService,
 } from "../utils/shippingZones";
 
 interface LocationOnboardingModalProps {
@@ -64,8 +69,22 @@ export function LocationOnboardingModal({
 
   if (!isOpen) return null;
 
-  const handleChoosePinheiros = () => {
-    const loc = createPinheirosPresetLocation(resolvedShipping);
+  const handleChooseCajazeiras = () => {
+    const loc = createCajazeirasPresetLocation(
+      "cajazeiras_entrega",
+      resolvedShipping
+    );
+    setPreviewLoc(loc);
+    setErrorMsg("");
+  };
+
+  const handleChooseFeiraEvento = () => {
+    const loc = createFeiraEventoPresetLocation(
+      "Outras cidades",
+      "",
+      "",
+      resolvedShipping
+    );
     onSelectLocation(loc);
     onClose();
   };
@@ -91,16 +110,23 @@ export function LocationOnboardingModal({
     onClose();
   };
 
+  const previewOptions = previewLoc
+    ? getShippingOptionsForLocation(previewLoc, resolvedShipping)
+    : [];
+  const selectedPreviewOption = previewLoc
+    ? getSelectedShippingOption(previewLoc, resolvedShipping)
+    : null;
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#432724]/50 backdrop-blur-[2px] p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Onde vamos entregar seus doces"
+      aria-label="Como você prefere receber seus doces"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[490px] max-h-[92dvh] bg-white border-t sm:border border-[#E7DCD6] rounded-t-3xl sm:rounded-3xl shadow-neubas-lg flex flex-col overflow-hidden"
+        className="w-full max-w-[500px] max-h-[92dvh] bg-white border-t sm:border border-[#E7DCD6] rounded-t-3xl sm:rounded-3xl shadow-neubas-lg flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-5 py-4 bg-[#FDFBF8] border-b border-[#E7DCD6] flex items-start justify-between gap-3">
@@ -109,62 +135,157 @@ export function LocationOnboardingModal({
               Bem-vindo(a) à Neubas
             </p>
             <h2 className="font-display font-extrabold text-2xl text-[#432724] leading-tight mt-0.5">
-              Onde vamos entregar seus doces?
+              Como você quer receber?
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Fechar escolha de cidade"
+            aria-label="Fechar escolha de entrega"
             className="w-11 h-11 rounded-xl bg-white border border-[#E7DCD6] text-[#432724] active-press flex items-center justify-center shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-5 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] space-y-5">
+        <div className="flex-1 overflow-y-auto p-5 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] space-y-4">
           <p className="text-sm sm:text-base text-[#432724]/85 leading-relaxed">
-            Informe sua cidade para calcularmos o frete certinho e mostrar quais doces estão disponíveis para você:
+            Escolha sua região ou modalidade presencial. Se precisar de entrega, o frete é calculado e combinado com você <strong>depois do pedido</strong> (sem custo fixo agora):
           </p>
 
-          {/* 1-Tap Giant Button for Pinheiros-ES Residents */}
+          {/* 1-Tap Giant Button for Pinheiros - ES Residents */}
           <button
             type="button"
-            onClick={handleChoosePinheiros}
+            onClick={handleChooseCajazeiras}
             className="w-full p-4 rounded-2xl bg-[#B81D38] hover:bg-[#9E172F] text-white shadow-neubas active-press text-left flex items-start gap-3.5 transition-colors"
           >
             <div className="w-11 h-11 rounded-xl bg-white text-[#B81D38] flex items-center justify-center shrink-0 mt-0.5 shadow-xs">
-              <MapPin className="w-6 h-6" />
+              <Store className="w-6 h-6" />
             </div>
             <div className="space-y-1 flex-1">
               <div className="font-display font-extrabold text-lg leading-snug">
-                Moro em Pinheiros - ES
+                Estou em Pinheiros - ES
               </div>
               <p className="text-xs sm:text-sm text-white/95 leading-snug">
-                Entrega pessoal na cidade (
-                {resolvedShipping.pinheirosFee === 0
-                  ? "grátis"
-                  : formatBRL(resolvedShipping.pinheirosFee)}
-                {resolvedShipping.pinheirosFee > 0 &&
-                resolvedShipping.pinheirosFreeThreshold > 0
-                  ? ` · grátis acima de ${formatBRL(
-                      resolvedShipping.pinheirosFreeThreshold
-                    )}`
-                  : ""}
-                ), sem Correios e com{" "}
-                <strong>
-                  todos os doces, bolos, sobremesas, leite fresco e saladas de fruta
-                </strong>{" "}
-                liberados.
+                <strong>Entrega na cidade</strong> (frete a combinar),{" "}
+                <strong>retirada na loja</strong> ou{" "}
+                <strong>compra presencial no Balneário</strong>. Sem Correios e com todos os doces, bolos, leite fresco e saladas de fruta liberados!
               </p>
             </div>
             <ArrowRight className="w-5 h-5 shrink-0 mt-1" />
           </button>
 
+          {/* Direct Preview & Modalities Card (Cajazeiras or CEP Lookup Result) */}
+          {previewLoc && (
+            <div className="rounded-2xl border-2 border-[#1E5631]/35 bg-[#F2F8F4] p-4 space-y-3.5">
+              <div className="flex items-start gap-2.5">
+                <CheckCircle2 className="w-5 h-5 text-[#1E5631] shrink-0 mt-0.5" />
+                <div className="space-y-1 text-sm flex-1 min-w-0">
+                  <p className="font-display font-extrabold text-base text-[#432724]">
+                    {previewLoc.city}
+                    {previewLoc.uf ? ` - ${previewLoc.uf}` : ""}
+                    {previewLoc.cep ? ` (${previewLoc.cep})` : ""}
+                  </p>
+                  {selectedPreviewOption && (
+                    <p className="text-[#432724]/85 font-medium">
+                      <Truck className="w-4 h-4 inline mr-1.5 text-[#1E5631]" />
+                      {selectedPreviewOption.methodLabel}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {previewOptions.length > 0 && (
+                <div className="space-y-2">
+                  <p className="text-xs font-extrabold text-[#432724]">
+                    Toque para escolher como prefere receber:
+                  </p>
+                  <div className="grid grid-cols-1 gap-2">
+                    {previewOptions.map((opt) => {
+                      const active = selectedPreviewOption?.id === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            setPreviewLoc(
+                              selectLocationShippingService(
+                                previewLoc,
+                                opt.id,
+                                resolvedShipping
+                              )
+                            )
+                          }
+                          aria-pressed={active}
+                          className={`min-h-[54px] px-3.5 py-2.5 rounded-xl border-2 text-left flex items-center justify-between gap-3 transition-colors ${
+                            active
+                              ? "border-[#1E5631] bg-white shadow-neubas-sm"
+                              : "border-[#D8C9C1]/80 bg-white/75 hover:bg-white"
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-sm font-extrabold text-[#432724] flex items-center gap-1.5">
+                              <span>{opt.name}</span>
+                              {active && (
+                                <CheckCircle2 className="w-4 h-4 text-[#1E5631] shrink-0" />
+                              )}
+                            </div>
+                            <p className="text-xs text-[#432724]/75">
+                              {opt.estimatedDays}
+                            </p>
+                          </div>
+                          <span className="font-display font-extrabold text-xs sm:text-sm text-[#1E5631] shrink-0 whitespace-nowrap">
+                            {opt.quoteAfterOrder ? "A calcular" : "Sem frete"}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {previewLoc.zone !== "pinheiros" &&
+                    selectedPreviewOption?.id !== "feira_evento" && (
+                      <p className="text-xs text-[#1E5631] font-bold pt-1">
+                        Para outras cidades com envio, combinamos o frete depois que você finalizar o pedido (assim buscamos a opção mais barata ou alguém que possa levar). Para comprar presencialmente quando estivermos na sua cidade, toque em “Compra presencial em feira ou evento”.
+                      </p>
+                    )}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={handleConfirmPreview}
+                className="w-full min-h-[50px] px-4 py-3 rounded-xl bg-[#1E5631] hover:bg-[#174627] text-white shadow-neubas-sm active-press font-display font-extrabold text-base flex items-center justify-center gap-2"
+              >
+                <span>Confirmar e ver doces</span>
+                <ArrowRight className="w-5 h-5" />
+              </button>
+            </div>
+          )}
+
+          {/* 1-Tap Option for Fairs & Events in Other Cities */}
+          <button
+            type="button"
+            onClick={handleChooseFeiraEvento}
+            className="w-full p-3.5 rounded-2xl border-2 border-[#C89B3C]/50 bg-[#FDFBF8] hover:bg-[#FDF2DA]/45 text-left flex items-center gap-3 active-press transition-colors"
+          >
+            <div className="w-10 h-10 rounded-xl bg-[#FDF2DA] border border-[#C89B3C]/45 text-[#9A6B16] flex items-center justify-center shrink-0">
+              <Calendar className="w-5 h-5" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="font-display font-extrabold text-sm sm:text-base text-[#432724]">
+                Compra presencial em feira ou evento (outras cidades)
+              </div>
+              <p className="text-xs text-[#432724]/75">
+                Sem frete · Reserve pelo app e retire pessoalmente quando estivermos na sua cidade.
+              </p>
+            </div>
+            <ArrowRight className="w-4 h-4 text-[#9A6B16] shrink-0" />
+          </button>
+
           {/* Divider */}
           <div className="flex items-center gap-3 text-xs font-bold text-[#432724]/55">
             <span className="h-px flex-1 bg-[#E7DCD6]" />
-            <span>OU DIGITE SEU CEP (OUTRAS CIDADES DO ES E BRASIL)</span>
+            <span>OU INFORME SEU CEP (OUTRAS CIDADES)</span>
             <span className="h-px flex-1 bg-[#E7DCD6]" />
           </div>
 
@@ -186,7 +307,7 @@ export function LocationOnboardingModal({
                   setCepInput(formatCepInput(e.target.value));
                   setErrorMsg("");
                 }}
-                placeholder="Ex.: 29000-000"
+                placeholder="Ex.: 29980-000"
                 className="flex-1 min-h-[52px] rounded-xl border border-[#D8C9C1] bg-[#FDFBF8] px-4 text-lg font-bold tracking-wide text-[#432724] tabular-nums placeholder:font-normal placeholder:text-base"
               />
               <button
@@ -205,52 +326,6 @@ export function LocationOnboardingModal({
               </p>
             )}
           </form>
-
-          {/* Result Card after CEP Lookup */}
-          {previewLoc && (
-            <div className="rounded-2xl border border-[#1E5631]/30 bg-[#F2F8F4] p-4 space-y-3">
-              <div className="flex items-start gap-2.5">
-                <CheckCircle2 className="w-5 h-5 text-[#1E5631] shrink-0 mt-0.5" />
-                <div className="space-y-1 text-sm">
-                  <p className="font-display font-extrabold text-base text-[#432724]">
-                    {previewLoc.city}
-                    {previewLoc.uf ? ` - ${previewLoc.uf}` : ""} ({previewLoc.cep})
-                  </p>
-                  <p className="text-[#432724]/85 font-medium">
-                    <Truck className="w-4 h-4 inline mr-1.5 text-[#1E5631]" />
-                    {previewLoc.methodLabel}
-                  </p>
-                  <p className="text-xs sm:text-sm text-[#432724]/80">
-                    Frete estimado:{" "}
-                    <strong className="text-[#432724] tabular-nums">
-                      {previewLoc.shippingFee === 0
-                        ? "Grátis"
-                        : formatBRL(previewLoc.shippingFee)}
-                    </strong>{" "}
-                    (grátis acima de{" "}
-                    <strong className="tabular-nums">
-                      {formatBRL(previewLoc.freeShippingThreshold)}
-                    </strong>
-                    ) · {previewLoc.estimatedDays}
-                  </p>
-                  {previewLoc.zone !== "pinheiros" && (
-                    <p className="text-xs text-[#1E5631] font-bold pt-1">
-                      Biscoitos, cookies, bolos, geleias, doces de tacho e Linha Fitness vão pelos Correios com embalagem protetora. Itens gelados, leite fresco e saladas de fruta são exclusivos para entrega pessoal em Pinheiros - ES.
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleConfirmPreview}
-                className="w-full min-h-[50px] px-4 py-3 rounded-xl bg-[#1E5631] hover:bg-[#174627] text-white shadow-neubas-sm active-press font-display font-extrabold text-base flex items-center justify-center gap-2"
-              >
-                <span>Confirmar esta cidade e ver doces</span>
-                <ArrowRight className="w-5 h-5" />
-              </button>
-            </div>
-          )}
 
           {/* Bottom Helper Links */}
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 pt-2 border-t border-[#E7DCD6]">

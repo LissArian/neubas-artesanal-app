@@ -178,9 +178,12 @@ function sanitizeStoreConfig(body: Record<string, unknown>) {
     out.shippingConfig = {
       pinheirosFee: num(s.pinheirosFee, 7, 500),
       pinheirosFreeThreshold: num(s.pinheirosFreeThreshold, 120, 5000),
-      esFee: num(s.esFee, 19.9, 500),
+      esFee: num(s.esFee, 29.8, 500),
+      esSedexFee: num(s.esSedexFee, 34, 500),
+      vitoriaSedex12Fee: num(s.vitoriaSedex12Fee, 48.1, 500),
       esFreeThreshold: num(s.esFreeThreshold, 150, 5000),
-      brasilFee: num(s.brasilFee, 28.9, 500),
+      brasilFee: num(s.brasilFee, 36, 500),
+      brasilSedexFee: num(s.brasilSedexFee, 71.4, 500),
       brasilFreeThreshold: num(s.brasilFreeThreshold, 180, 5000),
     };
   }

@@ -477,26 +477,29 @@ export function MesaBuilder({
             </section>
           )}
 
-          {/* Pinheiros-only info banner when viewing fresh/cold items outside Pinheiros */}
-          {showPinheirosLocalBanner && deliveryLocation && (
-            <div className="rounded-2xl border border-[#B81D38]/35 bg-[#FFF9F9] p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-sm text-[#432724]">
-              <div className="flex items-start gap-2.5">
-                <MapPin className="w-5 h-5 text-[#B81D38] shrink-0 mt-0.5" />
-                <p>
-                  Itens frescos e gelados (saladas de fruta, sobremesas de colher e leite da fazenda) são entregues apenas pessoalmente em{" "}
-                  <strong>Pinheiros - ES</strong>. Para{" "}
-                  <strong>{deliveryLocation.city}</strong>, você pode pedir todos os nossos Biscoitos, Cookies, Bolos, Geleias, Doces de Tacho e Linha Fitness pelos Correios!
-                </p>
+          {/* Local/Fair-only info banner when viewing fresh/cold items for out-of-town shipping */}
+          {showPinheirosLocalBanner &&
+            deliveryLocation &&
+            deliveryLocation.shippingService !== "feira_evento" && (
+              <div className="rounded-2xl border border-[#B81D38]/35 bg-[#FFF9F9] p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-sm text-[#432724]">
+                <div className="flex items-start gap-2.5">
+                  <MapPin className="w-5 h-5 text-[#B81D38] shrink-0 mt-0.5" />
+                  <p>
+                    Itens frescos e gelados (saladas de fruta, sobremesas de colher e leite da fazenda) ficam disponíveis para{" "}
+                    <strong>Pinheiros - ES</strong> (entrega, loja ou Balneário) ou{" "}
+                    <strong>compra presencial em feiras e eventos</strong>. Para envio em{" "}
+                    <strong>{deliveryLocation.city}</strong>, você pode pedir todos os nossos Biscoitos, Cookies, Bolos, Geleias, Doces de Tacho e Linha Fitness com frete a calcular após o pedido!
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenLocationModal}
+                  className="min-h-[42px] px-3.5 rounded-xl bg-white border border-[#E7DCD6] text-xs font-bold whitespace-nowrap shrink-0"
+                >
+                  Trocar local / feira
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={onOpenLocationModal}
-                className="min-h-[42px] px-3.5 rounded-xl bg-white border border-[#E7DCD6] text-xs font-bold whitespace-nowrap shrink-0"
-              >
-                Trocar CEP
-              </button>
-            </div>
-          )}
+            )}
 
           {/* Sweets Selection Grid */}
           <section aria-label="Sabores disponíveis no cardápio">
@@ -554,7 +557,7 @@ export function MesaBuilder({
                         aria-label={
                           available
                             ? `Adicionar ${product.name} à cesta`
-                            : `${product.name} disponível apenas em Pinheiros - ES`
+                            : `${product.name} disponível em Pinheiros - ES ou feiras e eventos`
                         }
                       >
                         <ProductMedia
@@ -633,7 +636,7 @@ export function MesaBuilder({
                           {!available ? (
                             <div className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#FDFBF8] border border-[#E7DCD6] text-xs font-bold text-[#5A2A45] flex items-center justify-center gap-1.5 text-center">
                               <MapPin className="w-3.5 h-3.5 shrink-0" />
-                              <span>Exclusivo Pinheiros - ES</span>
+                              <span>Exclusivo Pinheiros - ES / Feiras</span>
                             </div>
                           ) : qty === 0 ? (
                             <button

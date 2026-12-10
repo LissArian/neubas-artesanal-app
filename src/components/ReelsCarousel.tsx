@@ -286,7 +286,7 @@ function ReelCard({
           {!availableInLocation ? (
             <div className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#432724]/90 border border-white/35 text-white text-xs font-bold flex items-center justify-center gap-1.5 text-center">
               <MapPin className="w-4 h-4 text-[#F6DA8B] shrink-0" />
-              <span>Exclusivo p/ Pinheiros - ES</span>
+              <span>Exclusivo Pinheiros - ES / Feiras</span>
             </div>
           ) : inBasketQty === 0 ? (
             <button

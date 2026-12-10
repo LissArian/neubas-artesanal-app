@@ -27,7 +27,6 @@ import type {
   OrderRecord,
   ShippingConfig,
 } from "../types/neubas";
-import { resolveShippingConfig } from "../utils/shippingZones";
 import { PWAInstallButton } from "./PWAInstallButton";
 
 interface NewsletterCardProps {
@@ -116,7 +115,7 @@ interface AccountAndPagesProps {
 export function AccountAndPages({
   customer,
   orders,
-  shippingConfig,
+  shippingConfig: _shippingConfig,
   isStaffAuthenticated,
   firebaseUser,
   isFirebaseAdmin,
@@ -130,7 +129,6 @@ export function AccountAndPages({
   onLogoutStaff,
   onToast,
 }: AccountAndPagesProps) {
-  const resolvedShipping = resolveShippingConfig(shippingConfig);
   const [subPage, setSubPage] = useState<AccountSubPage>("main");
   const [editingProfile, setEditingProfile] = useState(!customer);
   const [profileForm, setProfileForm] = useState<CustomerProfile>(
@@ -241,28 +239,27 @@ export function AccountAndPages({
             </p>
           </section>
 
-          <section className="rounded-2xl border border-[#1E5631]/25 bg-[#F2F8F4] p-4 shadow-neubas-sm space-y-1.5">
+          <section className="rounded-2xl border border-[#1E5631]/25 bg-[#F2F8F4] p-4 shadow-neubas-sm space-y-2.5">
             <h3 className="font-display font-extrabold text-base text-[#1E5631]">
-              Taxas de entrega
+              Como entregamos e retiramos
             </h3>
-            <p className="leading-relaxed">
-              Entrega pessoal em <strong>Pinheiros - ES</strong>:{" "}
-              <strong>
-                {resolvedShipping.pinheirosFee === 0
-                  ? "Grátis"
-                  : formatBRL(resolvedShipping.pinheirosFee)}
-              </strong>
-              {resolvedShipping.pinheirosFee > 0 &&
-              resolvedShipping.pinheirosFreeThreshold > 0
-                ? ` (grátis acima de ${formatBRL(
-                    resolvedShipping.pinheirosFreeThreshold
-                  )})`
-                : ""}
-              . Outras cidades do ES:{" "}
-              <strong>{formatBRL(resolvedShipping.esFee)}</strong> via
-              Correios. Todas as assinaturas do{" "}
-              <strong>Club Neubas</strong> têm frete grátis.
-            </p>
+            <ul className="space-y-2 text-sm text-[#432724]/90">
+              <li>
+                <strong>Pinheiros - ES (CEP 29980-000 · sem Correios):</strong> Você pode escolher{" "}
+                <strong>entrega local</strong>, <strong>retirada na loja</strong> (sem frete) ou{" "}
+                <strong>compra presencial no Balneário</strong> (sem frete).
+              </li>
+              <li>
+                <strong>Outras cidades — Compra presencial em feiras ou eventos:</strong>{" "}
+                Quando estivermos participando de feiras ou eventos na sua cidade, você pode reservar pelo app e retirar presencialmente sem frete.
+              </li>
+              <li>
+                <strong>Frete a calcular após o pedido:</strong> Para pedidos que precisem de entrega (em Pinheiros - ES ou outras cidades), não cobramos frete fixo na hora. Depois que você finaliza o pedido, combinamos pelo WhatsApp a opção mais em conta ou alguém que leve até você.
+              </li>
+              <li>
+                Todas as assinaturas do <strong>Club Neubas</strong> têm frete grátis garantido.
+              </li>
+            </ul>
           </section>
 
           <section className="rounded-2xl border border-[#E7DCD6] bg-white p-4 shadow-neubas-sm space-y-1.5">

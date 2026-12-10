@@ -20,9 +20,12 @@ export const CATEGORY_DISPLAY_LABELS: Record<"Todos" | ProductCategory, string> 
 export const DEFAULT_SHIPPING_CONFIG: ShippingConfig = {
   pinheirosFee: 7,
   pinheirosFreeThreshold: 120,
-  esFee: 19.9,
+  esFee: 29.8,
+  esSedexFee: 34,
+  vitoriaSedex12Fee: 48.1,
   esFreeThreshold: 150,
-  brasilFee: 28.9,
+  brasilFee: 36,
+  brasilSedexFee: 71.4,
   brasilFreeThreshold: 180,
 };
 

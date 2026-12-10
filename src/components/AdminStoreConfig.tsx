@@ -20,9 +20,7 @@ import type {
   BrandSettings,
   ClubPlan,
   PackagingOption,
-  ShippingConfig,
 } from "../types/neubas";
-import { resolveShippingConfig } from "../utils/shippingZones";
 
 interface AdminConfigProps {
   brand: BrandSettings;
@@ -652,29 +650,8 @@ export function ShippingAndThemeManager({
   brand,
   onUpdateBrand,
 }: AdminConfigProps) {
-  const initialCfg = resolveShippingConfig(brand.shippingConfig);
-  const [shipping, setShipping] = useState<ShippingConfig>(initialCfg);
-  const [savingShipping, setSavingShipping] = useState(false);
   const [togglingTheme, setTogglingTheme] = useState(false);
-  const [feedback, setFeedback] = useState<string | null>(null);
-
-  useEffect(() => {
-    setShipping(resolveShippingConfig(brand.shippingConfig));
-  }, [brand.shippingConfig]);
-
   const christmasOn = brand.christmasTheme !== false;
-
-  const handleSaveShipping = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSavingShipping(true);
-    await onUpdateBrand({
-      ...brand,
-      shippingConfig: shipping,
-    });
-    setSavingShipping(false);
-    setFeedback("Valores de frete atualizados para Pinheiros e Correios!");
-    window.setTimeout(() => setFeedback(null), 3500);
-  };
 
   const handleToggleChristmas = async () => {
     setTogglingTheme(true);
@@ -687,173 +664,27 @@ export function ShippingAndThemeManager({
 
   return (
     <div className="space-y-4">
-      {feedback && (
-        <div className="rounded-xl border border-[#1E5631]/30 bg-[#F2F8F4] px-4 py-2.5 text-xs font-bold text-[#1E5631] flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{feedback}</span>
-        </div>
-      )}
-
-      {/* Frete Pinheiros - ES e Correios */}
-      <form
-        onSubmit={handleSaveShipping}
-        className="rounded-2xl border border-[#E7DCD6] bg-white p-4 sm:p-5 shadow-neubas-sm space-y-4"
-      >
-        <div>
-          <p className="text-[11px] font-bold text-[#1E5631] inline-flex items-center gap-1">
-            <Truck className="w-3.5 h-3.5" />
-            <span>Valores de entrega</span>
-          </p>
-          <h3 className="font-display font-extrabold text-lg text-[#432724]">
-            Frete para Pinheiros - ES &amp; Correios
-          </h3>
-          <p className="text-xs text-[#432724]/75 mt-0.5">
-            Altere o valor da entrega pessoal em Pinheiros - ES (sem Correios) e o pedido mínimo para frete grátis. Coloque <strong>0</strong> se quiser entrega sempre grátis.
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-[#1E5631]/25 bg-[#F2F8F4] p-3.5 space-y-2.5">
-          <p className="text-xs font-extrabold text-[#1E5631]">
-            Entrega pessoal em Pinheiros - ES
-          </p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-[11px] font-bold mb-1">
-                Valor do frete em Pinheiros (R$)
-              </label>
-              <input
-                type="number"
-                step="0.5"
-                min="0"
-                value={shipping.pinheirosFee}
-                onChange={(e) =>
-                  setShipping({
-                    ...shipping,
-                    pinheirosFee: parseMoney(e.target.value, 0),
-                  })
-                }
-                className="w-full min-h-[44px] rounded-xl border border-[#D8C9C1] bg-white px-3 text-sm font-bold tabular-nums"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-bold mb-1">
-                Frete grátis em Pinheiros acima de (R$)
-              </label>
-              <input
-                type="number"
-                step="1"
-                min="0"
-                value={shipping.pinheirosFreeThreshold}
-                onChange={(e) =>
-                  setShipping({
-                    ...shipping,
-                    pinheirosFreeThreshold: parseMoney(e.target.value, 0),
-                  })
-                }
-                className="w-full min-h-[44px] rounded-xl border border-[#D8C9C1] bg-white px-3 text-sm font-bold tabular-nums"
-              />
-            </div>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="rounded-xl border border-[#E7DCD6] bg-[#FDFBF8] p-3 space-y-2">
-            <p className="text-xs font-bold text-[#432724]">
-              Correios — Espírito Santo (ES)
-            </p>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block text-[11px] font-bold mb-1">
-                  Frete (R$)
-                </label>
-                <input
-                  type="number"
-                  step="0.5"
-                  min="0"
-                  value={shipping.esFee}
-                  onChange={(e) =>
-                    setShipping({
-                      ...shipping,
-                      esFee: parseMoney(e.target.value, 0),
-                    })
-                  }
-                  className="w-full min-h-[40px] rounded-lg border border-[#D8C9C1] bg-white px-2.5 text-sm tabular-nums"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold mb-1">
-                  Grátis acima (R$)
-                </label>
-                <input
-                  type="number"
-                  step="1"
-                  min="0"
-                  value={shipping.esFreeThreshold}
-                  onChange={(e) =>
-                    setShipping({
-                      ...shipping,
-                      esFreeThreshold: parseMoney(e.target.value, 0),
-                    })
-                  }
-                  className="w-full min-h-[40px] rounded-lg border border-[#D8C9C1] bg-white px-2.5 text-sm tabular-nums"
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-[#E7DCD6] bg-[#FDFBF8] p-3 space-y-2">
-            <p className="text-xs font-bold text-[#432724]">
-              Correios — Outros estados
-            </p>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block text-[11px] font-bold mb-1">
-                  Frete (R$)
-                </label>
-                <input
-                  type="number"
-                  step="0.5"
-                  min="0"
-                  value={shipping.brasilFee}
-                  onChange={(e) =>
-                    setShipping({
-                      ...shipping,
-                      brasilFee: parseMoney(e.target.value, 0),
-                    })
-                  }
-                  className="w-full min-h-[40px] rounded-lg border border-[#D8C9C1] bg-white px-2.5 text-sm tabular-nums"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold mb-1">
-                  Grátis acima (R$)
-                </label>
-                <input
-                  type="number"
-                  step="1"
-                  min="0"
-                  value={shipping.brasilFreeThreshold}
-                  onChange={(e) =>
-                    setShipping({
-                      ...shipping,
-                      brasilFreeThreshold: parseMoney(e.target.value, 0),
-                    })
-                  }
-                  className="w-full min-h-[40px] rounded-lg border border-[#D8C9C1] bg-white px-2.5 text-sm tabular-nums"
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <button
-          type="submit"
-          disabled={savingShipping}
-          className="w-full min-h-[46px] rounded-xl bg-[#1E5631] hover:bg-[#174627] disabled:opacity-55 text-white shadow-neubas-sm active-press font-display font-extrabold text-sm"
-        >
-          {savingShipping ? "Salvando frete..." : "Salvar valores de frete"}
-        </button>
-      </form>
+      {/* Modo de entrega e frete ativo */}
+      <section className="rounded-2xl border border-[#1E5631]/25 bg-[#F2F8F4] p-4 sm:p-5 shadow-neubas-sm space-y-2.5">
+        <p className="text-[11px] font-bold text-[#1E5631] inline-flex items-center gap-1">
+          <Truck className="w-3.5 h-3.5" />
+          <span>Entregas, retirada e frete</span>
+        </p>
+        <h3 className="font-display font-extrabold text-lg text-[#432724]">
+          Frete a calcular após finalizar o pedido
+        </h3>
+        <p className="text-xs sm:text-sm text-[#432724]/85 leading-relaxed">
+          O aplicativo não soma frete fixo nem Correios na hora da compra. Seus clientes escolhem entre:
+        </p>
+        <ul className="text-xs sm:text-sm text-[#432724]/85 space-y-1 list-disc pl-5">
+          <li>
+            <strong>Pinheiros - ES (CEP 29980-000):</strong> Entrega local (frete a combinar depois), Retirada na loja (sem frete) ou Compra presencial no Balneário (sem frete).
+          </li>
+          <li>
+            <strong>Outras cidades:</strong> Compra presencial em feiras ou eventos (sem frete) ou Envio com frete a combinar após o pedido (para você poder buscar a opção mais em conta ou alguém que leve).
+          </li>
+        </ul>
+      </section>
 
       {/* Decoração Natalina Toggle */}
       <section className="rounded-2xl border border-[#C89B3C]/45 bg-[#FDFBF8] p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">

@@ -23,13 +23,22 @@ import type {
   PaymentMethod,
   ShippingConfig,
 } from "../types/neubas";
-import { formatCepInput, lookupCepLocation } from "../utils/shippingZones";
+import {
+  createCajazeirasPresetLocation,
+  createFeiraEventoPresetLocation,
+  formatCepInput,
+  getSelectedShippingOption,
+  getShippingOptionsForLocation,
+  lookupCepLocation,
+  selectLocationShippingService,
+} from "../utils/shippingZones";
 import { calculateBagTotals } from "./BagDrawer";
 
 const PAYMENT_OPTIONS: { value: PaymentMethod; helper: string }[] = [
   {
     value: "InfinitePay (Pix ou Cartão online)",
-    helper: "Pague agora pelo link seguro da InfinitePay (Pix ou Cartão)",
+    helper:
+      "Pague os doces agora pela InfinitePay (se houver frete, combinamos depois)",
   },
   {
     value: "Pix",
@@ -37,11 +46,11 @@ const PAYMENT_OPTIONS: { value: PaymentMethod; helper: string }[] = [
   },
   {
     value: "Cartão de crédito",
-    helper: "Pagar na entrega (Pinheiros) ou link enviado no WhatsApp",
+    helper: "Pagar presencialmente (entrega, loja, Balneário ou feira) ou por link",
   },
   {
     value: "Dinheiro na entrega",
-    helper: "Disponível para entrega pessoal em Pinheiros - ES",
+    helper: "Para entrega em Pinheiros - ES, retirada na loja, Balneário ou feira",
   },
 ];
 
@@ -62,19 +71,26 @@ function buildOrderWhatsAppSummary(
   form: CheckoutFormData,
   items: BagItem[],
   subtotal: number,
-  shipping: number,
   total: number,
   deliveryMethod: string,
+  requiresAddress: boolean,
+  shippingDisplayLabel: string,
   paymentUrl?: string
 ): string {
+  const addressLine = requiresAddress
+    ? `*Endereço:* ${form.address}${form.number ? `, nº ${form.number}` : ""}${
+        form.cep ? ` — CEP ${form.cep}` : ""
+      }`
+    : `*Local / Observação:* ${form.address}`;
+
   const lines: string[] = [
     `Olá Neubas! Fiz o pedido *${code}* pelo app:`,
     "",
     `*Cliente:* ${form.name}`,
     `*WhatsApp:* ${form.whatsapp}`,
     `*E-mail:* ${form.email}`,
-    `*Endereço:* ${form.address}, nº ${form.number} — CEP ${form.cep}`,
-    `*Entrega:* ${deliveryMethod}`,
+    addressLine,
+    `*Recebimento:* ${deliveryMethod}`,
     `*Pagamento:* ${form.payment}`,
     "",
     "*Itens do pedido:*",
@@ -100,8 +116,8 @@ function buildOrderWhatsAppSummary(
 
   lines.push("");
   lines.push(`*Subtotal:* ${formatBRL(subtotal)}`);
-  lines.push(`*Frete:* ${shipping === 0 ? "Grátis" : formatBRL(shipping)}`);
-  lines.push(`*Total:* ${formatBRL(total)}`);
+  lines.push(`*Frete:* ${shippingDisplayLabel}`);
+  lines.push(`*Total dos produtos:* ${formatBRL(total)}`);
   if (paymentUrl) {
     lines.push(`*Link InfinitePay:* ${paymentUrl}`);
   }
@@ -129,6 +145,7 @@ export function CheckoutModal({
     address: savedCustomer?.address ?? "",
     payment: "InfinitePay (Pix ou Cartão online)",
   });
+  const [eventNote, setEventNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [infinitePayNotice, setInfinitePayNotice] = useState("");
@@ -180,19 +197,36 @@ export function CheckoutModal({
 
   if (!isOpen) return null;
 
-  const { subtotal, shipping, total, shippingMethodLabel } = calculateBagTotals(
-    items,
-    0,
-    deliveryLocation,
+  const activeLocation =
+    deliveryLocation ??
+    createCajazeirasPresetLocation("cajazeiras_entrega", shippingConfig);
+
+  const {
+    subtotal,
+    shipping,
+    total,
+    shippingQuotePending,
+    requiresAddress,
+    shippingDisplayLabel,
+    shippingMethodLabel,
+  } = calculateBagTotals(items, 0, activeLocation, shippingConfig);
+
+  const deliveryOptions = getShippingOptionsForLocation(
+    activeLocation,
     shippingConfig
   );
+  const selectedOption = getSelectedShippingOption(activeLocation, shippingConfig);
 
   const handleCepChange = async (raw: string) => {
     const formatted = formatCepInput(raw);
     setForm((prev) => ({ ...prev, cep: formatted }));
     const digits = formatted.replace(/\D/g, "");
     if (digits.length === 8) {
-      const result = await lookupCepLocation(digits, shippingConfig);
+      const result = await lookupCepLocation(
+        digits,
+        shippingConfig,
+        activeLocation.shippingService
+      );
       if (result.location) {
         onLocationDetected(result.location);
         const addr = [
@@ -219,49 +253,73 @@ export function CheckoutModal({
     setErrorMsg("");
     setInfinitePayNotice("");
 
-    if (
-      !form.name.trim() ||
-      !form.email.trim() ||
-      !form.whatsapp.trim() ||
-      !form.cep.trim() ||
-      !form.number.trim() ||
-      !form.address.trim()
-    ) {
-      setErrorMsg("Preencha todos os campos de entrega para concluir o pedido.");
+    if (!form.name.trim() || !form.email.trim() || !form.whatsapp.trim()) {
+      setErrorMsg("Preencha seu nome, WhatsApp e e-mail para concluir o pedido.");
+      return;
+    }
+
+    if (requiresAddress && (!form.number.trim() || !form.address.trim())) {
+      setErrorMsg(
+        "Preencha o endereço e o número para combinarmos a sua entrega."
+      );
       return;
     }
 
     setSubmitting(true);
     const code = generateOrderCode();
     const createdAt = new Date().toISOString();
-    const customerProfile: CustomerProfile = {
-      name: form.name.trim(),
-      email: form.email.trim(),
-      whatsapp: form.whatsapp.trim(),
-      cep: form.cep.trim(),
-      number: form.number.trim(),
-      address: form.address.trim(),
-    };
+
+    const orderCustomer: CustomerProfile = requiresAddress
+      ? {
+          name: form.name.trim(),
+          email: form.email.trim(),
+          whatsapp: form.whatsapp.trim(),
+          cep: form.cep.trim(),
+          number: form.number.trim(),
+          address: form.address.trim(),
+        }
+      : {
+          name: form.name.trim(),
+          email: form.email.trim(),
+          whatsapp: form.whatsapp.trim(),
+          cep: form.cep.trim() || "Presencial",
+          number: "Presencial",
+          address: eventNote.trim()
+            ? `${selectedOption.name} — ${eventNote.trim()}`
+            : selectedOption.name,
+        };
+
+    const profileToSave: CustomerProfile = requiresAddress
+      ? orderCustomer
+      : {
+          name: form.name.trim(),
+          email: form.email.trim(),
+          whatsapp: form.whatsapp.trim(),
+          cep: savedCustomer?.cep || form.cep.trim(),
+          number: savedCustomer?.number || form.number.trim(),
+          address: savedCustomer?.address || form.address.trim(),
+        };
 
     const initialOrder: OrderRecord = {
       code,
       createdAt,
-      customer: customerProfile,
+      customer: orderCustomer,
       payment: form.payment,
       items: [...items],
       subtotal,
       shipping,
       total,
-      deliveryZone: deliveryLocation?.zone,
+      deliveryZone: activeLocation.zone,
       deliveryMethod: shippingMethodLabel,
       whatsappSummary: buildOrderWhatsAppSummary(
         code,
-        { ...customerProfile, payment: form.payment },
+        { ...orderCustomer, payment: form.payment },
         items,
         subtotal,
-        shipping,
         total,
-        shippingMethodLabel
+        shippingMethodLabel,
+        requiresAddress,
+        shippingDisplayLabel
       ),
       syncedToSheets: false,
     };
@@ -281,9 +339,9 @@ export function CheckoutModal({
         shippingLabel: shippingMethodLabel,
         fallbackHandle: brandInfinitePayHandle,
         customer: {
-          name: customerProfile.name,
-          email: customerProfile.email,
-          phone: customerProfile.whatsapp,
+          name: orderCustomer.name,
+          email: orderCustomer.email,
+          phone: orderCustomer.whatsapp,
         },
       });
 
@@ -300,12 +358,13 @@ export function CheckoutModal({
       paymentStatus: paymentUrl ? "awaiting_payment" : "pending",
       whatsappSummary: buildOrderWhatsAppSummary(
         code,
-        { ...customerProfile, payment: form.payment },
+        { ...orderCustomer, payment: form.payment },
         items,
         subtotal,
-        shipping,
         total,
         shippingMethodLabel,
+        requiresAddress,
+        shippingDisplayLabel,
         paymentUrl
       ),
       syncedToSheets: synced,
@@ -313,7 +372,7 @@ export function CheckoutModal({
 
     setSubmitting(false);
     setCompletedOrder(finalOrder);
-    onOrderCompleted(finalOrder, customerProfile);
+    onOrderCompleted(finalOrder, profileToSave);
   };
 
   const handleCloseAll = () => {
@@ -490,12 +549,14 @@ export function CheckoutModal({
             <form onSubmit={handleSubmit} className="space-y-4">
               {/* Order Summary Strip */}
               <div className="rounded-xl border border-[#E7DCD6] bg-[#FDFBF8] px-3.5 py-3 space-y-1">
-                <div className="flex items-center justify-between text-xs">
+                <div className="flex items-center justify-between text-xs gap-2">
                   <span className="font-bold text-[#432724]/85">
-                    {items.reduce((a, b) => a + b.quantity, 0)} item(ns) · Frete{" "}
-                    {shipping === 0 ? "Grátis" : formatBRL(shipping)}
+                    {items.reduce((a, b) => a + b.quantity, 0)} item(ns) · Frete:{" "}
+                    <strong className="text-[#1E5631]">
+                      {shippingDisplayLabel}
+                    </strong>
                   </span>
-                  <span className="font-display font-extrabold text-xl text-[#B81D38] tabular-nums">
+                  <span className="font-display font-extrabold text-xl text-[#B81D38] tabular-nums shrink-0">
                     {formatBRL(total)}
                   </span>
                 </div>
@@ -553,53 +614,181 @@ export function CheckoutModal({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-sm font-bold text-[#432724] mb-1">
-                      CEP
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      inputMode="numeric"
-                      value={form.cep}
-                      onChange={(e) => handleCepChange(e.target.value)}
-                      placeholder="29980-000"
-                      className="w-full min-h-[48px] rounded-xl border border-[#D8C9C1] bg-white px-3.5 text-base tabular-nums"
-                    />
+                {/* Delivery / Pickup / Presencial Selector */}
+                <div className="space-y-2.5 rounded-2xl border border-[#1E5631]/25 bg-[#F2F8F4] p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-sm font-extrabold text-[#432724]">
+                      Como você vai receber? (toque para escolher)
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onLocationDetected(
+                            createCajazeirasPresetLocation(
+                              "cajazeiras_entrega",
+                              shippingConfig
+                            )
+                          )
+                        }
+                        className={`min-h-[34px] px-2.5 rounded-lg text-xs font-extrabold border transition-colors ${
+                          activeLocation.zone === "pinheiros"
+                            ? "bg-[#B81D38] text-white border-[#B81D38]"
+                            : "bg-white text-[#432724] border-[#D8C9C1]"
+                        }`}
+                      >
+                        Pinheiros - ES
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onLocationDetected(
+                            createFeiraEventoPresetLocation(
+                              activeLocation.zone !== "pinheiros"
+                                ? activeLocation.city
+                                : "Outras cidades",
+                              activeLocation.zone !== "pinheiros"
+                                ? activeLocation.uf
+                                : "",
+                              activeLocation.zone !== "pinheiros"
+                                ? activeLocation.cep
+                                : "",
+                              shippingConfig
+                            )
+                          )
+                        }
+                        className={`min-h-[34px] px-2.5 rounded-lg text-xs font-extrabold border transition-colors ${
+                          activeLocation.zone !== "pinheiros"
+                            ? "bg-[#1E5631] text-white border-[#1E5631]"
+                            : "bg-white text-[#432724] border-[#D8C9C1]"
+                        }`}
+                      >
+                        Outra cidade / Feira
+                      </button>
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-sm font-bold text-[#432724] mb-1">
-                      Número da casa
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={form.number}
-                      onChange={(e) =>
-                        setForm({ ...form, number: e.target.value })
-                      }
-                      placeholder="142, Casa"
-                      className="w-full min-h-[48px] rounded-xl border border-[#D8C9C1] bg-white px-3.5 text-base"
-                    />
+
+                  <div className="grid grid-cols-1 gap-2">
+                    {deliveryOptions.map((opt) => {
+                      const active = selectedOption.id === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            onLocationDetected(
+                              selectLocationShippingService(
+                                activeLocation,
+                                opt.id,
+                                shippingConfig
+                              )
+                            )
+                          }
+                          aria-pressed={active}
+                          className={`min-h-[52px] px-3.5 py-2.5 rounded-xl border-2 text-left flex items-center justify-between gap-2 transition-colors ${
+                            active
+                              ? "border-[#1E5631] bg-[#1E5631] text-white shadow-neubas-sm"
+                              : "border-[#E7DCD6] bg-white text-[#432724] hover:bg-[#FDFBF8]"
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-sm font-extrabold">{opt.name}</div>
+                            <div
+                              className={`text-xs ${
+                                active ? "text-white/90" : "text-[#432724]/75"
+                              }`}
+                            >
+                              {opt.estimatedDays}
+                            </div>
+                          </div>
+                          <span
+                            className={`font-display font-extrabold text-xs sm:text-sm shrink-0 whitespace-nowrap ${
+                              active ? "text-white" : "text-[#1E5631]"
+                            }`}
+                          >
+                            {opt.quoteAfterOrder ? "A calcular" : "Sem frete"}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-sm font-bold text-[#432724] mb-1">
-                    Rua, bairro e cidade
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={form.address}
-                    onChange={(e) =>
-                      setForm({ ...form, address: e.target.value })
-                    }
-                    placeholder="Rua, bairro, cidade e ponto de referência"
-                    className="w-full min-h-[48px] rounded-xl border border-[#D8C9C1] bg-white px-3.5 text-base"
-                  />
-                </div>
+                {requiresAddress ? (
+                  <>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-sm font-bold text-[#432724] mb-1">
+                          CEP (opcional em Pinheiros - ES)
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={form.cep}
+                          onChange={(e) => handleCepChange(e.target.value)}
+                          placeholder="29980-000"
+                          className="w-full min-h-[48px] rounded-xl border border-[#D8C9C1] bg-white px-3.5 text-base tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-sm font-bold text-[#432724] mb-1">
+                          Número da casa
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={form.number}
+                          onChange={(e) =>
+                            setForm({ ...form, number: e.target.value })
+                          }
+                          placeholder="142, Casa"
+                          className="w-full min-h-[48px] rounded-xl border border-[#D8C9C1] bg-white px-3.5 text-base"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-sm font-bold text-[#432724] mb-1">
+                        Rua, bairro e cidade
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={form.address}
+                        onChange={(e) =>
+                          setForm({ ...form, address: e.target.value })
+                        }
+                        placeholder="Rua, bairro, cidade e ponto de referência"
+                        className="w-full min-h-[48px] rounded-xl border border-[#D8C9C1] bg-white px-3.5 text-base"
+                      />
+                    </div>
+
+                    {shippingQuotePending && (
+                      <p className="text-xs font-bold text-[#1E5631] bg-[#F2F8F4] border border-[#1E5631]/25 rounded-xl px-3 py-2.5 leading-relaxed">
+                        Sem cobrança de frete agora! Depois de finalizar, combinamos pelo WhatsApp a entrega mais econômica (ou alguém que possa levar até você).
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <div className="rounded-xl border border-[#E7DCD6] bg-[#FDFBF8] p-3.5 space-y-2">
+                    <p className="text-xs font-bold text-[#1E5631]">
+                      {selectedOption.id === "feira_evento"
+                        ? "Sem frete! Conte para a gente em qual cidade, feira ou evento você vai retirar (se já souber):"
+                        : "Sem frete e sem precisar digitar endereço! Combinaremos o horário da sua retirada pelo WhatsApp."}
+                    </p>
+                    <input
+                      type="text"
+                      value={eventNote}
+                      onChange={(e) => setEventNote(e.target.value)}
+                      placeholder={
+                        selectedOption.id === "feira_evento"
+                          ? "Ex.: Feira de sábado, nome da cidade ou evento"
+                          : "Observação ou horário preferido (opcional)"
+                      }
+                      className="w-full min-h-[46px] rounded-xl border border-[#D8C9C1] bg-white px-3.5 text-sm"
+                    />
+                  </div>
+                )}
 
                 <div>
                   <span className="block text-sm font-bold text-[#432724] mb-2">

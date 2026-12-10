@@ -57,12 +57,38 @@ export interface PackagingOption {
   fee: number;
 }
 
+export type ShippingServiceId =
+  | "local"
+  | "cajazeiras_entrega"
+  | "cajazeiras_loja"
+  | "cajazeiras_balneario"
+  | "outra_cidade_envio"
+  | "feira_evento"
+  | "pac"
+  | "sedex"
+  | "sedex12";
+
+export interface ShippingServiceOption {
+  id: ShippingServiceId;
+  name: string;
+  shortName: string;
+  fee: number;
+  requiresAddress: boolean;
+  quoteAfterOrder: boolean;
+  estimatedDays: string;
+  methodLabel: string;
+  eligibleForFreeThreshold: boolean;
+}
+
 export interface ShippingConfig {
   pinheirosFee: number;
   pinheirosFreeThreshold: number;
   esFee: number;
+  esSedexFee?: number;
+  vitoriaSedex12Fee?: number;
   esFreeThreshold: number;
   brasilFee: number;
+  brasilSedexFee?: number;
   brasilFreeThreshold: number;
 }
 
@@ -87,6 +113,7 @@ export interface DeliveryLocation {
   neighborhood?: string;
   street?: string;
   zone: DeliveryZone;
+  shippingService?: ShippingServiceId;
   shippingFee: number;
   freeShippingThreshold: number;
   methodLabel: string;
