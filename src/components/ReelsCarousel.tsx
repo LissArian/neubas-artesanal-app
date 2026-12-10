@@ -343,18 +343,21 @@ export function ReelsCarousel({
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
 
-  const weeklyFeatured = products.filter(
-    (p) => p.visible && p.featuredReel && p.availability !== "encomenda"
+  const locationProducts = products.filter(
+    (p) => p.visible && isProductAvailableForLocation(p, deliveryLocation)
   );
-  const weeklyFallback = products.filter(
-    (p) => p.visible && p.availability !== "encomenda"
+  const weeklyFeatured = locationProducts.filter(
+    (p) => p.featuredReel && p.availability !== "encomenda"
+  );
+  const weeklyFallback = locationProducts.filter(
+    (p) => p.availability !== "encomenda"
   );
   const list =
     weeklyFeatured.length > 0
       ? weeklyFeatured
       : weeklyFallback.length > 0
       ? weeklyFallback.slice(0, 8)
-      : products.filter((p) => p.visible).slice(0, 6);
+      : locationProducts.slice(0, 6);
 
   const scrollByCards = (direction: -1 | 1) => {
     scrollerRef.current?.scrollBy({

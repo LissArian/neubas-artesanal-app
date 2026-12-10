@@ -37,8 +37,7 @@ import { calculateBagTotals } from "./BagDrawer";
 const PAYMENT_OPTIONS: { value: PaymentMethod; helper: string }[] = [
   {
     value: "InfinitePay (Pix ou Cartão online)",
-    helper:
-      "Pague os doces agora pela InfinitePay (se houver frete, combinamos depois)",
+    helper: "Pague online por Pix ou cartão pela InfinitePay",
   },
   {
     value: "Pix",
@@ -46,11 +45,11 @@ const PAYMENT_OPTIONS: { value: PaymentMethod; helper: string }[] = [
   },
   {
     value: "Cartão de crédito",
-    helper: "Pagar presencialmente (entrega, loja, Balneário ou feira) ou por link",
+    helper: "Pagar na entrega, na retirada ou por link",
   },
   {
     value: "Dinheiro na entrega",
-    helper: "Para entrega em Pinheiros - ES, retirada na loja, Balneário ou feira",
+    helper: "Para entrega em Pinheiros ou retirada na loja",
   },
 ];
 
@@ -75,13 +74,14 @@ function buildOrderWhatsAppSummary(
   deliveryMethod: string,
   requiresAddress: boolean,
   shippingDisplayLabel: string,
+  shippingQuotePending: boolean,
   paymentUrl?: string
 ): string {
   const addressLine = requiresAddress
     ? `*Endereço:* ${form.address}${form.number ? `, nº ${form.number}` : ""}${
         form.cep ? ` — CEP ${form.cep}` : ""
       }`
-    : `*Local / Observação:* ${form.address}`;
+    : `*Agendamento da retirada:* ${form.address}`;
 
   const lines: string[] = [
     `Olá Neubas! Fiz o pedido *${code}* pelo app:`,
@@ -117,7 +117,9 @@ function buildOrderWhatsAppSummary(
   lines.push("");
   lines.push(`*Subtotal:* ${formatBRL(subtotal)}`);
   lines.push(`*Frete:* ${shippingDisplayLabel}`);
-  lines.push(`*Total dos produtos:* ${formatBRL(total)}`);
+  lines.push(
+    `${shippingQuotePending ? "*Total dos produtos:*" : "*Total:*"} ${formatBRL(total)}`
+  );
   if (paymentUrl) {
     lines.push(`*Link InfinitePay:* ${paymentUrl}`);
   }
@@ -282,11 +284,11 @@ export function CheckoutModal({
           name: form.name.trim(),
           email: form.email.trim(),
           whatsapp: form.whatsapp.trim(),
-          cep: form.cep.trim() || "Presencial",
-          number: "Presencial",
+          cep: form.cep.trim() || "29980-000",
+          number: "Retirada na loja",
           address: eventNote.trim()
-            ? `${selectedOption.name} — ${eventNote.trim()}`
-            : selectedOption.name,
+            ? `Retirada na loja (agendamento: ${eventNote.trim()})`
+            : "Retirada na loja (combinar horário no WhatsApp)",
         };
 
     const profileToSave: CustomerProfile = requiresAddress
@@ -319,7 +321,8 @@ export function CheckoutModal({
         total,
         shippingMethodLabel,
         requiresAddress,
-        shippingDisplayLabel
+        shippingDisplayLabel,
+        shippingQuotePending
       ),
       syncedToSheets: false,
     };
@@ -365,6 +368,7 @@ export function CheckoutModal({
         shippingMethodLabel,
         requiresAddress,
         shippingDisplayLabel,
+        shippingQuotePending,
         paymentUrl
       ),
       syncedToSheets: synced,
@@ -663,7 +667,7 @@ export function CheckoutModal({
                             : "bg-white text-[#432724] border-[#D8C9C1]"
                         }`}
                       >
-                        Outra cidade / Feira
+                        Outra cidade
                       </button>
                     </div>
                   </div>
@@ -671,6 +675,11 @@ export function CheckoutModal({
                   <div className="grid grid-cols-1 gap-2">
                     {deliveryOptions.map((opt) => {
                       const active = selectedOption.id === opt.id;
+                      const rightPrice = opt.quoteAfterOrder
+                        ? "A combinar"
+                        : opt.fee === 0
+                          ? "Grátis"
+                          : formatBRL(opt.fee);
                       return (
                         <button
                           key={opt.id}
@@ -702,11 +711,11 @@ export function CheckoutModal({
                             </div>
                           </div>
                           <span
-                            className={`font-display font-extrabold text-xs sm:text-sm shrink-0 whitespace-nowrap ${
+                            className={`font-display font-extrabold text-xs sm:text-sm shrink-0 whitespace-nowrap tabular-nums ${
                               active ? "text-white" : "text-[#1E5631]"
                             }`}
                           >
-                            {opt.quoteAfterOrder ? "A calcular" : "Sem frete"}
+                            {rightPrice}
                           </span>
                         </button>
                       );
@@ -765,26 +774,20 @@ export function CheckoutModal({
 
                     {shippingQuotePending && (
                       <p className="text-xs font-bold text-[#1E5631] bg-[#F2F8F4] border border-[#1E5631]/25 rounded-xl px-3 py-2.5 leading-relaxed">
-                        Sem cobrança de frete agora! Depois de finalizar, combinamos pelo WhatsApp a entrega mais econômica (ou alguém que possa levar até você).
+                        Sem cobrança de frete agora — combinamos o envio pelo WhatsApp depois de finalizar o pedido.
                       </p>
                     )}
                   </>
                 ) : (
-                  <div className="rounded-xl border border-[#E7DCD6] bg-[#FDFBF8] p-3.5 space-y-2">
-                    <p className="text-xs font-bold text-[#1E5631]">
-                      {selectedOption.id === "feira_evento"
-                        ? "Sem frete! Conte para a gente em qual cidade, feira ou evento você vai retirar (se já souber):"
-                        : "Sem frete e sem precisar digitar endereço! Combinaremos o horário da sua retirada pelo WhatsApp."}
-                    </p>
+                  <div className="rounded-xl border border-[#1E5631]/25 bg-[#F2F8F4] p-3.5 space-y-2">
+                    <label className="block text-xs font-bold text-[#1E5631]">
+                      Retirada grátis na loja (com agendamento) — qual dia e horário prefere retirar?
+                    </label>
                     <input
                       type="text"
                       value={eventNote}
                       onChange={(e) => setEventNote(e.target.value)}
-                      placeholder={
-                        selectedOption.id === "feira_evento"
-                          ? "Ex.: Feira de sábado, nome da cidade ou evento"
-                          : "Observação ou horário preferido (opcional)"
-                      }
+                      placeholder="Ex.: Amanhã às 15h (ou combinamos no WhatsApp)"
                       className="w-full min-h-[46px] rounded-xl border border-[#D8C9C1] bg-white px-3.5 text-sm"
                     />
                   </div>

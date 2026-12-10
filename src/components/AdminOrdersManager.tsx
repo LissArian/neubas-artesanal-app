@@ -361,9 +361,10 @@ export function AdminOrdersManager({ onOpenCountChange }: AdminOrdersManagerProp
                       Itens {formatBRL(order.subtotal)} · Frete{" "}
                       {order.shipping > 0
                         ? formatBRL(order.shipping)
-                        : order.deliveryMethod?.toLowerCase().includes("calcular")
+                        : order.deliveryMethod?.toLowerCase().includes("combinar") ||
+                            order.deliveryMethod?.toLowerCase().includes("calcular")
                           ? "A combinar"
-                          : "Sem frete"}
+                          : "Grátis"}
                     </p>
                   </div>
                 </div>

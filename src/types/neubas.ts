@@ -83,6 +83,7 @@ export interface ShippingServiceOption {
 export interface ShippingConfig {
   pinheirosFee: number;
   pinheirosFreeThreshold: number;
+  correiosEnabled?: boolean;
   esFee: number;
   esSedexFee?: number;
   vitoriaSedex12Fee?: number;
@@ -90,6 +91,17 @@ export interface ShippingConfig {
   brasilFee: number;
   brasilSedexFee?: number;
   brasilFreeThreshold: number;
+}
+
+export interface InPersonEvent {
+  id: string;
+  title: string;
+  city: string;
+  dateLabel: string;
+  timeLabel?: string;
+  location?: string;
+  note?: string;
+  active: boolean;
 }
 
 export interface BrandSettings {
@@ -102,6 +114,7 @@ export interface BrandSettings {
   clubPlans?: ClubPlan[];
   basketTiers?: BasketTier[];
   packagingOptions?: PackagingOption[];
+  inPersonEvents?: InPersonEvent[];
 }
 
 export type DeliveryZone = "pinheiros" | "es" | "brasil";

@@ -598,7 +598,7 @@ function InlineProductEditor({
             }
             className="w-4 h-4 accent-[#B3243F]"
           />
-          <span>Apenas entrega/retirada em Pinheiros - ES ou feiras e eventos (não vai em envios para outras cidades)</span>
+          <span>Somente Pinheiros - ES (fica oculto automaticamente para clientes de outras cidades)</span>
         </label>
       </div>
 

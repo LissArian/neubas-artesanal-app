@@ -27,6 +27,7 @@ import type {
   OrderRecord,
   ShippingConfig,
 } from "../types/neubas";
+import { resolveShippingConfig } from "../utils/shippingZones";
 import { PWAInstallButton } from "./PWAInstallButton";
 
 interface NewsletterCardProps {
@@ -115,7 +116,7 @@ interface AccountAndPagesProps {
 export function AccountAndPages({
   customer,
   orders,
-  shippingConfig: _shippingConfig,
+  shippingConfig,
   isStaffAuthenticated,
   firebaseUser,
   isFirebaseAdmin,
@@ -129,6 +130,7 @@ export function AccountAndPages({
   onLogoutStaff,
   onToast,
 }: AccountAndPagesProps) {
+  const resolvedShipping = resolveShippingConfig(shippingConfig);
   const [subPage, setSubPage] = useState<AccountSubPage>("main");
   const [editingProfile, setEditingProfile] = useState(!customer);
   const [profileForm, setProfileForm] = useState<CustomerProfile>(
@@ -245,16 +247,18 @@ export function AccountAndPages({
             </h3>
             <ul className="space-y-2 text-sm text-[#432724]/90">
               <li>
-                <strong>Pinheiros - ES (CEP 29980-000 · sem Correios):</strong> Você pode escolher{" "}
-                <strong>entrega local</strong>, <strong>retirada na loja</strong> (sem frete) ou{" "}
-                <strong>compra presencial no Balneário</strong> (sem frete).
+                <strong>Pinheiros - ES (CEP 29980-000):</strong> Entrega dentro da cidade com taxa fixa de{" "}
+                <strong>{formatBRL(resolvedShipping.pinheirosFee)}</strong> ou{" "}
+                <strong>retirada grátis na loja</strong> com agendamento de horário.
               </li>
               <li>
-                <strong>Outras cidades — Compra presencial em feiras ou eventos:</strong>{" "}
-                Quando estivermos participando de feiras ou eventos na sua cidade, você pode reservar pelo app e retirar presencialmente sem frete.
+                <strong>Outras cidades:</strong>{" "}
+                {resolvedShipping.correiosEnabled
+                  ? "Enviamos pelos Correios (PAC, SEDEX e SEDEX 12 para Vitória) com os valores calculados no seu CEP."
+                  : "Combinamos o frete pelo WhatsApp após finalizar o pedido para buscar a opção mais em conta até você."}
               </li>
               <li>
-                <strong>Frete a calcular após o pedido:</strong> Para pedidos que precisem de entrega (em Pinheiros - ES ou outras cidades), não cobramos frete fixo na hora. Depois que você finaliza o pedido, combinamos pelo WhatsApp a opção mais em conta ou alguém que leve até você.
+                <strong>Onde vamos estar presencialmente:</strong> Confira na tela inicial do app os próximos dias e lugares (Balneário, feiras e eventos) onde você pode nos encontrar pessoalmente.
               </li>
               <li>
                 Todas as assinaturas do <strong>Club Neubas</strong> têm frete grátis garantido.

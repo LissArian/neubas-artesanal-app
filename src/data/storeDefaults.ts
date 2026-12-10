@@ -1,6 +1,7 @@
 import type {
   BasketTier,
   ClubPlan,
+  InPersonEvent,
   PackagingOption,
   ProductCategory,
   ShippingConfig,
@@ -18,8 +19,9 @@ export const CATEGORY_DISPLAY_LABELS: Record<"Todos" | ProductCategory, string> 
 };
 
 export const DEFAULT_SHIPPING_CONFIG: ShippingConfig = {
-  pinheirosFee: 7,
+  pinheirosFee: 5,
   pinheirosFreeThreshold: 120,
+  correiosEnabled: false,
   esFee: 29.8,
   esSedexFee: 34,
   vitoriaSedex12Fee: 48.1,
@@ -28,6 +30,19 @@ export const DEFAULT_SHIPPING_CONFIG: ShippingConfig = {
   brasilSedexFee: 71.4,
   brasilFreeThreshold: 180,
 };
+
+export const DEFAULT_IN_PERSON_EVENTS: InPersonEvent[] = [
+  {
+    id: "evento-balneario",
+    title: "Venda presencial no Balneário",
+    city: "Pinheiros - ES",
+    dateLabel: "Finais de semana",
+    timeLabel: "Acompanhe nossas datas",
+    location: "Balneário de Pinheiros",
+    note: "Cookies fresquinhos, doces artesanais, geleias e saladas de fruta no local.",
+    active: true,
+  },
+];
 
 export const DEFAULT_PACKAGING_OPTIONS: PackagingOption[] = [
   {

@@ -1,4 +1,5 @@
 import {
+  Calendar,
   CheckCircle2,
   Crown,
   Gift,
@@ -13,14 +14,20 @@ import { formatBRL } from "../config/neubasConfig";
 import {
   BASKET_TIERS,
   CLUB_PLANS,
+  DEFAULT_IN_PERSON_EVENTS,
   DEFAULT_PACKAGING_OPTIONS,
 } from "../data/storeDefaults";
 import type {
   BasketTier,
   BrandSettings,
   ClubPlan,
+  InPersonEvent,
   PackagingOption,
 } from "../types/neubas";
+import {
+  CORREIOS_BOX_SPEC_LABEL,
+  resolveShippingConfig,
+} from "../utils/shippingZones";
 
 interface AdminConfigProps {
   brand: BrandSettings;
@@ -650,8 +657,128 @@ export function ShippingAndThemeManager({
   brand,
   onUpdateBrand,
 }: AdminConfigProps) {
+  const resolved = resolveShippingConfig(brand.shippingConfig);
+  const [pinheirosFee, setPinheirosFee] = useState(String(resolved.pinheirosFee));
+  const [correiosOn, setCorreiosOn] = useState(resolved.correiosEnabled);
+  const [esFee, setEsFee] = useState(String(resolved.esFee));
+  const [esSedexFee, setEsSedexFee] = useState(String(resolved.esSedexFee));
+  const [vitoriaSedex12Fee, setVitoriaSedex12Fee] = useState(
+    String(resolved.vitoriaSedex12Fee)
+  );
+  const [brasilFee, setBrasilFee] = useState(String(resolved.brasilFee));
+  const [brasilSedexFee, setBrasilSedexFee] = useState(
+    String(resolved.brasilSedexFee)
+  );
+  const [savingShipping, setSavingShipping] = useState(false);
+  const [togglingCorreios, setTogglingCorreios] = useState(false);
+  const [shippingSaved, setShippingSaved] = useState(false);
+
+  const [events, setEvents] = useState<InPersonEvent[]>(() =>
+    Array.isArray(brand.inPersonEvents)
+      ? brand.inPersonEvents
+      : DEFAULT_IN_PERSON_EVENTS
+  );
+  const [savingEvents, setSavingEvents] = useState(false);
+  const [eventsSaved, setEventsSaved] = useState(false);
+
   const [togglingTheme, setTogglingTheme] = useState(false);
   const christmasOn = brand.christmasTheme !== false;
+
+  useEffect(() => {
+    const next = resolveShippingConfig(brand.shippingConfig);
+    setPinheirosFee(String(next.pinheirosFee));
+    setCorreiosOn(next.correiosEnabled);
+    setEsFee(String(next.esFee));
+    setEsSedexFee(String(next.esSedexFee));
+    setVitoriaSedex12Fee(String(next.vitoriaSedex12Fee));
+    setBrasilFee(String(next.brasilFee));
+    setBrasilSedexFee(String(next.brasilSedexFee));
+  }, [brand.shippingConfig]);
+
+  useEffect(() => {
+    if (Array.isArray(brand.inPersonEvents)) {
+      setEvents(brand.inPersonEvents);
+    }
+  }, [brand.inPersonEvents]);
+
+  const buildNextShipping = (overrideCorreios?: boolean) => ({
+    ...resolved,
+    pinheirosFee: parseMoney(pinheirosFee, 5),
+    correiosEnabled:
+      typeof overrideCorreios === "boolean" ? overrideCorreios : correiosOn,
+    esFee: parseMoney(esFee, 29.8),
+    esSedexFee: parseMoney(esSedexFee, 34),
+    vitoriaSedex12Fee: parseMoney(vitoriaSedex12Fee, 48.1),
+    brasilFee: parseMoney(brasilFee, 36),
+    brasilSedexFee: parseMoney(brasilSedexFee, 71.4),
+  });
+
+  const handleToggleCorreios = async () => {
+    const nextState = !correiosOn;
+    setCorreiosOn(nextState);
+    setTogglingCorreios(true);
+    setShippingSaved(false);
+    await onUpdateBrand({
+      ...brand,
+      shippingConfig: buildNextShipping(nextState),
+    });
+    setTogglingCorreios(false);
+    setShippingSaved(true);
+  };
+
+  const handleSaveShipping = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingShipping(true);
+    setShippingSaved(false);
+    await onUpdateBrand({
+      ...brand,
+      shippingConfig: buildNextShipping(),
+    });
+    setSavingShipping(false);
+    setShippingSaved(true);
+  };
+
+  const handleAddEvent = () => {
+    setEvents((prev) => [
+      ...prev,
+      {
+        id: `evento-${Date.now().toString(36)}`,
+        title: "Novo local / feira",
+        city: "Pinheiros - ES",
+        dateLabel: "Sábado, 20/12",
+        timeLabel: "09h às 16h",
+        location: "",
+        note: "",
+        active: true,
+      },
+    ]);
+    setEventsSaved(false);
+  };
+
+  const handleSaveEvents = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = events
+      .map((ev) => ({
+        ...ev,
+        title: ev.title.trim(),
+        city: ev.city.trim() || "Pinheiros - ES",
+        dateLabel: ev.dateLabel.trim(),
+        timeLabel: ev.timeLabel?.trim() || undefined,
+        location: ev.location?.trim() || undefined,
+        note: ev.note?.trim() || undefined,
+      }))
+      .filter((ev) => ev.title && ev.dateLabel);
+
+    setSavingEvents(true);
+    setEventsSaved(false);
+    await onUpdateBrand({
+      ...brand,
+      inPersonEvents: cleaned,
+    });
+    setEvents(cleaned);
+    setSavingEvents(false);
+    setEventsSaved(true);
+  };
 
   const handleToggleChristmas = async () => {
     setTogglingTheme(true);
@@ -664,27 +791,394 @@ export function ShippingAndThemeManager({
 
   return (
     <div className="space-y-4">
-      {/* Modo de entrega e frete ativo */}
-      <section className="rounded-2xl border border-[#1E5631]/25 bg-[#F2F8F4] p-4 sm:p-5 shadow-neubas-sm space-y-2.5">
-        <p className="text-[11px] font-bold text-[#1E5631] inline-flex items-center gap-1">
-          <Truck className="w-3.5 h-3.5" />
-          <span>Entregas, retirada e frete</span>
-        </p>
-        <h3 className="font-display font-extrabold text-lg text-[#432724]">
-          Frete a calcular após finalizar o pedido
-        </h3>
-        <p className="text-xs sm:text-sm text-[#432724]/85 leading-relaxed">
-          O aplicativo não soma frete fixo nem Correios na hora da compra. Seus clientes escolhem entre:
-        </p>
-        <ul className="text-xs sm:text-sm text-[#432724]/85 space-y-1 list-disc pl-5">
-          <li>
-            <strong>Pinheiros - ES (CEP 29980-000):</strong> Entrega local (frete a combinar depois), Retirada na loja (sem frete) ou Compra presencial no Balneário (sem frete).
-          </li>
-          <li>
-            <strong>Outras cidades:</strong> Compra presencial em feiras ou eventos (sem frete) ou Envio com frete a combinar após o pedido (para você poder buscar a opção mais em conta ou alguém que leve).
-          </li>
-        </ul>
-      </section>
+      {/* Entregas em Pinheiros & Toggle Correios */}
+      <form
+        onSubmit={handleSaveShipping}
+        className="rounded-2xl border border-[#1E5631]/25 bg-[#F2F8F4] p-4 sm:p-5 shadow-neubas-sm space-y-4"
+      >
+        <div className="space-y-1">
+          <p className="text-[11px] font-bold text-[#1E5631] inline-flex items-center gap-1">
+            <Truck className="w-3.5 h-3.5" />
+            <span>Entregas e Correios</span>
+          </p>
+          <h3 className="font-display font-extrabold text-lg text-[#432724]">
+            Pinheiros - ES &amp; Envio para outras cidades
+          </h3>
+          <p className="text-xs text-[#432724]/80 leading-relaxed">
+            Em <strong>Pinheiros - ES (CEP 29980-000)</strong>, o cliente escolhe entre entrega na cidade (taxa abaixo) ou retirada grátis na loja com agendamento. Para outras cidades, o app exibe automaticamente apenas os doces que podem viajar.
+          </p>
+        </div>
+
+        {/* Taxa de entrega local em Pinheiros */}
+        <div className="rounded-xl border border-[#E7DCD6] bg-white p-3.5 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+          <div className="flex-1">
+            <label className="block text-xs font-extrabold text-[#432724] mb-1">
+              Taxa de entrega dentro de Pinheiros (R$)
+            </label>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={pinheirosFee}
+              onChange={(e) => {
+                setPinheirosFee(e.target.value);
+                setShippingSaved(false);
+              }}
+              placeholder="5"
+              className="w-full sm:w-40 min-h-[42px] rounded-xl border border-[#D8C9C1] bg-[#FDFBF8] px-3 text-sm font-bold tabular-nums"
+            />
+          </div>
+          <p className="text-xs text-[#1E5631] font-bold">
+            Retirada na loja: sempre Grátis (com agendamento)
+          </p>
+        </div>
+
+        {/* Toggle Correios (Desligado = Frete a combinar) */}
+        <div className="rounded-xl border border-[#E7DCD6] bg-white p-3.5 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <p className="text-sm font-extrabold text-[#432724]">
+                Envio pelos Correios (outras cidades)
+              </p>
+              <p className="text-xs text-[#432724]/75 leading-snug">
+                {correiosOn
+                  ? "LIGADO — Clientes de outras cidades veem PAC, SEDEX e SEDEX 12 (Vitória) calculados na compra."
+                  : "DESLIGADO (padrão) — Clientes de outras cidades veem apenas “Frete a combinar” sem somar valor dos Correios agora."}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={togglingCorreios}
+              onClick={handleToggleCorreios}
+              className={`min-h-[44px] px-4 rounded-xl font-display font-extrabold text-xs whitespace-nowrap shrink-0 active-press ${
+                correiosOn
+                  ? "bg-[#1E5631] text-white"
+                  : "bg-[#FDFBF8] border-2 border-[#D8C9C1] text-[#432724]"
+              }`}
+            >
+              {togglingCorreios
+                ? "Atualizando..."
+                : correiosOn
+                  ? "Correios: LIGADO (Desligar)"
+                  : "Correios: DESLIGADO (Ligar)"}
+            </button>
+          </div>
+
+          {correiosOn && (
+            <div className="pt-2 border-t border-[#E7DCD6] space-y-2.5">
+              <p className="text-[11px] font-bold text-[#5A2A45]">
+                Valores dos Correios ({CORREIOS_BOX_SPEC_LABEL}):
+              </p>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-bold mb-1">
+                    ES · PAC (R$)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={esFee}
+                    onChange={(e) => {
+                      setEsFee(e.target.value);
+                      setShippingSaved(false);
+                    }}
+                    className="w-full min-h-[40px] rounded-lg border border-[#D8C9C1] bg-[#FDFBF8] px-2.5 text-sm font-bold tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold mb-1">
+                    ES · SEDEX (R$)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={esSedexFee}
+                    onChange={(e) => {
+                      setEsSedexFee(e.target.value);
+                      setShippingSaved(false);
+                    }}
+                    className="w-full min-h-[40px] rounded-lg border border-[#D8C9C1] bg-[#FDFBF8] px-2.5 text-sm font-bold tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold mb-1">
+                    Vitória · SEDEX 12 (R$)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={vitoriaSedex12Fee}
+                    onChange={(e) => {
+                      setVitoriaSedex12Fee(e.target.value);
+                      setShippingSaved(false);
+                    }}
+                    className="w-full min-h-[40px] rounded-lg border border-[#D8C9C1] bg-[#FDFBF8] px-2.5 text-sm font-bold tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold mb-1">
+                    Brasil · PAC (R$)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={brasilFee}
+                    onChange={(e) => {
+                      setBrasilFee(e.target.value);
+                      setShippingSaved(false);
+                    }}
+                    className="w-full min-h-[40px] rounded-lg border border-[#D8C9C1] bg-[#FDFBF8] px-2.5 text-sm font-bold tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold mb-1">
+                    Brasil · SEDEX (R$)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={brasilSedexFee}
+                    onChange={(e) => {
+                      setBrasilSedexFee(e.target.value);
+                      setShippingSaved(false);
+                    }}
+                    className="w-full min-h-[40px] rounded-lg border border-[#D8C9C1] bg-[#FDFBF8] px-2.5 text-sm font-bold tabular-nums"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="submit"
+            disabled={savingShipping}
+            className="min-h-[44px] px-4 rounded-xl bg-[#1E5631] hover:bg-[#174627] disabled:opacity-55 text-white shadow-neubas-sm active-press font-display font-extrabold text-xs sm:text-sm"
+          >
+            {savingShipping ? "Salvando entregas..." : "Salvar configurações de entrega"}
+          </button>
+          {shippingSaved && (
+            <span className="text-xs font-bold text-[#1E5631] inline-flex items-center gap-1">
+              <CheckCircle2 className="w-4 h-4" />
+              Salvo no Neon!
+            </span>
+          )}
+        </div>
+      </form>
+
+      {/* Onde vamos estar (Agenda Presencial) */}
+      <form
+        onSubmit={handleSaveEvents}
+        className="rounded-2xl border border-[#E7DCD6] bg-white p-4 sm:p-5 shadow-neubas-sm space-y-4"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <p className="text-[11px] font-bold text-[#B81D38] inline-flex items-center gap-1">
+              <Calendar className="w-3.5 h-3.5" />
+              <span>Anúncio presencial no app</span>
+            </p>
+            <h3 className="font-display font-extrabold text-lg text-[#432724]">
+              Onde vamos estar (Balneário, feiras e eventos)
+            </h3>
+            <p className="text-xs text-[#432724]/75">
+              Divulgue o lugar e o dia em que vocês estarão vendendo pessoalmente. Aparece em destaque na tela inicial do app.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleAddEvent}
+            className="min-h-[42px] px-3.5 rounded-xl bg-[#FDFBF8] border border-[#D8C9C1] text-xs font-extrabold text-[#432724] hover:border-[#B81D38] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 active-press"
+          >
+            <Plus className="w-4 h-4 text-[#B81D38]" />
+            <span>Adicionar local / dia</span>
+          </button>
+        </div>
+
+        {events.length === 0 ? (
+          <p className="text-xs text-[#432724]/70 rounded-xl bg-[#FDFBF8] border border-[#E7DCD6] p-3">
+            Nenhum evento cadastrado. Clique em “Adicionar local / dia” para anunciar onde vocês estarão!
+          </p>
+        ) : (
+          <div className="space-y-3">
+            {events.map((ev) => (
+              <div
+                key={ev.id}
+                className="rounded-xl border border-[#E7DCD6] bg-[#FDFBF8] p-3.5 space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-2 text-xs font-bold text-[#432724] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={ev.active}
+                      onChange={(e) =>
+                        setEvents((prev) =>
+                          prev.map((x) =>
+                            x.id === ev.id
+                              ? { ...x, active: e.target.checked }
+                              : x
+                          )
+                        )
+                      }
+                      className="w-4 h-4 accent-[#1E5631]"
+                    />
+                    <span>{ev.active ? "Visível no site" : "Oculto"}</span>
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEvents((prev) => prev.filter((x) => x.id !== ev.id))
+                    }
+                    className="text-xs font-bold text-[#B81D38] inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-white"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Remover</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-bold mb-1">
+                      Nome do local ou evento *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={ev.title}
+                      onChange={(e) =>
+                        setEvents((prev) =>
+                          prev.map((x) =>
+                            x.id === ev.id ? { ...x, title: e.target.value } : x
+                          )
+                        )
+                      }
+                      placeholder="Ex.: Venda presencial no Balneário"
+                      className="w-full min-h-[40px] rounded-xl border border-[#D8C9C1] bg-white px-3 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold mb-1">
+                      Cidade *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={ev.city}
+                      onChange={(e) =>
+                        setEvents((prev) =>
+                          prev.map((x) =>
+                            x.id === ev.id ? { ...x, city: e.target.value } : x
+                          )
+                        )
+                      }
+                      placeholder="Ex.: Pinheiros - ES"
+                      className="w-full min-h-[40px] rounded-xl border border-[#D8C9C1] bg-white px-3 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold mb-1">
+                      Dia / Data *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={ev.dateLabel}
+                      onChange={(e) =>
+                        setEvents((prev) =>
+                          prev.map((x) =>
+                            x.id === ev.id
+                              ? { ...x, dateLabel: e.target.value }
+                              : x
+                          )
+                        )
+                      }
+                      placeholder="Ex.: Domingo, 14/12"
+                      className="w-full min-h-[40px] rounded-xl border border-[#D8C9C1] bg-white px-3 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold mb-1">
+                      Horário (opcional)
+                    </label>
+                    <input
+                      type="text"
+                      value={ev.timeLabel ?? ""}
+                      onChange={(e) =>
+                        setEvents((prev) =>
+                          prev.map((x) =>
+                            x.id === ev.id
+                              ? { ...x, timeLabel: e.target.value }
+                              : x
+                          )
+                        )
+                      }
+                      placeholder="Ex.: 09h às 16h"
+                      className="w-full min-h-[40px] rounded-xl border border-[#D8C9C1] bg-white px-3 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-bold mb-1">
+                      Endereço / Ponto de referência (opcional)
+                    </label>
+                    <input
+                      type="text"
+                      value={ev.location ?? ""}
+                      onChange={(e) =>
+                        setEvents((prev) =>
+                          prev.map((x) =>
+                            x.id === ev.id
+                              ? { ...x, location: e.target.value }
+                              : x
+                          )
+                        )
+                      }
+                      placeholder="Ex.: Praça central / Balneário"
+                      className="w-full min-h-[40px] rounded-xl border border-[#D8C9C1] bg-white px-3 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold mb-1">
+                      Recado curto (opcional)
+                    </label>
+                    <input
+                      type="text"
+                      value={ev.note ?? ""}
+                      onChange={(e) =>
+                        setEvents((prev) =>
+                          prev.map((x) =>
+                            x.id === ev.id ? { ...x, note: e.target.value } : x
+                          )
+                        )
+                      }
+                      placeholder="Ex.: Levando cookies, geleias e saladas de fruta!"
+                      className="w-full min-h-[40px] rounded-xl border border-[#D8C9C1] bg-white px-3 text-sm"
+                    />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="submit"
+            disabled={savingEvents}
+            className="min-h-[44px] px-4 rounded-xl bg-[#B81D38] hover:bg-[#9E172F] disabled:opacity-55 text-white shadow-neubas-sm active-press font-display font-extrabold text-xs sm:text-sm"
+          >
+            {savingEvents ? "Salvando agenda..." : "Salvar agenda presencial"}
+          </button>
+          {eventsSaved && (
+            <span className="text-xs font-bold text-[#1E5631] inline-flex items-center gap-1">
+              <CheckCircle2 className="w-4 h-4" />
+              Agenda atualizada no site!
+            </span>
+          )}
+        </div>
+      </form>
 
       {/* Decoração Natalina Toggle */}
       <section className="rounded-2xl border border-[#C89B3C]/45 bg-[#FDFBF8] p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">

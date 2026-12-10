@@ -5,6 +5,7 @@ import type {
   BasketTier,
   BrandSettings,
   ClubPlan,
+  InPersonEvent,
   PackagingOption,
   Product,
   ProductAvailability,
@@ -335,6 +336,7 @@ export interface StoreConfigJson {
   clubPlans?: ClubPlan[];
   basketTiers?: BasketTier[];
   packagingOptions?: PackagingOption[];
+  inPersonEvents?: InPersonEvent[];
 }
 
 export interface BrandRow {
@@ -360,6 +362,9 @@ export function mapBrandRow(row?: BrandRow): BrandSettings {
     basketTiers: Array.isArray(cfg.basketTiers) ? cfg.basketTiers : undefined,
     packagingOptions: Array.isArray(cfg.packagingOptions)
       ? cfg.packagingOptions
+      : undefined,
+    inPersonEvents: Array.isArray(cfg.inPersonEvents)
+      ? cfg.inPersonEvents
       : undefined,
   };
 }

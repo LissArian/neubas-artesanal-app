@@ -82,8 +82,9 @@ export function calculateBagTotals(
     shippingConfig
   );
   const shippingQuotePending = !hasClub && selectedOption.quoteAfterOrder;
-  const shipping = 0;
-  const total = subtotal;
+  const shipping =
+    hasClub || shippingQuotePending ? 0 : Number(selectedOption.fee.toFixed(2));
+  const total = Number((subtotal + shipping).toFixed(2));
 
   return {
     subtotal,
@@ -95,8 +96,10 @@ export function calculateBagTotals(
     shippingDisplayLabel: hasClub
       ? "Grátis (Club Neubas)"
       : shippingQuotePending
-        ? "A calcular após o pedido"
-        : "Sem frete",
+        ? "Frete a combinar"
+        : shipping === 0
+          ? "Grátis (com agendamento)"
+          : formatBRL(shipping),
     shippingMethodLabel: selectedOption.methodLabel,
   };
 }
@@ -153,6 +156,7 @@ export function BagDrawer({
 
   const {
     subtotal,
+    shipping,
     total,
     hasClub,
     shippingQuotePending,
@@ -257,7 +261,7 @@ export function BagDrawer({
                   ? `${deliveryLocation.city}${
                       deliveryLocation.uf ? ` - ${deliveryLocation.uf}` : ""
                     }${deliveryLocation.cep ? ` (${deliveryLocation.cep})` : ""}`
-                  : "Escolha entrega, loja, Balneário ou feira"}
+                  : "Informe sua cidade ou CEP"}
               </span>
             </span>
             <button
@@ -280,11 +284,18 @@ export function BagDrawer({
               </span>
             ) : shippingQuotePending ? (
               <span className="text-[#432724]/90 leading-snug">
-                Frete a calcular após finalizar o pedido — combinamos a opção mais econômica ou alguém que leve até você.
+                Frete a combinar após finalizar o pedido.
+              </span>
+            ) : shipping === 0 ? (
+              <span className="text-[#1E5631]">
+                Retirada grátis na loja (com agendamento).
               </span>
             ) : (
-              <span className="text-[#1E5631]">
-                Sem frete · {selectedOption.name}
+              <span className="text-[#432724]">
+                {selectedOption.name} ·{" "}
+                <strong className="text-[#1E5631] tabular-nums">
+                  {formatBRL(shipping)}
+                </strong>
               </span>
             )}
           </div>

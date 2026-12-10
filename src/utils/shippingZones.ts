@@ -1,3 +1,4 @@
+import { formatBRL } from "../config/neubasConfig";
 import { DEFAULT_SHIPPING_CONFIG } from "../data/storeDefaults";
 import type {
   DeliveryLocation,
@@ -12,9 +13,10 @@ export const PINHEIROS_LOCAL_SHIPPING_FEE = DEFAULT_SHIPPING_CONFIG.pinheirosFee
 export const PINHEIROS_FREE_SHIPPING_THRESHOLD =
   DEFAULT_SHIPPING_CONFIG.pinheirosFreeThreshold;
 
-export const CORREIOS_BOX_SPEC_LABEL = "Frete a calcular após finalizar o pedido";
+export const CORREIOS_BOX_SPEC_LABEL = "Caixa 27 × 18 × 9 cm · até 1 kg";
 
 export interface ResolvedShippingConfig extends ShippingConfig {
+  correiosEnabled: boolean;
   esSedexFee: number;
   vitoriaSedex12Fee: number;
   brasilSedexFee: number;
@@ -38,7 +40,7 @@ function normalizeText(name: string): string {
 
 /**
  * Local zone "pinheiros" represents Pinheiros - ES (CEP 29980-000):
- * no Correios; local delivery (quote after order), store pickup, or Balneário.
+ * local delivery (default R$ 5,00) or free scheduled store pickup.
  */
 export function detectDeliveryZone(
   cepDigits: string,
@@ -73,10 +75,24 @@ export function detectDeliveryZone(
 }
 
 export function isSedex12Eligible(
-  _cepDigits: string,
-  _city?: string,
-  _uf?: string
+  cepDigits: string,
+  city?: string,
+  uf?: string
 ): boolean {
+  const cleanDigits = cepDigits.replace(/\D/g, "");
+  const cleanUf = (uf ?? "").trim().toUpperCase();
+  const normCity = city ? normalizeText(city) : "";
+
+  if (normCity === "vitoria" && (!cleanUf || cleanUf === "ES")) {
+    return true;
+  }
+  if (cleanDigits.length === 8) {
+    const num = Number(cleanDigits);
+    // Vitória - ES CEP range (29000-000..29099-999)
+    if (num >= 29000000 && num <= 29099999) {
+      return true;
+    }
+  }
   return false;
 }
 
@@ -89,11 +105,15 @@ export function resolveShippingConfig(
       : fallback;
 
   return {
-    pinheirosFee: pick(override?.pinheirosFee, DEFAULT_SHIPPING_CONFIG.pinheirosFee),
+    pinheirosFee: pick(
+      override?.pinheirosFee,
+      DEFAULT_SHIPPING_CONFIG.pinheirosFee
+    ),
     pinheirosFreeThreshold: pick(
       override?.pinheirosFreeThreshold,
       DEFAULT_SHIPPING_CONFIG.pinheirosFreeThreshold
     ),
+    correiosEnabled: Boolean(override?.correiosEnabled),
     esFee: pick(override?.esFee, DEFAULT_SHIPPING_CONFIG.esFee),
     esSedexFee: pick(
       override?.esSedexFee,
@@ -121,62 +141,60 @@ export function resolveShippingConfig(
 
 export function normalizeServiceForZone(
   zone: DeliveryZone,
-  serviceId?: ShippingServiceId
+  serviceId?: ShippingServiceId,
+  configOverride?: ShippingConfig,
+  sedex12Eligible = false
 ): ShippingServiceId {
   if (zone === "pinheiros") {
-    if (
-      serviceId === "cajazeiras_loja" ||
-      serviceId === "cajazeiras_balneario" ||
-      serviceId === "cajazeiras_entrega"
-    ) {
-      return serviceId;
+    if (serviceId === "cajazeiras_loja") {
+      return "cajazeiras_loja";
     }
     return "cajazeiras_entrega";
   }
 
-  if (serviceId === "feira_evento") {
-    return "feira_evento";
+  const cfg = resolveShippingConfig(configOverride);
+  if (!cfg.correiosEnabled) {
+    return "outra_cidade_envio";
   }
-  return "outra_cidade_envio";
+
+  if (serviceId === "sedex12" && zone === "es" && sedex12Eligible) {
+    return "sedex12";
+  }
+  if (serviceId === "sedex") {
+    return "sedex";
+  }
+  return "pac";
 }
 
 export function getShippingOptionsForLocation(
   location: Pick<DeliveryLocation, "cep" | "city" | "uf" | "zone">,
-  _configOverride?: ShippingConfig
+  configOverride?: ShippingConfig
 ): ShippingServiceOption[] {
+  const cfg = resolveShippingConfig(configOverride);
+
   if (location.zone === "pinheiros") {
+    const feeLabel = cfg.pinheirosFee > 0 ? formatBRL(cfg.pinheirosFee) : "Grátis";
     return [
       {
         id: "cajazeiras_entrega",
-        name: "Entrega em Pinheiros - ES",
-        shortName: "Entrega",
-        fee: 0,
+        name: "Entrega em Pinheiros",
+        shortName: `Entrega (${feeLabel})`,
+        fee: cfg.pinheirosFee,
         requiresAddress: true,
-        quoteAfterOrder: true,
-        estimatedDays: "Frete a calcular após finalizar o pedido",
-        methodLabel: "Entrega em Pinheiros - ES · Frete a calcular",
-        eligibleForFreeThreshold: true,
+        quoteAfterOrder: false,
+        estimatedDays: `Taxa fixa de ${feeLabel} dentro da cidade`,
+        methodLabel: `Entrega em Pinheiros (${feeLabel})`,
+        eligibleForFreeThreshold: false,
       },
       {
         id: "cajazeiras_loja",
-        name: "Retirada na loja (Pinheiros - ES)",
-        shortName: "Retirar na loja",
+        name: "Retirada na loja",
+        shortName: "Retirar na loja (Grátis)",
         fee: 0,
         requiresAddress: false,
         quoteAfterOrder: false,
-        estimatedDays: "Sem frete · Combinar horário no WhatsApp",
-        methodLabel: "Retirada na loja (Pinheiros - ES) · Sem frete",
-        eligibleForFreeThreshold: true,
-      },
-      {
-        id: "cajazeiras_balneario",
-        name: "Compra presencial no Balneário",
-        shortName: "Balneário",
-        fee: 0,
-        requiresAddress: false,
-        quoteAfterOrder: false,
-        estimatedDays: "Sem frete · Entrega presencial no Balneário",
-        methodLabel: "Compra presencial no Balneário · Sem frete",
+        estimatedDays: "Grátis · Com agendamento de horário",
+        methodLabel: "Retirada na loja (Grátis · com agendamento)",
         eligibleForFreeThreshold: true,
       },
     ];
@@ -187,29 +205,87 @@ export function getShippingOptionsForLocation(
       ? `${location.city}${location.uf ? ` - ${location.uf}` : ""}`
       : "sua cidade";
 
+  if (!cfg.correiosEnabled) {
+    return [
+      {
+        id: "outra_cidade_envio",
+        name: `Envio para ${cityLabel}`,
+        shortName: "Frete a combinar",
+        fee: 0,
+        requiresAddress: true,
+        quoteAfterOrder: true,
+        estimatedDays: "Frete a combinar pelo WhatsApp após finalizar o pedido",
+        methodLabel: `Envio p/ ${cityLabel} · Frete a combinar`,
+        eligibleForFreeThreshold: false,
+      },
+    ];
+  }
+
+  if (location.zone === "es") {
+    const options: ShippingServiceOption[] = [
+      {
+        id: "pac",
+        name: "Correios PAC",
+        shortName: "PAC",
+        fee: cfg.esFee,
+        requiresAddress: true,
+        quoteAfterOrder: false,
+        estimatedDays: "Postagem + 6 dias úteis",
+        methodLabel: `Correios PAC · ${cityLabel}`,
+        eligibleForFreeThreshold: false,
+      },
+      {
+        id: "sedex",
+        name: "Correios SEDEX",
+        shortName: "SEDEX",
+        fee: cfg.esSedexFee,
+        requiresAddress: true,
+        quoteAfterOrder: false,
+        estimatedDays: "Postagem + 2 dias úteis",
+        methodLabel: `Correios SEDEX · ${cityLabel}`,
+        eligibleForFreeThreshold: false,
+      },
+    ];
+
+    if (isSedex12Eligible(location.cep, location.city, location.uf)) {
+      options.push({
+        id: "sedex12",
+        name: "Correios SEDEX 12",
+        shortName: "SEDEX 12",
+        fee: cfg.vitoriaSedex12Fee,
+        requiresAddress: true,
+        quoteAfterOrder: false,
+        estimatedDays: "Até 12h do dia útil seguinte",
+        methodLabel: `Correios SEDEX 12 · ${cityLabel}`,
+        eligibleForFreeThreshold: false,
+      });
+    }
+
+    return options;
+  }
+
   return [
     {
-      id: "outra_cidade_envio",
-      name: `Entrega / Envio para ${cityLabel}`,
-      shortName: "Envio (a combinar)",
-      fee: 0,
+      id: "pac",
+      name: "Correios PAC",
+      shortName: "PAC",
+      fee: cfg.brasilFee,
       requiresAddress: true,
-      quoteAfterOrder: true,
-      estimatedDays:
-        "Frete a calcular após o pedido (buscamos a opção mais barata ou alguém que leve)",
-      methodLabel: `Envio p/ ${cityLabel} · Frete a calcular após o pedido`,
+      quoteAfterOrder: false,
+      estimatedDays: "Postagem + 8 dias úteis",
+      methodLabel: `Correios PAC · ${cityLabel}`,
       eligibleForFreeThreshold: false,
     },
     {
-      id: "feira_evento",
-      name: "Compra presencial em feira ou evento",
-      shortName: "Feira / Evento",
-      fee: 0,
-      requiresAddress: false,
+      id: "sedex",
+      name: "Correios SEDEX",
+      shortName: "SEDEX",
+      fee: cfg.brasilSedexFee,
+      requiresAddress: true,
       quoteAfterOrder: false,
-      estimatedDays: "Sem frete · Retirada quando estivermos em feira ou evento",
-      methodLabel: "Compra presencial em feira ou evento · Sem frete",
-      eligibleForFreeThreshold: true,
+      estimatedDays: "Postagem + 4 dias úteis",
+      methodLabel: `Correios SEDEX · ${cityLabel}`,
+      eligibleForFreeThreshold: false,
     },
   ];
 }
@@ -218,29 +294,38 @@ export function getSelectedShippingOption(
   location?: DeliveryLocation | null,
   configOverride?: ShippingConfig
 ): ShippingServiceOption {
+  const cfg = resolveShippingConfig(configOverride);
   if (!location) {
+    const feeLabel = cfg.pinheirosFee > 0 ? formatBRL(cfg.pinheirosFee) : "Grátis";
     return {
       id: "cajazeiras_entrega",
-      name: "Entrega ou retirada",
-      shortName: "A combinar",
-      fee: 0,
+      name: "Entrega em Pinheiros",
+      shortName: `Entrega (${feeLabel})`,
+      fee: cfg.pinheirosFee,
       requiresAddress: true,
-      quoteAfterOrder: true,
-      estimatedDays: "Frete a calcular após finalizar o pedido",
-      methodLabel: "Frete a calcular após finalizar o pedido",
-      eligibleForFreeThreshold: true,
+      quoteAfterOrder: false,
+      estimatedDays: `Taxa fixa de ${feeLabel} dentro da cidade`,
+      methodLabel: `Entrega em Pinheiros (${feeLabel})`,
+      eligibleForFreeThreshold: false,
     };
   }
   const options = getShippingOptionsForLocation(location, configOverride);
-  const normalized = normalizeServiceForZone(location.zone, location.shippingService);
+  const sedex12Ok = isSedex12Eligible(location.cep, location.city, location.uf);
+  const normalized = normalizeServiceForZone(
+    location.zone,
+    location.shippingService,
+    configOverride,
+    sedex12Ok
+  );
   return options.find((o) => o.id === normalized) ?? options[0];
 }
 
 export function isPickupOrInPersonLocation(
-  location?: DeliveryLocation | null
+  location?: DeliveryLocation | null,
+  configOverride?: ShippingConfig
 ): boolean {
   if (!location) return false;
-  const opt = getSelectedShippingOption(location);
+  const opt = getSelectedShippingOption(location, configOverride);
   return !opt.requiresAddress;
 }
 
@@ -250,13 +335,19 @@ export function selectLocationShippingService(
   configOverride?: ShippingConfig
 ): DeliveryLocation {
   const options = getShippingOptionsForLocation(location, configOverride);
-  const normalized = normalizeServiceForZone(location.zone, serviceId);
+  const sedex12Ok = isSedex12Eligible(location.cep, location.city, location.uf);
+  const normalized = normalizeServiceForZone(
+    location.zone,
+    serviceId,
+    configOverride,
+    sedex12Ok
+  );
   const chosen = options.find((o) => o.id === normalized) ?? options[0];
 
   return {
     ...location,
     shippingService: chosen.id,
-    shippingFee: 0,
+    shippingFee: chosen.fee,
     freeShippingThreshold: 0,
     methodLabel: chosen.methodLabel,
     estimatedDays: chosen.estimatedDays,
@@ -278,9 +369,16 @@ export function applyShippingConfigToLocation(
         }
       : location;
 
+  const sedex12Ok = isSedex12Eligible(
+    migratedLocation.cep,
+    migratedLocation.city,
+    migratedLocation.uf
+  );
   const normalized = normalizeServiceForZone(
     migratedLocation.zone,
-    migratedLocation.shippingService
+    migratedLocation.shippingService,
+    configOverride,
+    sedex12Ok
   );
   return selectLocationShippingService(
     migratedLocation,
@@ -301,9 +399,12 @@ export function buildLocationFromZone(
   },
   configOverride?: ShippingConfig
 ): DeliveryLocation {
+  const sedex12Ok = isSedex12Eligible(params.cep, params.city, params.uf);
   const defaultService = normalizeServiceForZone(
     params.zone,
-    params.shippingService
+    params.shippingService,
+    configOverride,
+    sedex12Ok
   );
 
   const base: DeliveryLocation = {
@@ -339,7 +440,7 @@ export function createPinheirosPresetLocation(
   );
 }
 
-// Alias preserved for compatibility
+// Compatibility aliases
 export const createCajazeirasPresetLocation = createPinheirosPresetLocation;
 
 export function createFeiraEventoPresetLocation(
@@ -354,7 +455,7 @@ export function createFeiraEventoPresetLocation(
       city,
       uf,
       zone: "es",
-      shippingService: "feira_evento",
+      shippingService: "outra_cidade_envio",
     },
     configOverride
   );
@@ -392,7 +493,7 @@ export async function lookupCepLocation(
       if (data.erro) {
         return {
           error:
-            "Não encontramos este CEP. Confira os números ou toque em “Estou em Pinheiros - ES”.",
+            "CEP não encontrado. Confira os números ou toque em “Estou em Pinheiros”.",
         };
       }
 
@@ -400,6 +501,7 @@ export async function lookupCepLocation(
       const uf = data.uf?.trim().toUpperCase() || "";
       const neighborhood = data.bairro?.trim() || undefined;
       const zone = detectDeliveryZone(digits, city, uf, neighborhood);
+      const sedex12Ok = isSedex12Eligible(digits, city, uf);
 
       return {
         location: buildLocationFromZone(
@@ -410,7 +512,12 @@ export async function lookupCepLocation(
             neighborhood,
             street: data.logradouro?.trim() || undefined,
             zone,
-            shippingService: normalizeServiceForZone(zone, preferredService),
+            shippingService: normalizeServiceForZone(
+              zone,
+              preferredService,
+              configOverride,
+              sedex12Ok
+            ),
           },
           configOverride
         ),
@@ -421,6 +528,7 @@ export async function lookupCepLocation(
   }
 
   const zone = detectDeliveryZone(digits);
+  const sedex12Ok = isSedex12Eligible(digits);
   return {
     location: buildLocationFromZone(
       {
@@ -433,7 +541,12 @@ export async function lookupCepLocation(
               : "Brasil",
         uf: zone === "pinheiros" || zone === "es" ? "ES" : "",
         zone,
-        shippingService: normalizeServiceForZone(zone, preferredService),
+        shippingService: normalizeServiceForZone(
+          zone,
+          preferredService,
+          configOverride,
+          sedex12Ok
+        ),
       },
       configOverride
     ),
@@ -453,9 +566,6 @@ export function isProductAvailableForLocation(
   location: DeliveryLocation | null
 ): boolean {
   if (!location || location.zone === "pinheiros") {
-    return true;
-  }
-  if (location.shippingService === "feira_evento") {
     return true;
   }
   return !isProductPinheirosOnly(product);

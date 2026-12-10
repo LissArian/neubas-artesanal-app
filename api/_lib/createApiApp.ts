@@ -176,8 +176,9 @@ function sanitizeStoreConfig(body: Record<string, unknown>) {
       return Number.isFinite(n) && n >= 0 && n <= max ? Number(n.toFixed(2)) : fallback;
     };
     out.shippingConfig = {
-      pinheirosFee: num(s.pinheirosFee, 7, 500),
+      pinheirosFee: num(s.pinheirosFee, 5, 500),
       pinheirosFreeThreshold: num(s.pinheirosFreeThreshold, 120, 5000),
+      correiosEnabled: Boolean(s.correiosEnabled),
       esFee: num(s.esFee, 29.8, 500),
       esSedexFee: num(s.esSedexFee, 34, 500),
       vitoriaSedex12Fee: num(s.vitoriaSedex12Fee, 48.1, 500),
@@ -287,6 +288,34 @@ function sanitizeStoreConfig(body: Record<string, unknown>) {
     if (packs.length > 0) {
       out.packagingOptions = packs;
     }
+  }
+
+  if (Array.isArray(body.inPersonEvents)) {
+    const events = body.inPersonEvents
+      .slice(0, 20)
+      .map((item, idx) => {
+        if (!item || typeof item !== "object") return null;
+        const ev = item as Record<string, unknown>;
+        const id = cleanString(ev.id, 60) || `evento-${idx + 1}`;
+        const title = cleanString(ev.title, 100);
+        const city = cleanString(ev.city, 80);
+        const dateLabel = cleanString(ev.dateLabel, 80);
+        if (!SAFE_ID_RE.test(id) || !title || !dateLabel) {
+          return null;
+        }
+        return {
+          id,
+          title,
+          city: city || "Pinheiros - ES",
+          dateLabel,
+          timeLabel: cleanString(ev.timeLabel, 60) || undefined,
+          location: cleanString(ev.location, 140) || undefined,
+          note: cleanString(ev.note, 240) || undefined,
+          active: ev.active !== false,
+        };
+      })
+      .filter(Boolean);
+    out.inPersonEvents = events;
   }
 
   return out;

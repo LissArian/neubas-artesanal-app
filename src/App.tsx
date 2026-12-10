@@ -39,12 +39,14 @@ import {
   LocationOnboardingModal,
 } from "./components/LocationAndTutorial";
 import { MesaBuilder } from "./components/MesaBuilder";
+import { OndeEstamosSection } from "./components/OndeEstamosSection";
 import { OfflineIndicator, PWAInstallButton } from "./components/PWAInstallButton";
 import { ReelsCarousel } from "./components/ReelsCarousel";
 import { formatBRL, STORAGE_KEYS } from "./config/neubasConfig";
 import {
   BASKET_TIERS,
   CLUB_PLANS,
+  DEFAULT_IN_PERSON_EVENTS,
   DEFAULT_PACKAGING_OPTIONS,
 } from "./data/storeDefaults";
 import { onAuthStateChanged, type User as FirebaseUser } from "firebase/auth";
@@ -178,6 +180,14 @@ export default function App() {
   const activeShippingConfig = useMemo(
     () => resolveShippingConfig(brand.shippingConfig),
     [brand.shippingConfig]
+  );
+
+  const activeInPersonEvents = useMemo(
+    () =>
+      Array.isArray(brand.inPersonEvents)
+        ? brand.inPersonEvents
+        : DEFAULT_IN_PERSON_EVENTS,
+    [brand.inPersonEvents]
   );
 
   const christmasEnabled = brand.christmasTheme !== false;
@@ -474,15 +484,22 @@ export default function App() {
     } catch {
       // ignore storage errors
     }
-    showToast(
-      loc.zone === "pinheiros"
-        ? `${loc.methodLabel} · Todos os produtos liberados!`
-        : loc.shippingService === "feira_evento"
-          ? "Compra presencial em feira ou evento selecionada (sem frete)!"
-          : `${loc.city}${
-              loc.uf ? ` - ${loc.uf}` : ""
-            } selecionada! Frete a combinar após o pedido.`
-    );
+    if (loc.zone !== "pinheiros") {
+      setBasket((prev) => {
+        const cleaned: Record<string, number> = {};
+        let changed = false;
+        Object.entries(prev.items).forEach(([id, qty]) => {
+          const prod = productMap.get(id);
+          if (prod && isProductAvailableForLocation(prod, loc)) {
+            cleaned[id] = qty;
+          } else {
+            changed = true;
+          }
+        });
+        return changed ? { ...prev, items: cleaned } : prev;
+      });
+    }
+    showToast(loc.methodLabel);
   };
 
   const handleCloseLocationModal = () => {
@@ -518,9 +535,12 @@ export default function App() {
   const seasonalProducts = useMemo(
     () =>
       products.filter(
-        (p) => p.visible && p.availability === "encomenda"
+        (p) =>
+          p.visible &&
+          p.availability === "encomenda" &&
+          isProductAvailableForLocation(p, effectiveDeliveryLocation)
       ),
-    [products]
+    [products, effectiveDeliveryLocation]
   );
 
   const lowestClubPrice = useMemo(() => {
@@ -1298,22 +1318,11 @@ export default function App() {
                         : ""}
                     </strong>{" "}
                     <span className="text-[#1E5631] font-medium">
-                      (
-                      {effectiveDeliveryLocation.shippingService ===
-                      "cajazeiras_loja"
-                        ? "Retirada na loja · Sem frete"
-                        : effectiveDeliveryLocation.shippingService ===
-                            "cajazeiras_balneario"
-                          ? "Presencial no Balneário · Sem frete"
-                          : effectiveDeliveryLocation.shippingService ===
-                              "feira_evento"
-                            ? "Feira / Evento presencial · Sem frete"
-                            : "Frete a calcular após o pedido"}
-                      )
+                      ({effectiveDeliveryLocation.methodLabel})
                     </span>
                   </>
                 ) : (
-                  <strong>Escolha entrega, loja, Balneário ou feira</strong>
+                  <strong>Onde você está? (Pinheiros ou CEP)</strong>
                 )}
               </span>
               <span className="underline font-bold text-[#B81D38] ml-1 whitespace-nowrap">
@@ -1321,14 +1330,40 @@ export default function App() {
               </span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => setTutorialOpen(true)}
-              className="min-h-[38px] px-3 rounded-lg bg-white border border-[#E7DCD6] text-xs font-bold text-[#432724] hover:border-[#B81D38] inline-flex items-center gap-1.5 whitespace-nowrap active-press"
-            >
-              <HelpCircle className="w-4 h-4 text-[#1E5631]" />
-              <span>Como comprar?</span>
-            </button>
+            <div className="flex items-center gap-2">
+              {activeInPersonEvents.some((ev) => ev.active) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (activeTab !== "destaques") {
+                      switchTab("destaques");
+                      window.setTimeout(() => {
+                        document
+                          .getElementById("onde-vamos-estar")
+                          ?.scrollIntoView({ behavior: "smooth", block: "start" });
+                      }, 120);
+                    } else {
+                      document
+                        .getElementById("onde-vamos-estar")
+                        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+                    }
+                  }}
+                  className="min-h-[38px] px-3 rounded-lg bg-[#F2F8F4] border border-[#1E5631]/25 text-xs font-bold text-[#1E5631] hover:border-[#1E5631] inline-flex items-center gap-1.5 whitespace-nowrap active-press"
+                >
+                  <CalendarClock className="w-4 h-4 shrink-0" />
+                  <span>Onde vamos estar</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setTutorialOpen(true)}
+                className="min-h-[38px] px-3 rounded-lg bg-white border border-[#E7DCD6] text-xs font-bold text-[#432724] hover:border-[#B81D38] inline-flex items-center gap-1.5 whitespace-nowrap active-press"
+              >
+                <HelpCircle className="w-4 h-4 text-[#1E5631]" />
+                <span>Como comprar?</span>
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1448,6 +1483,9 @@ export default function App() {
                 <ArrowRight className="w-5 h-5 shrink-0" />
               </button>
             </div>
+
+            {/* Dedicated In-Person Schedule Section: Onde Vamos Estar */}
+            <OndeEstamosSection events={activeInPersonEvents} />
 
             {/* Seasonal / Made-to-Order Showcase Section */}
             {seasonalProducts.length > 0 && (

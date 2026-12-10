@@ -106,9 +106,26 @@ export function MesaBuilder({
     window.matchMedia("(pointer: fine)").matches;
 
   const visibleProducts = useMemo(
-    () => products.filter((p) => p.visible),
-    [products]
+    () =>
+      products.filter(
+        (p) => p.visible && isProductAvailableForLocation(p, deliveryLocation)
+      ),
+    [products, deliveryLocation]
   );
+
+  const availableCategories = useMemo(() => {
+    const present = new Set(visibleProducts.map((p) => p.category));
+    return CATEGORIES.filter((cat) => cat === "Todos" || present.has(cat));
+  }, [visibleProducts]);
+
+  useEffect(() => {
+    if (
+      activeCategory !== "Todos" &&
+      !availableCategories.includes(activeCategory)
+    ) {
+      setActiveCategory("Todos");
+    }
+  }, [activeCategory, availableCategories]);
 
   const filteredProducts = useMemo(() => {
     return visibleProducts.filter((p) => {
@@ -197,12 +214,8 @@ export function MesaBuilder({
       ?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
-  const showPinheirosLocalBanner =
-    deliveryLocation &&
-    deliveryLocation.zone !== "pinheiros" &&
-    (activeCategory === "Saladas de fruta" ||
-      activeCategory === "Direto da Fazenda" ||
-      activeCategory === "Patisserie");
+  const isPinheirosOrUnset =
+    !deliveryLocation || deliveryLocation.zone === "pinheiros";
 
   return (
     <div className="pb-6 space-y-5">
@@ -411,7 +424,7 @@ export function MesaBuilder({
               data-horizontal-scroll="true"
               className="flex gap-2 overflow-x-auto pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 sm:flex-wrap no-scrollbar swipe-scroll-x"
             >
-              {CATEGORIES.map((cat) => {
+              {availableCategories.map((cat) => {
                 const active = activeCategory === cat;
                 const displayLabel =
                   cat === "Todos"
@@ -438,9 +451,14 @@ export function MesaBuilder({
             <div className="rounded-xl bg-[#FDFBF8] border border-[#E7DCD6] px-3.5 py-2.5 text-xs text-[#432724]/80 leading-relaxed">
               <strong className="text-[#432724]">Como são vendidos:</strong>{" "}
               Cookies, biscoitos, brownies e doces vêm em{" "}
-              <strong>pacotinhos, potes ou bolos inteiros</strong> (sempre mais de uma porção por embalagem). Apenas o{" "}
-              <strong>leite de vaca fresco</strong> e as{" "}
-              <strong>saladas de fruta</strong> são unitários.
+              <strong>pacotinhos, potes ou bolos inteiros</strong> (sempre mais de uma porção por embalagem).
+              {isPinheirosOrUnset && (
+                <>
+                  {" "}
+                  Apenas o <strong>leite de vaca fresco</strong> e as{" "}
+                  <strong>saladas de fruta</strong> são unitários.
+                </>
+              )}
             </div>
           </section>
 
@@ -477,29 +495,7 @@ export function MesaBuilder({
             </section>
           )}
 
-          {/* Local/Fair-only info banner when viewing fresh/cold items for out-of-town shipping */}
-          {showPinheirosLocalBanner &&
-            deliveryLocation &&
-            deliveryLocation.shippingService !== "feira_evento" && (
-              <div className="rounded-2xl border border-[#B81D38]/35 bg-[#FFF9F9] p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-sm text-[#432724]">
-                <div className="flex items-start gap-2.5">
-                  <MapPin className="w-5 h-5 text-[#B81D38] shrink-0 mt-0.5" />
-                  <p>
-                    Itens frescos e gelados (saladas de fruta, sobremesas de colher e leite da fazenda) ficam disponíveis para{" "}
-                    <strong>Pinheiros - ES</strong> (entrega, loja ou Balneário) ou{" "}
-                    <strong>compra presencial em feiras e eventos</strong>. Para envio em{" "}
-                    <strong>{deliveryLocation.city}</strong>, você pode pedir todos os nossos Biscoitos, Cookies, Bolos, Geleias, Doces de Tacho e Linha Fitness com frete a calcular após o pedido!
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={onOpenLocationModal}
-                  className="min-h-[42px] px-3.5 rounded-xl bg-white border border-[#E7DCD6] text-xs font-bold whitespace-nowrap shrink-0"
-                >
-                  Trocar local / feira
-                </button>
-              </div>
-            )}
+
 
           {/* Sweets Selection Grid */}
           <section aria-label="Sabores disponíveis no cardápio">
