@@ -638,6 +638,53 @@ export async function updateAdminOrderStatus(
   }
 }
 
+export interface TrackedOrderStatus {
+  code: string;
+  customerFirstName: string;
+  orderStatus: OrderStatus;
+  cancelReason?: string;
+  scheduledDate?: string;
+  scheduledWindow?: string;
+  deliveryMethod?: string;
+  total: number;
+  itemsCount: number;
+  createdAt: string;
+  statusUpdatedAt?: string;
+}
+
+export async function trackOrderByCode(
+  code: string
+): Promise<{ ok: boolean; tracking?: TrackedOrderStatus; error?: string }> {
+  const clean = code.trim().toUpperCase();
+  if (!clean) {
+    return { ok: false, error: "Informe o código do pedido (ex.: NB12345)." };
+  }
+
+  try {
+    const res = await fetch(
+      `/api/orders/${encodeURIComponent(clean)}/track`,
+      { method: "GET" }
+    );
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      tracking?: TrackedOrderStatus;
+      error?: string;
+    };
+    if (!res.ok || !data.ok || !data.tracking) {
+      return {
+        ok: false,
+        error: data.error || "Pedido não encontrado.",
+      };
+    }
+    return { ok: true, tracking: data.tracking };
+  } catch {
+    return {
+      ok: false,
+      error: "Não foi possível consultar o rastreio agora.",
+    };
+  }
+}
+
 export async function fetchMyNeonProfile(): Promise<CustomerProfile | null> {
   const idToken = await getFirebaseIdToken();
   if (!idToken) return null;

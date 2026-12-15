@@ -18,6 +18,7 @@ import {
   getSelectedShippingOption,
   getShippingOptionsForLocation,
   lookupCepLocation,
+  MIN_ORDER_FOR_DELIVERY,
   resolveShippingConfig,
   selectLocationShippingService,
 } from "../utils/shippingZones";
@@ -149,7 +150,7 @@ export function LocationOnboardingModal({
                 Estou em Pinheiros
               </div>
               <p className="text-xs sm:text-sm text-white/90 leading-snug mt-0.5">
-                Entrega {pinheirosFeeText} ou retirada grátis na loja (com agendamento)
+                Retirada grátis na loja ou entrega {pinheirosFeeText} (a partir de {formatBRL(MIN_ORDER_FOR_DELIVERY)})
               </p>
             </div>
             <ArrowRight className="w-5 h-5 shrink-0" />

@@ -100,8 +100,51 @@ export interface InPersonEvent {
   dateLabel: string;
   timeLabel?: string;
   location?: string;
+  address?: string;
+  lat?: number;
+  lng?: number;
+  placeId?: string;
+  giveawayNote?: string;
   note?: string;
   active: boolean;
+}
+
+export type BenefitIconKey =
+  | "ingredientes"
+  | "recheio"
+  | "artesanal"
+  | "entrega";
+
+export interface HomeBenefitItem {
+  id: string;
+  icon: BenefitIconKey;
+  title: string;
+  text: string;
+}
+
+export interface HomeShowcaseSectionConfig {
+  enabled: boolean;
+  kicker: string;
+  title: string;
+  subtitle: string;
+  productIds: string[];
+  cardNotes?: Record<string, string>;
+}
+
+export interface HomeSeasonalSectionConfig extends HomeShowcaseSectionConfig {
+  defaultCardLabel: string;
+}
+
+export interface HomeBenefitsConfig {
+  enabled: boolean;
+  heading: string;
+  items: HomeBenefitItem[];
+}
+
+export interface HomeShowcaseConfig {
+  favorites: HomeShowcaseSectionConfig;
+  seasonal: HomeSeasonalSectionConfig;
+  benefits: HomeBenefitsConfig;
 }
 
 export interface BrandSettings {
@@ -115,6 +158,7 @@ export interface BrandSettings {
   basketTiers?: BasketTier[];
   packagingOptions?: PackagingOption[];
   inPersonEvents?: InPersonEvent[];
+  homeShowcase?: HomeShowcaseConfig;
 }
 
 export type DeliveryZone = "pinheiros" | "es" | "brasil";
@@ -214,10 +258,13 @@ export type PaymentMethod =
 
 export interface CheckoutFormData extends CustomerProfile {
   payment: PaymentMethod;
+  scheduledDate?: string;
+  scheduledWindow?: string;
 }
 
 export type OrderStatus =
   | "novo"
+  | "agendado"
   | "em_preparo"
   | "saiu_entrega"
   | "entregue"
@@ -234,6 +281,8 @@ export interface OrderRecord {
   total: number;
   deliveryZone?: DeliveryZone;
   deliveryMethod?: string;
+  scheduledDate?: string;
+  scheduledWindow?: string;
   paymentUrl?: string;
   paymentStatus?: string;
   orderStatus?: OrderStatus;

@@ -1,12 +1,15 @@
 import {
+  Calendar,
   CheckCircle2,
+  Clock,
   CreditCard,
   ExternalLink,
   MapPin,
   MessageCircle,
+  PackageCheck,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   buildWhatsAppUrl,
   formatBRL,
@@ -24,12 +27,24 @@ import type {
   ShippingConfig,
 } from "../types/neubas";
 import {
+  DECEMBER_LUNCH_MIN_ORDER,
+  DELIVERY_ETA_LABEL,
+  formatDateYmdPtBr,
+  getAvailableTimeWindows,
+  getQuickScheduleDates,
+  getTodayYmd,
+  isBeforeChristmasDeadline,
+  isChristmasTargetDate,
+  isFutureScheduledDate,
+} from "../utils/deliverySchedule";
+import {
   createCajazeirasPresetLocation,
   createFeiraEventoPresetLocation,
   formatCepInput,
   getSelectedShippingOption,
   getShippingOptionsForLocation,
   lookupCepLocation,
+  MIN_ORDER_FOR_DELIVERY,
   selectLocationShippingService,
 } from "../utils/shippingZones";
 import { calculateBagTotals } from "./BagDrawer";
@@ -83,6 +98,12 @@ function buildOrderWhatsAppSummary(
       }`
     : `*Agendamento da retirada:* ${form.address}`;
 
+  const scheduledLabel = form.scheduledDate
+    ? `${formatDateYmdPtBr(form.scheduledDate)}${
+        form.scheduledWindow ? ` · ${form.scheduledWindow}` : ""
+      }`
+    : "";
+
   const lines: string[] = [
     `Olá Neubas! Fiz o pedido *${code}* pelo app:`,
     "",
@@ -91,6 +112,7 @@ function buildOrderWhatsAppSummary(
     `*E-mail:* ${form.email}`,
     addressLine,
     `*Recebimento:* ${deliveryMethod}`,
+    ...(scheduledLabel ? [`*Data e horário escolhidos:* ${scheduledLabel}`] : []),
     `*Pagamento:* ${form.payment}`,
     "",
     "*Itens do pedido:*",
@@ -138,6 +160,10 @@ export function CheckoutModal({
   onClose,
   onOrderCompleted,
 }: CheckoutModalProps) {
+  const minDateYmd = useMemo(() => getTodayYmd(), []);
+  const quickDates = useMemo(() => getQuickScheduleDates(), []);
+  const showChristmasDeadline = useMemo(() => isBeforeChristmasDeadline(), []);
+
   const [form, setForm] = useState<CheckoutFormData>({
     name: savedCustomer?.name ?? "",
     email: savedCustomer?.email ?? "",
@@ -146,6 +172,8 @@ export function CheckoutModal({
     number: savedCustomer?.number ?? "",
     address: savedCustomer?.address ?? "",
     payment: "InfinitePay (Pix ou Cartão online)",
+    scheduledDate: minDateYmd,
+    scheduledWindow: "",
   });
   const [eventNote, setEventNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -197,27 +225,56 @@ export function CheckoutModal({
     }
   }, [isOpen, savedCustomer, deliveryLocation, completedOrder]);
 
-  if (!isOpen) return null;
-
   const activeLocation =
     deliveryLocation ??
-    createCajazeirasPresetLocation("cajazeiras_entrega", shippingConfig);
+    createCajazeirasPresetLocation("cajazeiras_loja", shippingConfig);
 
   const {
     subtotal,
     shipping,
     total,
+    hasClub,
     shippingQuotePending,
+    missingForDelivery,
     requiresAddress,
     shippingDisplayLabel,
     shippingMethodLabel,
   } = calculateBagTotals(items, 0, activeLocation, shippingConfig);
 
+  const deliveryAllowed = hasClub || subtotal >= MIN_ORDER_FOR_DELIVERY;
+
+  const availableTimeWindows = useMemo(
+    () =>
+      getAvailableTimeWindows({
+        dateYmd: form.scheduledDate || minDateYmd,
+        isPickup: !requiresAddress,
+        subtotal,
+      }),
+    [form.scheduledDate, minDateYmd, requiresAddress, subtotal]
+  );
+
+  useEffect(() => {
+    const firstEnabled = availableTimeWindows.find((w) => !w.disabled);
+    if (!firstEnabled) return;
+    const currentValid = availableTimeWindows.some(
+      (w) => !w.disabled && w.label === form.scheduledWindow
+    );
+    if (!currentValid) {
+      setForm((prev) => ({ ...prev, scheduledWindow: firstEnabled.label }));
+    }
+  }, [availableTimeWindows, form.scheduledWindow]);
+
+  if (!isOpen) return null;
+
   const deliveryOptions = getShippingOptionsForLocation(
     activeLocation,
     shippingConfig
   );
-  const selectedOption = getSelectedShippingOption(activeLocation, shippingConfig);
+  const rawSelectedOption = getSelectedShippingOption(activeLocation, shippingConfig);
+  const selectedOption =
+    !deliveryAllowed && rawSelectedOption.id === "cajazeiras_entrega"
+      ? deliveryOptions.find((o) => o.id === "cajazeiras_loja") ?? rawSelectedOption
+      : rawSelectedOption;
 
   const handleCepChange = async (raw: string) => {
     const formatted = formatCepInput(raw);
@@ -267,6 +324,12 @@ export function CheckoutModal({
       return;
     }
 
+    const chosenDate = (form.scheduledDate || "").trim();
+    if (!chosenDate || chosenDate < minDateYmd) {
+      setErrorMsg("Escolha uma data válida a partir de hoje.");
+      return;
+    }
+
     setSubmitting(true);
     const code = generateOrderCode();
     const createdAt = new Date().toISOString();
@@ -302,6 +365,15 @@ export function CheckoutModal({
           address: savedCustomer?.address || form.address.trim(),
         };
 
+    const scheduledDate = (form.scheduledDate || minDateYmd).trim();
+    const firstEnabledWindow =
+      availableTimeWindows.find((w) => !w.disabled)?.label ||
+      "À noite (após as 18h)";
+    const scheduledWindow = (form.scheduledWindow || firstEnabledWindow).trim();
+    const initialOrderStatus = isFutureScheduledDate(scheduledDate)
+      ? "agendado"
+      : "novo";
+
     const initialOrder: OrderRecord = {
       code,
       createdAt,
@@ -313,9 +385,17 @@ export function CheckoutModal({
       total,
       deliveryZone: activeLocation.zone,
       deliveryMethod: shippingMethodLabel,
+      scheduledDate,
+      scheduledWindow,
+      orderStatus: initialOrderStatus,
       whatsappSummary: buildOrderWhatsAppSummary(
         code,
-        { ...orderCustomer, payment: form.payment },
+        {
+          ...orderCustomer,
+          payment: form.payment,
+          scheduledDate,
+          scheduledWindow,
+        },
         items,
         subtotal,
         total,
@@ -361,7 +441,12 @@ export function CheckoutModal({
       paymentStatus: paymentUrl ? "awaiting_payment" : "pending",
       whatsappSummary: buildOrderWhatsAppSummary(
         code,
-        { ...orderCustomer, payment: form.payment },
+        {
+          ...orderCustomer,
+          payment: form.payment,
+          scheduledDate,
+          scheduledWindow,
+        },
         items,
         subtotal,
         total,
@@ -510,6 +595,17 @@ export function CheckoutModal({
                     {completedOrder.deliveryMethod}
                   </p>
                 )}
+                {completedOrder.scheduledDate && (
+                  <p className="text-xs font-bold text-[#432724] inline-flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5 text-[#B81D38] shrink-0" />
+                    <span>
+                      {formatDateYmdPtBr(completedOrder.scheduledDate)}
+                      {completedOrder.scheduledWindow
+                        ? ` · ${completedOrder.scheduledWindow}`
+                        : ""}
+                    </span>
+                  </p>
+                )}
                 {completedOrder.items.map((item) => (
                   <div
                     key={item.id}
@@ -528,6 +624,22 @@ export function CheckoutModal({
                   <span className="font-display font-extrabold text-base text-[#B81D38] tabular-nums">
                     {formatBRL(completedOrder.total)}
                   </span>
+                </div>
+              </div>
+
+              {/* In-App Order Tracking Guidance (Calendar stays admin-only) */}
+              <div className="rounded-xl border border-[#1E5631]/25 bg-[#F2F8F4] px-3.5 py-3 text-xs text-[#432724] flex items-start gap-2.5">
+                <PackageCheck className="w-4 h-4 text-[#1E5631] shrink-0 mt-0.5" />
+                <div className="space-y-0.5">
+                  <p className="font-bold text-[#1E5631]">
+                    {completedOrder.orderStatus === "agendado"
+                      ? "Pedido agendado com sucesso!"
+                      : "Acompanhe o preparo pelo app"}
+                  </p>
+                  <p className="text-[#432724]/80 leading-relaxed">
+                    Use o código <strong>{completedOrder.code}</strong> na aba{" "}
+                    <strong>Conta</strong> para acompanhar cada etapa (Agendado, Em preparo, Saiu para entrega em {DELIVERY_ETA_LABEL} e Entregue).
+                  </p>
                 </div>
               </div>
 
@@ -630,7 +742,7 @@ export function CheckoutModal({
                         onClick={() =>
                           onLocationDetected(
                             createCajazeirasPresetLocation(
-                              "cajazeiras_entrega",
+                              "cajazeiras_loja",
                               shippingConfig
                             )
                           )
@@ -674,45 +786,63 @@ export function CheckoutModal({
 
                   <div className="grid grid-cols-1 gap-2">
                     {deliveryOptions.map((opt) => {
-                      const active = selectedOption.id === opt.id;
-                      const rightPrice = opt.quoteAfterOrder
-                        ? "A combinar"
-                        : opt.fee === 0
-                          ? "Grátis"
-                          : formatBRL(opt.fee);
+                      const isMinLocked =
+                        opt.id === "cajazeiras_entrega" && !deliveryAllowed;
+                      const active = !isMinLocked && selectedOption.id === opt.id;
+                      const rightPrice = isMinLocked
+                        ? `Mín. ${formatBRL(MIN_ORDER_FOR_DELIVERY)}`
+                        : opt.quoteAfterOrder
+                          ? "A combinar"
+                          : opt.fee === 0
+                            ? "Grátis"
+                            : formatBRL(opt.fee);
                       return (
                         <button
                           key={opt.id}
                           type="button"
-                          onClick={() =>
+                          disabled={isMinLocked}
+                          onClick={() => {
+                            if (isMinLocked) return;
                             onLocationDetected(
                               selectLocationShippingService(
                                 activeLocation,
                                 opt.id,
                                 shippingConfig
                               )
-                            )
-                          }
+                            );
+                          }}
                           aria-pressed={active}
                           className={`min-h-[52px] px-3.5 py-2.5 rounded-xl border-2 text-left flex items-center justify-between gap-2 transition-colors ${
-                            active
-                              ? "border-[#1E5631] bg-[#1E5631] text-white shadow-neubas-sm"
-                              : "border-[#E7DCD6] bg-white text-[#432724] hover:bg-[#FDFBF8]"
+                            isMinLocked
+                              ? "border-[#E7DCD6] bg-[#F7F3F1] text-[#432724]/50 cursor-not-allowed"
+                              : active
+                                ? "border-[#1E5631] bg-[#1E5631] text-white shadow-neubas-sm"
+                                : "border-[#E7DCD6] bg-white text-[#432724] hover:bg-[#FDFBF8]"
                           }`}
                         >
                           <div className="min-w-0">
                             <div className="text-sm font-extrabold">{opt.name}</div>
                             <div
                               className={`text-xs ${
-                                active ? "text-white/90" : "text-[#432724]/75"
+                                isMinLocked
+                                  ? "text-[#B81D38]/80 font-medium"
+                                  : active
+                                    ? "text-white/90"
+                                    : "text-[#432724]/75"
                               }`}
                             >
-                              {opt.estimatedDays}
+                              {isMinLocked
+                                ? `Liberada apenas para pedidos a partir de ${formatBRL(MIN_ORDER_FOR_DELIVERY)} (faltam ${formatBRL(missingForDelivery)})`
+                                : opt.estimatedDays}
                             </div>
                           </div>
                           <span
                             className={`font-display font-extrabold text-xs sm:text-sm shrink-0 whitespace-nowrap tabular-nums ${
-                              active ? "text-white" : "text-[#1E5631]"
+                              isMinLocked
+                                ? "text-[#9A6B16]"
+                                : active
+                                  ? "text-white"
+                                  : "text-[#1E5631]"
                             }`}
                           >
                             {rightPrice}
@@ -720,6 +850,153 @@ export function CheckoutModal({
                         </button>
                       );
                     })}
+                  </div>
+                </div>
+
+                {/* Delivery / Pickup Date & Time Window Scheduling */}
+                <div className="space-y-3 rounded-2xl border border-[#C89B3C]/45 bg-[#FDFBF8] p-3.5">
+                  <div className="space-y-1">
+                    <p className="text-sm font-extrabold text-[#432724] inline-flex items-center gap-1.5">
+                      <Calendar className="w-4 h-4 text-[#B81D38] shrink-0" />
+                      <span>Quando você quer receber ou retirar?</span>
+                    </p>
+                    <p className="text-xs text-[#432724]/80 leading-relaxed">
+                      <strong>Retirada na loja é grátis</strong> (Seg–Sex à noite após 18h; Sábado após 13h30; Domingo o dia todo).{" "}
+                      <strong>Entrega em Pinheiros: R$ 5</strong> liberada apenas para pedidos a partir de{" "}
+                      <strong>{formatBRL(MIN_ORDER_FOR_DELIVERY)}</strong> (prazo de{" "}
+                      <strong>{DELIVERY_ETA_LABEL}</strong>).{" "}
+                      Especial de dezembro: retirada no almoço também a partir de{" "}
+                      <strong>{formatBRL(DECEMBER_LUNCH_MIN_ORDER)}</strong>.
+                      {showChristmasDeadline && (
+                        <>
+                          {" "}
+                          <strong className="text-[#B81D38]">
+                            Encomendas de Natal (24 e 25/12) aceitas até 23/12.
+                          </strong>
+                        </>
+                      )}
+                    </p>
+                  </div>
+
+                  {/* Quick Date Presets */}
+                  <div className="grid grid-cols-2 gap-2">
+                    {quickDates.map((preset) => {
+                      const active = form.scheduledDate === preset.ymd;
+                      return (
+                        <button
+                          key={preset.ymd}
+                          type="button"
+                          onClick={() =>
+                            setForm((prev) => ({
+                              ...prev,
+                              scheduledDate: preset.ymd,
+                            }))
+                          }
+                          aria-pressed={active}
+                          className={`min-h-[46px] px-3 py-2 rounded-xl border-2 text-left transition-colors ${
+                            active
+                              ? preset.isChristmas
+                                ? "border-[#B81D38] bg-[#B81D38] text-white shadow-neubas-sm"
+                                : "border-[#1E5631] bg-[#1E5631] text-white shadow-neubas-sm"
+                              : "border-[#E7DCD6] bg-white text-[#432724] hover:border-[#B81D38]/50"
+                          }`}
+                        >
+                          <div className="text-xs font-extrabold leading-tight">
+                            {preset.label}
+                          </div>
+                          <div
+                            className={`text-[11px] tabular-nums ${
+                              active ? "text-white/90" : "text-[#432724]/70"
+                            }`}
+                          >
+                            {preset.sublabel}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Custom Date Picker (supports future scheduled dates like Feb 25) */}
+                  <div>
+                    <label
+                      htmlFor="neubas-scheduled-date"
+                      className="block text-xs font-bold text-[#432724] mb-1"
+                    >
+                      Ou agende para outra data futura
+                    </label>
+                    <input
+                      id="neubas-scheduled-date"
+                      type="date"
+                      required
+                      min={minDateYmd}
+                      value={form.scheduledDate || minDateYmd}
+                      onChange={(e) =>
+                        setForm((prev) => ({
+                          ...prev,
+                          scheduledDate: e.target.value,
+                        }))
+                      }
+                      className="w-full min-h-[46px] rounded-xl border border-[#D8C9C1] bg-white px-3.5 text-sm font-bold text-[#432724] tabular-nums"
+                    />
+                    {isChristmasTargetDate(form.scheduledDate) ? (
+                      <p className="text-[11px] font-bold text-[#B81D38] mt-1">
+                        Data especial de Natal — garanta seu pedido com pagamento antecipado até 23/12.
+                      </p>
+                    ) : isFutureScheduledDate(form.scheduledDate) ? (
+                      <p className="text-[11px] font-bold text-[#1E5631] mt-1">
+                        Pedido agendado para {formatDateYmdPtBr(form.scheduledDate)} — o pagamento antecipado reserva sua data.
+                      </p>
+                    ) : null}
+                  </div>
+
+                  {/* Dynamic Time Windows matching Day of Week + December R$50 rule */}
+                  <div className="space-y-1.5">
+                    <span className="block text-xs font-bold text-[#432724] inline-flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-[#1E5631]" />
+                      <span>Horário disponível para o dia escolhido</span>
+                    </span>
+                    <div className="grid grid-cols-1 gap-1.5">
+                      {availableTimeWindows.map((win) => {
+                        const active = !win.disabled && form.scheduledWindow === win.label;
+                        return (
+                          <button
+                            key={win.id}
+                            type="button"
+                            disabled={win.disabled}
+                            onClick={() => {
+                              if (win.disabled) return;
+                              setForm((prev) => ({
+                                ...prev,
+                                scheduledWindow: win.label,
+                              }));
+                            }}
+                            aria-pressed={active}
+                            className={`min-h-[44px] px-3 py-2 rounded-xl border text-left transition-colors ${
+                              win.disabled
+                                ? "border-[#E7DCD6] bg-[#F7F3F1] text-[#432724]/50 cursor-not-allowed"
+                                : active
+                                  ? "border-[#1E5631] bg-[#F2F8F4] text-[#1E5631]"
+                                  : "border-[#E7DCD6] bg-white text-[#432724] hover:bg-[#FDFBF8]"
+                            }`}
+                          >
+                            <div className="text-xs font-bold">{win.label}</div>
+                            {win.helper && (
+                              <div
+                                className={`text-[11px] mt-0.5 ${
+                                  win.disabled
+                                    ? "text-[#B81D38]/80"
+                                    : active
+                                      ? "text-[#1E5631]/85"
+                                      : "text-[#432724]/65"
+                                }`}
+                              >
+                                {win.helper}
+                              </div>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
 
@@ -781,13 +1058,13 @@ export function CheckoutModal({
                 ) : (
                   <div className="rounded-xl border border-[#1E5631]/25 bg-[#F2F8F4] p-3.5 space-y-2">
                     <label className="block text-xs font-bold text-[#1E5631]">
-                      Retirada grátis na loja (com agendamento) — qual dia e horário prefere retirar?
+                      Observação para a retirada grátis na loja (opcional)
                     </label>
                     <input
                       type="text"
                       value={eventNote}
                       onChange={(e) => setEventNote(e.target.value)}
-                      placeholder="Ex.: Amanhã às 15h (ou combinamos no WhatsApp)"
+                      placeholder="Ex.: Quem vai retirar ou recado rápido"
                       className="w-full min-h-[46px] rounded-xl border border-[#D8C9C1] bg-white px-3.5 text-sm"
                     />
                   </div>

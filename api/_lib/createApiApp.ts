@@ -67,6 +67,7 @@ const SAFE_ID_RE = /^[a-zA-Z0-9_-]{2,80}$/;
 const INFINITEPAY_HANDLE_RE = /^[a-zA-Z0-9._-]{2,45}$/;
 const VALID_ORDER_STATUSES = new Set([
   "novo",
+  "agendado",
   "em_preparo",
   "saiu_entrega",
   "entregue",
@@ -88,6 +89,8 @@ interface OrderDbRow {
   total: string | number;
   delivery_zone: string | null;
   delivery_method: string | null;
+  scheduled_date?: string | null;
+  scheduled_window?: string | null;
   payment_status: string | null;
   payment_url: string | null;
   order_status: string | null;
@@ -121,6 +124,8 @@ function mapOrderDbRow(r: OrderDbRow) {
     total: Number(r.total),
     deliveryZone: r.delivery_zone || undefined,
     deliveryMethod: r.delivery_method || undefined,
+    scheduledDate: r.scheduled_date || undefined,
+    scheduledWindow: r.scheduled_window || undefined,
     paymentStatus: r.payment_status || undefined,
     paymentUrl: r.payment_url || undefined,
     orderStatus,
@@ -303,6 +308,15 @@ function sanitizeStoreConfig(body: Record<string, unknown>) {
         if (!SAFE_ID_RE.test(id) || !title || !dateLabel) {
           return null;
         }
+        const rawLat = ev.lat !== undefined && ev.lat !== null && ev.lat !== "" ? Number(ev.lat) : NaN;
+        const rawLng = ev.lng !== undefined && ev.lng !== null && ev.lng !== "" ? Number(ev.lng) : NaN;
+        const hasCoords =
+          Number.isFinite(rawLat) &&
+          Number.isFinite(rawLng) &&
+          rawLat >= -90 &&
+          rawLat <= 90 &&
+          rawLng >= -180 &&
+          rawLng <= 180;
         return {
           id,
           title,
@@ -310,12 +324,111 @@ function sanitizeStoreConfig(body: Record<string, unknown>) {
           dateLabel,
           timeLabel: cleanString(ev.timeLabel, 60) || undefined,
           location: cleanString(ev.location, 140) || undefined,
+          address: cleanString(ev.address, 220) || undefined,
+          lat: hasCoords ? Number(rawLat.toFixed(6)) : undefined,
+          lng: hasCoords ? Number(rawLng.toFixed(6)) : undefined,
+          placeId: cleanString(ev.placeId, 160) || undefined,
+          giveawayNote: cleanString(ev.giveawayNote, 200) || undefined,
           note: cleanString(ev.note, 240) || undefined,
           active: ev.active !== false,
         };
       })
       .filter(Boolean);
     out.inPersonEvents = events;
+  }
+
+  if (body.homeShowcase && typeof body.homeShowcase === "object") {
+    const hs = body.homeShowcase as Record<string, unknown>;
+    const cleanCardNotes = (raw: unknown): Record<string, string> => {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+      const res: Record<string, string> = {};
+      for (const [key, val] of Object.entries(raw as Record<string, unknown>).slice(0, 60)) {
+        const cleanKey = cleanString(key, 80);
+        const cleanVal = cleanString(val, 140);
+        if (cleanKey && SAFE_ID_RE.test(cleanKey) && cleanVal) {
+          res[cleanKey] = cleanVal;
+        }
+      }
+      return res;
+    };
+    const cleanIdList = (raw: unknown): string[] => {
+      if (!Array.isArray(raw)) return [];
+      const seen = new Set<string>();
+      const ids: string[] = [];
+      for (const entry of raw.slice(0, 24)) {
+        const id = cleanString(entry, 80);
+        if (id && SAFE_ID_RE.test(id) && !seen.has(id)) {
+          seen.add(id);
+          ids.push(id);
+        }
+      }
+      return ids;
+    };
+    const ALLOWED_BENEFIT_ICONS = new Set([
+      "ingredientes",
+      "recheio",
+      "artesanal",
+      "entrega",
+    ]);
+
+    const rawFav =
+      hs.favorites && typeof hs.favorites === "object"
+        ? (hs.favorites as Record<string, unknown>)
+        : {};
+    const rawSea =
+      hs.seasonal && typeof hs.seasonal === "object"
+        ? (hs.seasonal as Record<string, unknown>)
+        : {};
+    const rawBen =
+      hs.benefits && typeof hs.benefits === "object"
+        ? (hs.benefits as Record<string, unknown>)
+        : {};
+
+    const cleanBenefitItems = Array.isArray(rawBen.items)
+      ? rawBen.items
+          .slice(0, 6)
+          .map((item, idx) => {
+            if (!item || typeof item !== "object") return null;
+            const b = item as Record<string, unknown>;
+            const id = cleanString(b.id, 60) || `ben-${idx + 1}`;
+            const title = cleanString(b.title, 80);
+            const text = cleanString(b.text, 180);
+            const rawIcon = cleanString(b.icon, 24);
+            const icon = ALLOWED_BENEFIT_ICONS.has(rawIcon)
+              ? rawIcon
+              : "ingredientes";
+            if (!SAFE_ID_RE.test(id) || !title) return null;
+            return { id, icon, title, text };
+          })
+          .filter(Boolean)
+      : [];
+
+    out.homeShowcase = {
+      favorites: {
+        enabled: rawFav.enabled !== false,
+        kicker: cleanString(rawFav.kicker, 80),
+        title: cleanString(rawFav.title, 100) || "Os favoritos da fornada",
+        subtitle: cleanString(rawFav.subtitle, 220),
+        productIds: cleanIdList(rawFav.productIds),
+        cardNotes: cleanCardNotes(rawFav.cardNotes),
+      },
+      seasonal: {
+        enabled: rawSea.enabled !== false,
+        kicker: cleanString(rawSea.kicker, 80),
+        title: cleanString(rawSea.title, 100) || "Sazonais e sob encomenda",
+        subtitle: cleanString(rawSea.subtitle, 240),
+        defaultCardLabel: cleanString(rawSea.defaultCardLabel, 60),
+        productIds: cleanIdList(rawSea.productIds),
+        cardNotes: cleanCardNotes(rawSea.cardNotes),
+      },
+      benefits: {
+        enabled: rawBen.enabled !== false,
+        heading:
+          cleanString(rawBen.heading, 120) ||
+          "O que faz um doce Neubas ser diferente?",
+        items: cleanBenefitItems,
+      },
+    };
   }
 
   return out;
@@ -1637,6 +1750,7 @@ export function createApiRouter(): Router {
             SELECT code, customer_name, customer_email, customer_whatsapp,
                    customer_cep, customer_number, customer_address,
                    payment, subtotal, shipping, total, delivery_zone, delivery_method,
+                   scheduled_date, scheduled_window,
                    payment_status, payment_url, order_status, cancel_reason,
                    status_updated_at, whatsapp_summary, items_json, created_at
             FROM orders
@@ -1651,6 +1765,7 @@ export function createApiRouter(): Router {
             SELECT code, customer_name, customer_email, customer_whatsapp,
                    customer_cep, customer_number, customer_address,
                    payment, subtotal, shipping, total, delivery_zone, delivery_method,
+                   scheduled_date, scheduled_window,
                    payment_status, payment_url, order_status, cancel_reason,
                    status_updated_at, whatsapp_summary, items_json, created_at
             FROM orders
@@ -1708,6 +1823,7 @@ export function createApiRouter(): Router {
           RETURNING code, customer_name, customer_email, customer_whatsapp,
                     customer_cep, customer_number, customer_address,
                     payment, subtotal, shipping, total, delivery_zone, delivery_method,
+                    scheduled_date, scheduled_window,
                     payment_status, payment_url, order_status, cancel_reason,
                     status_updated_at, whatsapp_summary, items_json, created_at
           `,
@@ -1858,6 +1974,7 @@ export function createApiRouter(): Router {
         SELECT code, customer_name, customer_email, customer_whatsapp,
                customer_cep, customer_number, customer_address,
                payment, subtotal, shipping, total, delivery_zone, delivery_method,
+               scheduled_date, scheduled_window,
                payment_status, payment_url, order_status, cancel_reason,
                status_updated_at, whatsapp_summary, items_json, created_at
         FROM orders
@@ -1893,12 +2010,24 @@ export function createApiRouter(): Router {
     const total = Number(body.total);
     const deliveryZone = cleanString(body.deliveryZone, 32) || null;
     const deliveryMethod = cleanString(body.deliveryMethod, 120) || null;
+    const rawScheduledDate = cleanString(body.scheduledDate, 20);
+    const scheduledDate = /^\d{4}-\d{2}-\d{2}$/.test(rawScheduledDate) ? rawScheduledDate : null;
+    const scheduledWindow = cleanString(body.scheduledWindow, 80) || null;
     const items = Array.isArray(body.items) ? body.items.slice(0, 60) : [];
 
     if (!code || !customerName || !payment || !Number.isFinite(total) || total < 0) {
       res.status(400).json({ error: "Dados do pedido incompletos." });
       return;
     }
+
+    const todaySaoPaulo = new Date().toLocaleDateString("en-CA", {
+      timeZone: "America/Sao_Paulo",
+    });
+    const initialOrderStatus =
+      body.orderStatus === "agendado" ||
+      (scheduledDate && scheduledDate > todaySaoPaulo)
+        ? "agendado"
+        : "novo";
 
     try {
       await ensureSchema();
@@ -1909,9 +2038,10 @@ export function createApiRouter(): Router {
           code, firebase_uid, customer_name, customer_email, customer_whatsapp,
           customer_cep, customer_number, customer_address,
           payment, subtotal, shipping, total, delivery_zone, delivery_method,
+          scheduled_date, scheduled_window, order_status,
           whatsapp_summary, items_json
         )
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
         ON CONFLICT (code) DO NOTHING
         `,
         [
@@ -1929,15 +2059,96 @@ export function createApiRouter(): Router {
           total,
           deliveryZone,
           deliveryMethod,
+          scheduledDate,
+          scheduledWindow,
+          initialOrderStatus,
           cleanString(body.whatsappSummary, 4000),
           JSON.stringify(items),
         ]
       );
 
-      res.status(201).json({ ok: true, code });
+      res.status(201).json({ ok: true, code, orderStatus: initialOrderStatus });
     } catch (err) {
       console.error("POST /api/orders failed:", err);
       res.status(500).json({ error: "Falha ao registrar pedido." });
+    }
+  });
+
+  // Public safe order status tracking by order code (no PII exposed)
+  router.get("/orders/:code/track", async (req: Request, res: Response) => {
+    if (!isDatabaseConfigured()) {
+      res.status(503).json({ ok: false, configured: false });
+      return;
+    }
+
+    const code = cleanString(req.params.code, 32).toUpperCase();
+    if (!SAFE_ID_RE.test(code)) {
+      res.status(400).json({ ok: false, error: "Código do pedido inválido." });
+      return;
+    }
+
+    try {
+      await ensureSchema();
+      const pool = getPool();
+      const result = await pool.query<OrderDbRow>(
+        `
+        SELECT code, customer_name, total, delivery_method,
+               scheduled_date, scheduled_window, order_status,
+               cancel_reason, status_updated_at, items_json, created_at
+        FROM orders
+        WHERE UPPER(code) = $1
+        LIMIT 1
+        `,
+        [code]
+      );
+
+      const row = result.rows[0];
+      if (!row) {
+        res.status(404).json({
+          ok: false,
+          error: "Pedido não encontrado. Confira o código (ex.: NB12345).",
+        });
+        return;
+      }
+
+      const rawStatus = String(row.order_status || "novo");
+      const orderStatus = VALID_ORDER_STATUSES.has(rawStatus)
+        ? rawStatus
+        : "novo";
+      const firstName =
+        String(row.customer_name || "").trim().split(/\s+/)[0] || "Cliente";
+      const itemsList = Array.isArray(row.items_json) ? row.items_json : [];
+
+      res.json({
+        ok: true,
+        tracking: {
+          code: row.code,
+          customerFirstName: firstName,
+          orderStatus,
+          cancelReason: row.cancel_reason || undefined,
+          scheduledDate: row.scheduled_date || undefined,
+          scheduledWindow: row.scheduled_window || undefined,
+          deliveryMethod: row.delivery_method || undefined,
+          total: Number(row.total),
+          itemsCount: itemsList.length,
+          createdAt:
+            row.created_at instanceof Date
+              ? row.created_at.toISOString()
+              : String(row.created_at),
+          statusUpdatedAt:
+            row.status_updated_at instanceof Date
+              ? row.status_updated_at.toISOString()
+              : row.status_updated_at
+                ? String(row.status_updated_at)
+                : undefined,
+        },
+      });
+    } catch (err) {
+      console.error("GET /api/orders/:code/track failed:", err);
+      res.status(500).json({
+        ok: false,
+        error: "Não foi possível consultar o rastreio agora.",
+      });
     }
   });
 

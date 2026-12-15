@@ -64,11 +64,6 @@ export function ChristmasGarlandStrip() {
         <use href="#neubas-garland-unit" x="640" y="0" />
         <use href="#neubas-garland-unit" x="800" y="0" />
       </svg>
-
-      {/* Crisp centered festive ribbon label */}
-      <span className="relative z-10 px-3 py-0.5 rounded-full bg-[#1E5631]/90 border border-[#E5C068]/65 text-[11px] sm:text-xs font-bold tracking-wide text-[#FFF9EB] shadow-xs">
-        Natal Neubas · Fornadas &amp; Cestas Especiais
-      </span>
     </div>
   );
 }

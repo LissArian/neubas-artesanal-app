@@ -1,5 +1,6 @@
 import {
   ArrowLeft,
+  Calendar,
   CheckCircle2,
   ChevronRight,
   KeyRound,
@@ -8,6 +9,7 @@ import {
   MessageCircle,
   PackageCheck,
   RefreshCcw,
+  Search,
   Send,
   ShieldCheck,
   Truck,
@@ -16,7 +18,11 @@ import {
 import type { User as FirebaseUser } from "firebase/auth";
 import { useState } from "react";
 import { buildWhatsAppUrl, formatBRL } from "../config/neubasConfig";
-import { loginAdminSession } from "../services/neonApi";
+import {
+  loginAdminSession,
+  trackOrderByCode,
+  type TrackedOrderStatus,
+} from "../services/neonApi";
 import {
   submitContactMessage,
   submitNewsletterEmail,
@@ -25,10 +31,58 @@ import type {
   AccountSubPage,
   CustomerProfile,
   OrderRecord,
+  OrderStatus,
   ShippingConfig,
 } from "../types/neubas";
-import { resolveShippingConfig } from "../utils/shippingZones";
+import {
+  DECEMBER_LUNCH_MIN_ORDER,
+  DELIVERY_ETA_LABEL,
+  formatDateYmdPtBr,
+} from "../utils/deliverySchedule";
+import {
+  MIN_ORDER_FOR_DELIVERY,
+  resolveShippingConfig,
+} from "../utils/shippingZones";
 import { PWAInstallButton } from "./PWAInstallButton";
+
+const TRACKING_STEPS: { id: OrderStatus; label: string }[] = [
+  { id: "agendado", label: "Agendado" },
+  { id: "em_preparo", label: "Em preparo" },
+  { id: "saiu_entrega", label: "Saiu p/ entrega" },
+  { id: "entregue", label: "Entregue" },
+];
+
+function getTrackingStepIndex(status?: OrderStatus): number {
+  switch (status) {
+    case "entregue":
+      return 3;
+    case "saiu_entrega":
+      return 2;
+    case "em_preparo":
+      return 1;
+    case "agendado":
+    case "novo":
+    default:
+      return 0;
+  }
+}
+
+function getOrderStatusLabel(status?: OrderStatus): string {
+  switch (status) {
+    case "agendado":
+      return "Agendado";
+    case "em_preparo":
+      return "Em preparo";
+    case "saiu_entrega":
+      return `Saiu para entrega (${DELIVERY_ETA_LABEL})`;
+    case "entregue":
+      return "Entregue";
+    case "cancelado":
+      return "Cancelado";
+    default:
+      return "Pedido recebido";
+  }
+}
 
 interface NewsletterCardProps {
   onToast?: (msg: string) => void;
@@ -158,6 +212,30 @@ export function AccountAndPages({
   const [sendingContact, setSendingContact] = useState(false);
   const [contactSent, setContactSent] = useState(false);
 
+  // Live In-App Order Tracking by code
+  const [trackCodeInput, setTrackCodeInput] = useState(orders[0]?.code ?? "");
+  const [trackingBusy, setTrackingBusy] = useState(false);
+  const [trackingError, setTrackingError] = useState("");
+  const [trackedResult, setTrackedResult] = useState<TrackedOrderStatus | null>(null);
+
+  const handleTrackOrder = async (codeOverride?: string) => {
+    const query = (codeOverride ?? trackCodeInput).trim();
+    if (!query) {
+      setTrackingError("Digite o código do pedido (ex.: NB12345).");
+      return;
+    }
+    setTrackingBusy(true);
+    setTrackingError("");
+    const res = await trackOrderByCode(query);
+    setTrackingBusy(false);
+    if (!res.ok || !res.tracking) {
+      setTrackedResult(null);
+      setTrackingError(res.error || "Pedido não encontrado.");
+      return;
+    }
+    setTrackedResult(res.tracking);
+  };
+
   const handleSaveProfile = (e: React.FormEvent) => {
     e.preventDefault();
     if (!profileForm.name.trim() || !profileForm.email.trim()) return;
@@ -234,31 +312,38 @@ export function AccountAndPages({
         <div className="space-y-3 text-sm text-[#3b1f1c]/85">
           <section className="rounded-2xl border border-[#E7DCD6] bg-white p-4 shadow-neubas-sm space-y-1.5">
             <h3 className="font-display font-extrabold text-base text-[#432724]">
-              Fornadas frescas da semana &amp; Sob encomenda
+              Retirada grátis &amp; Entregas em Pinheiros - ES
             </h3>
             <p className="leading-relaxed">
-              Os itens da fornada da semana saem fresquinhos a pronta entrega. Doces sazonais, bolos especiais e geleias de tacho podem ser encomendados direto pelo app para combinarmos o melhor horário.
+              Na semana (segunda a sexta), atendemos com <strong>retirada grátis à noite (após 18h)</strong>. As entregas acontecem nos <strong>fins de semana</strong> (sábado após 13h30 e domingo o dia inteiro) ou à noite durante a semana por <strong>{formatBRL(resolvedShipping.pinheirosFee)}</strong>, <strong>liberadas apenas para pedidos a partir de {formatBRL(MIN_ORDER_FOR_DELIVERY)}</strong>, com prazo estimado de <strong>{DELIVERY_ETA_LABEL}</strong>.
+            </p>
+            <p className="leading-relaxed font-bold text-[#B81D38]">
+              Horário especial de dezembro: retirada no almoço (11h30 às 12h45) disponível apenas para compras a partir de {formatBRL(DECEMBER_LUNCH_MIN_ORDER)}. Encomendas de Natal (24 e 25/12) aceitas até 23/12.
             </p>
           </section>
 
           <section className="rounded-2xl border border-[#1E5631]/25 bg-[#F2F8F4] p-4 shadow-neubas-sm space-y-2.5">
             <h3 className="font-display font-extrabold text-base text-[#1E5631]">
-              Como entregamos e retiramos
+              Resumo dos horários e taxas
             </h3>
             <ul className="space-y-2 text-sm text-[#432724]/90">
               <li>
-                <strong>Pinheiros - ES (CEP 29980-000):</strong> Entrega dentro da cidade com taxa fixa de{" "}
-                <strong>{formatBRL(resolvedShipping.pinheirosFee)}</strong> ou{" "}
-                <strong>retirada grátis na loja</strong> com agendamento de horário.
+                <strong>Retirada na loja (Grátis):</strong> Seg–Sex após as 18h (em dezembro, também no almoço para pedidos acima de {formatBRL(DECEMBER_LUNCH_MIN_ORDER)}), Sábado após as 13h30 e Domingo o dia todo.
+              </li>
+              <li>
+                <strong>Entrega em Pinheiros ({formatBRL(resolvedShipping.pinheirosFee)}):</strong> Liberada apenas para pedidos a partir de <strong>{formatBRL(MIN_ORDER_FOR_DELIVERY)}</strong> · Prazo de <strong>{DELIVERY_ETA_LABEL}</strong> (Sábado após 13h30, Domingo o dia inteiro, ou à noite na semana).
+              </li>
+              <li>
+                <strong>Compra presencial (Grátis):</strong> Na semana geralmente à noite e no fim de semana o dia todo — confira o mapa em <strong>Onde estaremos na próxima vez</strong> na página inicial.
+              </li>
+              <li>
+                <strong>Agendamentos futuros:</strong> Você pode agendar para qualquer data futura e acompanhar tudo pelo rastreio do app (status <strong>Agendado → Em preparo → Saiu para entrega → Entregue</strong>).
               </li>
               <li>
                 <strong>Outras cidades:</strong>{" "}
                 {resolvedShipping.correiosEnabled
                   ? "Enviamos pelos Correios (PAC, SEDEX e SEDEX 12 para Vitória) com os valores calculados no seu CEP."
                   : "Combinamos o frete pelo WhatsApp após finalizar o pedido para buscar a opção mais em conta até você."}
-              </li>
-              <li>
-                <strong>Onde vamos estar presencialmente:</strong> Confira na tela inicial do app os próximos dias e lugares (Balneário, feiras e eventos) onde você pode nos encontrar pessoalmente.
               </li>
               <li>
                 Todas as assinaturas do <strong>Club Neubas</strong> têm frete grátis garantido.
@@ -637,7 +722,117 @@ export function AccountAndPages({
         )}
       </section>
 
-      {/* Recent Local Orders */}
+      {/* Live In-App Order Tracking by Code */}
+      <section className="rounded-2xl border border-[#1E5631]/30 bg-[#F2F8F4] p-4 shadow-neubas-sm space-y-3">
+        <div className="flex items-center gap-2">
+          <Truck className="w-4 h-4 text-[#1E5631]" />
+          <div>
+            <h3 className="font-display font-extrabold text-base text-[#432724]">
+              Rastrear pedido em tempo real
+            </h3>
+            <p className="text-xs text-[#432724]/75">
+              Digite o código do seu pedido para ver se está agendado, em preparo ou saiu para entrega ({DELIVERY_ETA_LABEL}).
+            </p>
+          </div>
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleTrackOrder();
+          }}
+          className="flex gap-2"
+        >
+          <input
+            type="text"
+            value={trackCodeInput}
+            onChange={(e) => setTrackCodeInput(e.target.value.toUpperCase())}
+            placeholder="Ex.: NB12345"
+            aria-label="Código do pedido para rastreio"
+            className="flex-1 min-h-[44px] rounded-xl border border-[#D8C9C1] bg-white px-3 text-sm font-bold text-[#432724] uppercase tabular-nums"
+          />
+          <button
+            type="submit"
+            disabled={trackingBusy}
+            className="min-h-[44px] px-4 rounded-xl bg-[#1E5631] hover:bg-[#174627] disabled:opacity-55 text-white font-display font-extrabold text-xs sm:text-sm inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 active-press"
+          >
+            <Search className="w-4 h-4" />
+            <span>{trackingBusy ? "Buscando..." : "Rastrear"}</span>
+          </button>
+        </form>
+
+        {trackingError && (
+          <p className="text-xs font-bold text-[#B81D38]">{trackingError}</p>
+        )}
+
+        {trackedResult && (
+          <div className="rounded-xl border border-[#E7DCD6] bg-white p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="font-display font-extrabold text-sm text-[#432724] tabular-nums">
+                  {trackedResult.code} · {trackedResult.customerFirstName}
+                </p>
+                <p className="text-xs font-bold text-[#1E5631]">
+                  {getOrderStatusLabel(trackedResult.orderStatus)}
+                </p>
+              </div>
+              <span className="font-display font-extrabold text-sm text-[#B81D38] tabular-nums">
+                {formatBRL(trackedResult.total)}
+              </span>
+            </div>
+
+            {trackedResult.scheduledDate && (
+              <p className="text-xs text-[#432724]/85 inline-flex items-center gap-1.5 font-medium">
+                <Calendar className="w-3.5 h-3.5 text-[#B81D38] shrink-0" />
+                <span>
+                  {formatDateYmdPtBr(trackedResult.scheduledDate)}
+                  {trackedResult.scheduledWindow
+                    ? ` · ${trackedResult.scheduledWindow}`
+                    : ""}
+                </span>
+              </p>
+            )}
+
+            {trackedResult.orderStatus === "cancelado" ? (
+              <p className="text-xs font-bold text-[#7A6B66]">
+                Pedido cancelado
+                {trackedResult.cancelReason
+                  ? ` — ${trackedResult.cancelReason}`
+                  : "."}
+              </p>
+            ) : (
+              <div className="grid grid-cols-4 gap-1.5 pt-1">
+                {TRACKING_STEPS.map((step, idx) => {
+                  const activeIdx = getTrackingStepIndex(trackedResult.orderStatus);
+                  const reached = idx <= activeIdx;
+                  const firstStepLabel =
+                    idx === 0 && trackedResult.orderStatus === "novo"
+                      ? "Recebido"
+                      : step.label;
+                  return (
+                    <div key={step.id} className="space-y-1">
+                      <div
+                        className={`h-1.5 rounded-full transition-colors ${
+                          reached ? "bg-[#1E5631]" : "bg-[#E7DCD6]"
+                        }`}
+                      />
+                      <p
+                        className={`text-[10px] leading-tight font-bold ${
+                          reached ? "text-[#1E5631]" : "text-[#432724]/45"
+                        }`}
+                      >
+                        {firstStepLabel}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Recent Local Orders with Tracking Stepper */}
       {orders.length > 0 && (
         <section className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-white p-4 shadow-neubas-sm space-y-2.5">
           <div className="flex items-center gap-2">
@@ -646,52 +841,94 @@ export function AccountAndPages({
               Seus últimos pedidos
             </h3>
           </div>
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             {orders.slice(0, 5).map((ord) => {
-              const statusLabel =
-                ord.orderStatus === "em_preparo"
-                  ? "Em preparo"
-                  : ord.orderStatus === "saiu_entrega"
-                    ? "Saiu para entrega"
-                    : ord.orderStatus === "entregue"
-                      ? "Entregue"
-                      : ord.orderStatus === "cancelado"
-                        ? "Cancelado"
-                        : "Pedido recebido";
+              const statusLabel = getOrderStatusLabel(ord.orderStatus);
               const statusColor =
                 ord.orderStatus === "cancelado"
                   ? "text-[#7A6B66]"
-                  : ord.orderStatus === "entregue" || ord.orderStatus === "saiu_entrega"
+                  : ord.orderStatus === "entregue" ||
+                      ord.orderStatus === "saiu_entrega" ||
+                      ord.orderStatus === "agendado"
                     ? "text-[#1E5631]"
                     : "text-[#B81D38]";
+              const activeIdx = getTrackingStepIndex(ord.orderStatus);
               return (
                 <div
                   key={ord.code}
-                  className="rounded-xl bg-white border-2 border-[#3b1f1c] p-3 flex items-center justify-between gap-2 text-xs"
+                  className="rounded-xl bg-white border-2 border-[#3b1f1c] p-3 space-y-2 text-xs"
                 >
-                  <div className="min-w-0">
-                    <p className="font-display font-extrabold text-sm text-[#3b1f1c] tabular-nums">
-                      {ord.code} · {formatBRL(ord.total)}
-                    </p>
-                    <p className={`font-bold mt-0.5 ${statusColor}`}>
-                      {statusLabel}
-                      {ord.orderStatus === "cancelado" && ord.cancelReason
-                        ? ` · ${ord.cancelReason}`
-                        : ""}
-                    </p>
-                    <p className="text-[#3b1f1c]/70 mt-0.5">
-                      {ord.payment} · {new Date(ord.createdAt).toLocaleDateString("pt-BR")}
-                    </p>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-display font-extrabold text-sm text-[#3b1f1c] tabular-nums">
+                        {ord.code} · {formatBRL(ord.total)}
+                      </p>
+                      <p className={`font-bold mt-0.5 ${statusColor}`}>
+                        {statusLabel}
+                        {ord.orderStatus === "cancelado" && ord.cancelReason
+                          ? ` · ${ord.cancelReason}`
+                          : ""}
+                      </p>
+                      {ord.scheduledDate && (
+                        <p className="text-[#3b1f1c]/80 font-medium mt-0.5">
+                          {formatDateYmdPtBr(ord.scheduledDate)}
+                          {ord.scheduledWindow ? ` · ${ord.scheduledWindow}` : ""}
+                        </p>
+                      )}
+                      <p className="text-[#3b1f1c]/70 mt-0.5">
+                        {ord.payment} · {new Date(ord.createdAt).toLocaleDateString("pt-BR")}
+                      </p>
+                    </div>
+                    <div className="flex flex-col gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTrackCodeInput(ord.code);
+                          void handleTrackOrder(ord.code);
+                        }}
+                        className="min-h-[34px] px-2.5 rounded-lg bg-[#F2F8F4] border border-[#1E5631]/35 font-bold text-[#1E5631] text-[11px] whitespace-nowrap"
+                      >
+                        Atualizar status
+                      </button>
+                      <a
+                        href={buildWhatsAppUrl(ord.whatsappSummary)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="min-h-[34px] px-2.5 rounded-lg bg-[#A9C93A]/40 border-2 border-[#3b1f1c] font-bold text-[#3b1f1c] flex items-center justify-center gap-1 whitespace-nowrap"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>WhatsApp</span>
+                      </a>
+                    </div>
                   </div>
-                  <a
-                    href={buildWhatsAppUrl(ord.whatsappSummary)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="min-h-[38px] px-3 rounded-lg bg-[#A9C93A]/40 border-2 border-[#3b1f1c] font-bold text-[#3b1f1c] flex items-center gap-1 whitespace-nowrap shrink-0"
-                  >
-                    <MessageCircle className="w-3.5 h-3.5" />
-                    <span>WhatsApp</span>
-                  </a>
+
+                  {ord.orderStatus !== "cancelado" && (
+                    <div className="grid grid-cols-4 gap-1 pt-1">
+                      {TRACKING_STEPS.map((step, idx) => {
+                        const reached = idx <= activeIdx;
+                        const label =
+                          idx === 0 && ord.orderStatus !== "agendado"
+                            ? "Recebido"
+                            : step.label;
+                        return (
+                          <div key={step.id} className="space-y-0.5">
+                            <div
+                              className={`h-1.5 rounded-full ${
+                                reached ? "bg-[#1E5631]" : "bg-[#E7DCD6]"
+                              }`}
+                            />
+                            <p
+                              className={`text-[10px] leading-tight font-bold ${
+                                reached ? "text-[#1E5631]" : "text-[#432724]/45"
+                              }`}
+                            >
+                              {label}
+                            </p>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               );
             })}

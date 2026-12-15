@@ -12,6 +12,7 @@ import type {
 export const PINHEIROS_LOCAL_SHIPPING_FEE = DEFAULT_SHIPPING_CONFIG.pinheirosFee;
 export const PINHEIROS_FREE_SHIPPING_THRESHOLD =
   DEFAULT_SHIPPING_CONFIG.pinheirosFreeThreshold;
+export const MIN_ORDER_FOR_DELIVERY = 50;
 
 export const CORREIOS_BOX_SPEC_LABEL = "Caixa 27 × 18 × 9 cm · até 1 kg";
 
@@ -146,10 +147,10 @@ export function normalizeServiceForZone(
   sedex12Eligible = false
 ): ShippingServiceId {
   if (zone === "pinheiros") {
-    if (serviceId === "cajazeiras_loja") {
-      return "cajazeiras_loja";
+    if (serviceId === "cajazeiras_entrega") {
+      return "cajazeiras_entrega";
     }
-    return "cajazeiras_entrega";
+    return "cajazeiras_loja";
   }
 
   const cfg = resolveShippingConfig(configOverride);
@@ -176,26 +177,27 @@ export function getShippingOptionsForLocation(
     const feeLabel = cfg.pinheirosFee > 0 ? formatBRL(cfg.pinheirosFee) : "Grátis";
     return [
       {
-        id: "cajazeiras_entrega",
-        name: "Entrega em Pinheiros",
-        shortName: `Entrega (${feeLabel})`,
-        fee: cfg.pinheirosFee,
-        requiresAddress: true,
-        quoteAfterOrder: false,
-        estimatedDays: `Taxa fixa de ${feeLabel} dentro da cidade`,
-        methodLabel: `Entrega em Pinheiros (${feeLabel})`,
-        eligibleForFreeThreshold: false,
-      },
-      {
         id: "cajazeiras_loja",
         name: "Retirada na loja",
         shortName: "Retirar na loja (Grátis)",
         fee: 0,
         requiresAddress: false,
         quoteAfterOrder: false,
-        estimatedDays: "Grátis · Com agendamento de horário",
-        methodLabel: "Retirada na loja (Grátis · com agendamento)",
+        estimatedDays:
+          "Grátis · Seg–Sex à noite (após 18h), Sáb após 13h30, Dom o dia todo",
+        methodLabel: "Retirada na loja (Grátis)",
         eligibleForFreeThreshold: true,
+      },
+      {
+        id: "cajazeiras_entrega",
+        name: "Entrega em Pinheiros",
+        shortName: `Entrega (${feeLabel})`,
+        fee: cfg.pinheirosFee,
+        requiresAddress: true,
+        quoteAfterOrder: false,
+        estimatedDays: `Pedidos a partir de ${formatBRL(MIN_ORDER_FOR_DELIVERY)} · Taxa ${feeLabel} · Prazo 40 min a 1h`,
+        methodLabel: `Entrega em Pinheiros (${feeLabel})`,
+        eligibleForFreeThreshold: false,
       },
     ];
   }
@@ -296,17 +298,17 @@ export function getSelectedShippingOption(
 ): ShippingServiceOption {
   const cfg = resolveShippingConfig(configOverride);
   if (!location) {
-    const feeLabel = cfg.pinheirosFee > 0 ? formatBRL(cfg.pinheirosFee) : "Grátis";
     return {
-      id: "cajazeiras_entrega",
-      name: "Entrega em Pinheiros",
-      shortName: `Entrega (${feeLabel})`,
-      fee: cfg.pinheirosFee,
-      requiresAddress: true,
+      id: "cajazeiras_loja",
+      name: "Retirada na loja",
+      shortName: "Retirar na loja (Grátis)",
+      fee: 0,
+      requiresAddress: false,
       quoteAfterOrder: false,
-      estimatedDays: `Taxa fixa de ${feeLabel} dentro da cidade`,
-      methodLabel: `Entrega em Pinheiros (${feeLabel})`,
-      eligibleForFreeThreshold: false,
+      estimatedDays:
+        "Grátis · Seg–Sex à noite (após 18h), Sáb após 13h30, Dom o dia todo",
+      methodLabel: "Retirada na loja (Grátis)",
+      eligibleForFreeThreshold: true,
     };
   }
   const options = getShippingOptionsForLocation(location, configOverride);
@@ -425,7 +427,7 @@ export function buildLocationFromZone(
 }
 
 export function createPinheirosPresetLocation(
-  serviceId: ShippingServiceId = "cajazeiras_entrega",
+  serviceId: ShippingServiceId = "cajazeiras_loja",
   configOverride?: ShippingConfig
 ): DeliveryLocation {
   return buildLocationFromZone(

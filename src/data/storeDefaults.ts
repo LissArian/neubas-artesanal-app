@@ -1,6 +1,7 @@
 import type {
   BasketTier,
   ClubPlan,
+  HomeShowcaseConfig,
   InPersonEvent,
   PackagingOption,
   ProductCategory,
@@ -136,3 +137,121 @@ export const CLUB_PLANS: ClubPlan[] = [
     ],
   },
 ];
+
+export const DEFAULT_HOME_SHOWCASE: HomeShowcaseConfig = {
+  favorites: {
+    enabled: true,
+    kicker: "Mais pedidos em Pinheiros",
+    title: "Os favoritos da fornada",
+    subtitle:
+      "Toque para colocar direto na sua cesta — retirada grátis na loja ou entrega em Pinheiros a partir de R$ 50.",
+    productIds: [],
+    cardNotes: {},
+  },
+  seasonal: {
+    enabled: true,
+    kicker: "Preparados especialmente para o seu pedido",
+    title: "Sazonais e sob encomenda",
+    subtitle:
+      "Receitas tradicionais da roça, geleias de tacho e sobremesas feitas por encomenda (não ficam a pronta entrega todos os dias).",
+    defaultCardLabel: "Feito sob encomenda",
+    productIds: [],
+    cardNotes: {},
+  },
+  benefits: {
+    enabled: true,
+    heading: "O que faz um doce Neubas ser diferente?",
+    items: [
+      {
+        id: "ben-ingredientes",
+        icon: "ingredientes",
+        title: "Ingredientes reais",
+        text: "Manteiga de verdade, chocolate nobre e frutas frescas — nada de misturas prontas.",
+      },
+      {
+        id: "ben-recheio",
+        icon: "recheio",
+        title: "Muito recheio",
+        text: "Generosidade artesanal em cada cookie, bolo e pote.",
+      },
+      {
+        id: "ben-artesanal",
+        icon: "artesanal",
+        title: "Produção artesanal",
+        text: "Feitos à mão em pequenos lotes na nossa cozinha em Pinheiros.",
+      },
+      {
+        id: "ben-entrega",
+        icon: "entrega",
+        title: "Cuidado até a sua mesa",
+        text: "Embalados fresquinhos e protegidos na retirada ou entrega.",
+      },
+    ],
+  },
+};
+
+export function resolveHomeShowcase(
+  override?: HomeShowcaseConfig
+): HomeShowcaseConfig {
+  const fav = override?.favorites;
+  const sea = override?.seasonal;
+  const ben = override?.benefits;
+
+  return {
+    favorites: {
+      enabled: fav?.enabled !== false,
+      kicker:
+        typeof fav?.kicker === "string"
+          ? fav.kicker
+          : DEFAULT_HOME_SHOWCASE.favorites.kicker,
+      title:
+        typeof fav?.title === "string" && fav.title.trim()
+          ? fav.title
+          : DEFAULT_HOME_SHOWCASE.favorites.title,
+      subtitle:
+        typeof fav?.subtitle === "string"
+          ? fav.subtitle
+          : DEFAULT_HOME_SHOWCASE.favorites.subtitle,
+      productIds: Array.isArray(fav?.productIds) ? fav.productIds : [],
+      cardNotes:
+        fav?.cardNotes && typeof fav.cardNotes === "object"
+          ? fav.cardNotes
+          : {},
+    },
+    seasonal: {
+      enabled: sea?.enabled !== false,
+      kicker:
+        typeof sea?.kicker === "string"
+          ? sea.kicker
+          : DEFAULT_HOME_SHOWCASE.seasonal.kicker,
+      title:
+        typeof sea?.title === "string" && sea.title.trim()
+          ? sea.title
+          : DEFAULT_HOME_SHOWCASE.seasonal.title,
+      subtitle:
+        typeof sea?.subtitle === "string"
+          ? sea.subtitle
+          : DEFAULT_HOME_SHOWCASE.seasonal.subtitle,
+      defaultCardLabel:
+        typeof sea?.defaultCardLabel === "string"
+          ? sea.defaultCardLabel
+          : DEFAULT_HOME_SHOWCASE.seasonal.defaultCardLabel,
+      productIds: Array.isArray(sea?.productIds) ? sea.productIds : [],
+      cardNotes:
+        sea?.cardNotes && typeof sea.cardNotes === "object"
+          ? sea.cardNotes
+          : {},
+    },
+    benefits: {
+      enabled: ben?.enabled !== false,
+      heading:
+        typeof ben?.heading === "string" && ben.heading.trim()
+          ? ben.heading
+          : DEFAULT_HOME_SHOWCASE.benefits.heading,
+      items:
+        Array.isArray(ben?.items) && ben.items.length > 0
+          ? ben.items
+          : DEFAULT_HOME_SHOWCASE.benefits.items,
+    },
+  };
+}

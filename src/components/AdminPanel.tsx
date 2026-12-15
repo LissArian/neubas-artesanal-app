@@ -9,6 +9,7 @@ import {
   Film,
   Image as ImageIcon,
   KeyRound,
+  LayoutGrid,
   Palette,
   Pencil,
   Plus,
@@ -45,6 +46,7 @@ import type {
   ProductAvailability,
   ProductCategory,
 } from "../types/neubas";
+import { AdminHomeShowcase } from "./AdminHomeShowcase";
 import { AdminOrdersManager } from "./AdminOrdersManager";
 import { ClubsAndBasketsManager, ShippingAndThemeManager } from "./AdminStoreConfig";
 import { ProductMedia } from "./ArtisanalArtwork";
@@ -1204,7 +1206,7 @@ export function AdminPanel({
   const [checking, setChecking] = useState(false);
 
   const [adminSection, setAdminSection] = useState<
-    "pedidos" | "reels" | "produtos" | "clubes" | "identidade"
+    "pedidos" | "vitrine" | "reels" | "produtos" | "clubes" | "identidade"
   >("pedidos");
   const [openOrdersCount, setOpenOrdersCount] = useState<number | null>(null);
   const [isCreatingNew, setIsCreatingNew] = useState(false);
@@ -1527,11 +1529,11 @@ export function AdminPanel({
         </h2>
       </header>
 
-      {/* Admin Section Switcher: Pedidos, Vídeos, Produtos, Clubes & Cestas, Logo/Frete/Natal */}
+      {/* Admin Section Switcher: Pedidos, Vitrine Home, Vídeos, Produtos, Clubes & Cestas, Logo/Frete/Natal */}
       <div
         role="tablist"
         aria-label="Seções do painel administrativo"
-        className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 p-1.5 rounded-2xl bg-[#FDFBF8] border border-[#E7DCD6]"
+        className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5 p-1.5 rounded-2xl bg-[#FDFBF8] border border-[#E7DCD6]"
       >
         <button
           type="button"
@@ -1541,7 +1543,7 @@ export function AdminPanel({
             setAdminSection("pedidos");
             closeEditor();
           }}
-          className={`col-span-2 sm:col-span-1 min-h-[44px] px-2 sm:px-3 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+          className={`min-h-[44px] px-2 sm:px-3 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
             adminSection === "pedidos"
               ? "bg-[#B81D38] text-white shadow-neubas-sm"
               : "text-[#432724] hover:bg-white"
@@ -1551,6 +1553,24 @@ export function AdminPanel({
           <span className="truncate tabular-nums">
             Pedidos{openOrdersCount !== null ? ` (${openOrdersCount})` : ""}
           </span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={adminSection === "vitrine"}
+          onClick={() => {
+            setAdminSection("vitrine");
+            closeEditor();
+          }}
+          className={`min-h-[44px] px-2 sm:px-3 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+            adminSection === "vitrine"
+              ? "bg-[#1E5631] text-white shadow-neubas-sm"
+              : "text-[#432724] hover:bg-white"
+          }`}
+        >
+          <LayoutGrid className="w-4 h-4 shrink-0" />
+          <span className="truncate">Vitrine Home</span>
         </button>
 
         <button
@@ -1642,9 +1662,21 @@ export function AdminPanel({
         />
       )}
 
-      {/* SECTION: Pedidos, Identidade, Clubes, Vídeos ou Produtos */}
+      {/* SECTION: Pedidos, Vitrine Home, Identidade, Clubes, Vídeos ou Produtos */}
       {adminSection === "pedidos" ? (
         <AdminOrdersManager onOpenCountChange={setOpenOrdersCount} />
+      ) : adminSection === "vitrine" ? (
+        <AdminHomeShowcase
+          brand={brand}
+          products={products}
+          onUpdateBrand={onUpdateBrand}
+          onJumpToEditProduct={(product) => {
+            setAdminSection("produtos");
+            setProductSearch("");
+            setProductVisFilter("todos");
+            openEditForm(product);
+          }}
+        />
       ) : adminSection === "identidade" ? (
         <BrandIdentityManager
           brand={brand}

@@ -5,6 +5,7 @@ import type {
   BasketTier,
   BrandSettings,
   ClubPlan,
+  HomeShowcaseConfig,
   InPersonEvent,
   PackagingOption,
   Product,
@@ -195,6 +196,8 @@ async function runSchemaAndSeed(): Promise<void> {
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS firebase_uid TEXT;
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_zone TEXT;
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_method TEXT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS scheduled_date TEXT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS scheduled_window TEXT;
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_status TEXT NOT NULL DEFAULT 'pending';
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_url TEXT;
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS order_status TEXT NOT NULL DEFAULT 'novo';
@@ -337,6 +340,7 @@ export interface StoreConfigJson {
   basketTiers?: BasketTier[];
   packagingOptions?: PackagingOption[];
   inPersonEvents?: InPersonEvent[];
+  homeShowcase?: HomeShowcaseConfig;
 }
 
 export interface BrandRow {
@@ -366,5 +370,9 @@ export function mapBrandRow(row?: BrandRow): BrandSettings {
     inPersonEvents: Array.isArray(cfg.inPersonEvents)
       ? cfg.inPersonEvents
       : undefined,
+    homeShowcase:
+      cfg.homeShowcase && typeof cfg.homeShowcase === "object"
+        ? cfg.homeShowcase
+        : undefined,
   };
 }

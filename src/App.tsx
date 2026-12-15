@@ -27,6 +27,7 @@ import {
   calculateBagTotals,
   type LiveBasketPreview,
 } from "./components/BagDrawer";
+import { BestSellersStories } from "./components/BestSellersStories";
 import { CheckoutModal } from "./components/CheckoutModal";
 import {
   ChristmasGarlandStrip,
@@ -39,15 +40,18 @@ import {
   LocationOnboardingModal,
 } from "./components/LocationAndTutorial";
 import { MesaBuilder } from "./components/MesaBuilder";
+import { NeubasBenefitsSection } from "./components/NeubasBenefitsSection";
 import { OndeEstamosSection } from "./components/OndeEstamosSection";
 import { OfflineIndicator, PWAInstallButton } from "./components/PWAInstallButton";
 import { ReelsCarousel } from "./components/ReelsCarousel";
-import { formatBRL, STORAGE_KEYS } from "./config/neubasConfig";
+import { buildWhatsAppUrl, formatBRL, STORAGE_KEYS } from "./config/neubasConfig";
+import { isBeforeChristmasDeadline } from "./utils/deliverySchedule";
 import {
   BASKET_TIERS,
   CLUB_PLANS,
   DEFAULT_IN_PERSON_EVENTS,
   DEFAULT_PACKAGING_OPTIONS,
+  resolveHomeShowcase,
 } from "./data/storeDefaults";
 import { onAuthStateChanged, type User as FirebaseUser } from "firebase/auth";
 import {
@@ -190,6 +194,11 @@ export default function App() {
     [brand.inPersonEvents]
   );
 
+  const activeHomeShowcase = useMemo(
+    () => resolveHomeShowcase(brand.homeShowcase),
+    [brand.homeShowcase]
+  );
+
   const christmasEnabled = brand.christmasTheme !== false;
 
   const [deliveryLocation, setDeliveryLocation] = useState<DeliveryLocation | null>(
@@ -237,10 +246,35 @@ export default function App() {
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [bagBurstKey, setBagBurstKey] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
+  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+  const [isStandalonePwa, setIsStandalonePwa] = useState(() => {
+    if (typeof window === "undefined") return false;
+    return (
+      window.matchMedia?.("(display-mode: standalone)").matches ||
+      Boolean((window.navigator as Navigator & { standalone?: boolean }).standalone)
+    );
+  });
   const toastTimerRef = useRef<number | null>(null);
   const tabSwipeStartRef = useRef<{ x: number; y: number; time: number } | null>(
     null
   );
+
+  // Google Maps Platform Demo Key quota defense listener
+  useEffect(() => {
+    const onQuotaExceeded = () => setMapsQuotaExceeded(true);
+    window.addEventListener("gmp-quota-exceeded", onQuotaExceeded);
+    return () =>
+      window.removeEventListener("gmp-quota-exceeded", onQuotaExceeded);
+  }, []);
+
+  // Track installed PWA standalone display mode
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(display-mode: standalone)");
+    const onChange = (e: MediaQueryListEvent) => setIsStandalonePwa(e.matches);
+    mq.addEventListener?.("change", onChange);
+    return () => mq.removeEventListener?.("change", onChange);
+  }, []);
 
   const triggerBagFestim = useCallback(() => {
     setBagBurstKey((k) => k + 1);
@@ -397,30 +431,69 @@ export default function App() {
     }
   }, [isStaffAuthenticated, refreshAdminCatalog]);
 
-  // Publish live Schema.org JSON-LD catalog for visible Neon products only
+  // Publish live Schema.org JSON-LD catalog for visible Neon products and active events
   useEffect(() => {
     if (!catalogLoaded || products.length === 0) return;
     const visibleItems = products.filter((p) => p.visible);
-    const ldData = {
-      "@context": "https://schema.org",
-      "@type": "ItemList",
-      name: `${brand.brandName || "Neubas"} — Cardápio`,
-      itemListElement: visibleItems.map((p, idx) => ({
-        "@type": "ListItem",
-        position: idx + 1,
-        item: {
-          "@type": "Product",
-          name: p.name,
-          category: p.category,
-          description: p.description,
-          offers: {
-            "@type": "Offer",
-            priceCurrency: "BRL",
-            price: Number(p.price).toFixed(2),
-            availability: "https://schema.org/InStock",
+    const upcomingEvents = activeInPersonEvents.filter((ev) => ev.active);
+
+    const graph: Record<string, unknown>[] = [
+      {
+        "@type": "ItemList",
+        name: `${brand.brandName || "Neubas"} — Cardápio`,
+        itemListElement: visibleItems.map((p, idx) => ({
+          "@type": "ListItem",
+          position: idx + 1,
+          item: {
+            "@type": "Product",
+            name: p.name,
+            category: p.category,
+            description: p.description,
+            offers: {
+              "@type": "Offer",
+              priceCurrency: "BRL",
+              price: Number(p.price).toFixed(2),
+              availability: "https://schema.org/InStock",
+            },
           },
+        })),
+      },
+      ...upcomingEvents.map((ev) => ({
+        "@type": "Event",
+        name: `${brand.brandName || "Neubas"} — ${ev.title}`,
+        description: ev.note || `${ev.dateLabel} ${ev.timeLabel || ""}`.trim(),
+        eventAttendanceMode: "https://schema.org/OfflineEventAttendanceMode",
+        eventStatus: "https://schema.org/EventScheduled",
+        location: {
+          "@type": "Place",
+          name: ev.location || ev.city,
+          address: {
+            "@type": "PostalAddress",
+            streetAddress: ev.address || ev.location,
+            addressLocality: ev.city || "Pinheiros",
+            addressRegion: "ES",
+            addressCountry: "BR",
+          },
+          ...(typeof ev.lat === "number" && typeof ev.lng === "number"
+            ? {
+                geo: {
+                  "@type": "GeoCoordinates",
+                  latitude: ev.lat,
+                  longitude: ev.lng,
+                },
+              }
+            : {}),
+        },
+        organizer: {
+          "@type": "Organization",
+          name: brand.brandName || "Neubas Confeitaria Artesanal",
         },
       })),
+    ];
+
+    const ldData = {
+      "@context": "https://schema.org",
+      "@graph": graph,
     };
 
     let script = document.getElementById(
@@ -433,7 +506,7 @@ export default function App() {
       document.head.appendChild(script);
     }
     script.textContent = JSON.stringify(ldData);
-  }, [catalogLoaded, products, brand.brandName]);
+  }, [catalogLoaded, products, brand.brandName, activeInPersonEvents]);
 
   // Automatically pull fresh catalog/logo/prices when switching back to the app on mobile
   useEffect(() => {
@@ -532,16 +605,34 @@ export default function App() {
     return m;
   }, [products]);
 
-  const seasonalProducts = useMemo(
-    () =>
-      products.filter(
-        (p) =>
-          p.visible &&
-          p.availability === "encomenda" &&
-          isProductAvailableForLocation(p, effectiveDeliveryLocation)
-      ),
-    [products, effectiveDeliveryLocation]
-  );
+  const seasonalProducts = useMemo(() => {
+    const manualIds = activeHomeShowcase.seasonal.productIds;
+    if (manualIds && manualIds.length > 0) {
+      const picked: Product[] = [];
+      for (const id of manualIds) {
+        const prod = productMap.get(id);
+        if (
+          prod &&
+          prod.visible &&
+          isProductAvailableForLocation(prod, effectiveDeliveryLocation)
+        ) {
+          picked.push(prod);
+        }
+      }
+      return picked;
+    }
+    return products.filter(
+      (p) =>
+        p.visible &&
+        p.availability === "encomenda" &&
+        isProductAvailableForLocation(p, effectiveDeliveryLocation)
+    );
+  }, [
+    products,
+    productMap,
+    effectiveDeliveryLocation,
+    activeHomeShowcase.seasonal.productIds,
+  ]);
 
   const lowestClubPrice = useMemo(() => {
     if (activeClubPlans.length === 0) return 59;
@@ -1180,12 +1271,43 @@ export default function App() {
 
   return (
     <div className="min-h-dvh w-full bg-white flex flex-col">
-      {/* Slim Festive Christmas Pine Garland Strip (toggleable in Admin) */}
-      {!isAdminRoute && christmasEnabled && <ChristmasGarlandStrip />}
+      {/* Google Maps Platform Demo Key Quota Defense Banner */}
+      {mapsQuotaExceeded && (
+        <div
+          role="alert"
+          className="sticky top-0 z-50 flex items-center justify-between gap-3 bg-amber-50 border-b border-amber-300 px-4 py-2 text-xs text-amber-950"
+        >
+          <span>
+            <strong>Google Maps daily quota reached.</strong> Maps features are
+            temporarily paused until quota resets.{" "}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-medium"
+            >
+              Use your own API key
+            </a>
+          </span>
+          <button
+            type="button"
+            onClick={() => setMapsQuotaExceeded(false)}
+            className="shrink-0 px-2 py-0.5 rounded hover:bg-amber-100"
+            aria-label="Dismiss"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
-      {/* Unified Full-Width Sticky Top App Bar */}
+      {/* Slim Festive Christmas Pine Garland Strip (hidden in standalone mobile app for crisp native chrome) */}
+      {!isAdminRoute && christmasEnabled && !isStandalonePwa && (
+        <ChristmasGarlandStrip />
+      )}
+
+      {/* Unified Full-Width Sticky Top Bar (compact native app bar on mobile/PWA, editorial storefront header on desktop) */}
       <header className="sticky top-0 z-30 w-full safe-top bg-white/95 backdrop-blur-sm border-b border-[#E7DCD6] shadow-[0_2px_10px_rgba(67,39,36,0.04)]">
-        <div className="max-w-6xl mx-auto min-h-[76px] sm:min-h-[92px] md:min-h-[108px] py-1.5 px-4 sm:px-6 flex items-center justify-between gap-3 sm:gap-6">
+        <div className="max-w-6xl mx-auto pwa-compact-header min-h-[60px] md:min-h-[96px] py-1 md:py-2 px-3.5 sm:px-6 flex items-center justify-between gap-2.5 sm:gap-6">
           <button
             type="button"
             onClick={() => switchTab("destaques")}
@@ -1193,7 +1315,7 @@ export default function App() {
             className="flex items-center whitespace-nowrap shrink-0 text-left"
           >
             {resolvedLogoUrl && !logoImgFailed ? (
-              <span className="block w-[160px] h-[64px] sm:w-[215px] sm:h-[86px] md:w-[250px] md:h-[100px] shrink-0 overflow-hidden flex items-center">
+              <span className="block w-[132px] h-[48px] sm:w-[175px] sm:h-[68px] md:w-[225px] md:h-[86px] shrink-0 overflow-hidden flex items-center">
                 <img
                   src={resolvedLogoUrl}
                   alt="Logo Neubas"
@@ -1203,7 +1325,7 @@ export default function App() {
                 />
               </span>
             ) : (
-              <span className="font-display font-extrabold text-3xl sm:text-4xl tracking-tight text-[#B81D38]">
+              <span className="font-display font-extrabold text-2xl sm:text-3xl md:text-4xl tracking-tight text-[#B81D38]">
                 Neubas
               </span>
             )}
@@ -1298,37 +1420,47 @@ export default function App() {
         </div>
       </header>
 
-      {/* Non-Sticky Regional Delivery Strip + "Como comprar?" Senior Help Button */}
+      {/* Non-Sticky Regional Delivery & Schedule Strip + "Como comprar?" Senior Help Button */}
       {!isAdminRoute && (
         <div className="w-full bg-[#FDFBF8] border-b border-[#E7DCD6]">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
-            <button
-              type="button"
-              onClick={() => setLocationModalOpen(true)}
-              className="min-h-[38px] inline-flex items-center gap-1.5 text-left text-[#432724] hover:text-[#B81D38] transition-colors"
-            >
-              <MapPin className="w-4 h-4 text-[#B81D38] shrink-0" />
-              <span>
-                {effectiveDeliveryLocation ? (
-                  <>
-                    <strong>
-                      {effectiveDeliveryLocation.city}
-                      {effectiveDeliveryLocation.uf
-                        ? ` - ${effectiveDeliveryLocation.uf}`
-                        : ""}
-                    </strong>{" "}
-                    <span className="text-[#1E5631] font-medium">
-                      ({effectiveDeliveryLocation.methodLabel})
-                    </span>
-                  </>
-                ) : (
-                  <strong>Onde você está? (Pinheiros ou CEP)</strong>
-                )}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <button
+                type="button"
+                onClick={() => setLocationModalOpen(true)}
+                className="min-h-[36px] inline-flex items-center gap-1.5 text-left text-[#432724] hover:text-[#B81D38] transition-colors"
+              >
+                <MapPin className="w-4 h-4 text-[#B81D38] shrink-0" />
+                <span>
+                  {effectiveDeliveryLocation ? (
+                    <>
+                      <strong>
+                        {effectiveDeliveryLocation.city}
+                        {effectiveDeliveryLocation.uf
+                          ? ` - ${effectiveDeliveryLocation.uf}`
+                          : ""}
+                      </strong>{" "}
+                      <span className="text-[#1E5631] font-medium">
+                        ({effectiveDeliveryLocation.methodLabel})
+                      </span>
+                    </>
+                  ) : (
+                    <strong>Onde você está? (Pinheiros ou CEP)</strong>
+                  )}
+                </span>
+                <span className="underline font-bold text-[#B81D38] ml-1 whitespace-nowrap">
+                  {effectiveDeliveryLocation ? "Trocar" : "Informar"}
+                </span>
+              </button>
+
+              <span className="hidden lg:inline text-[#D8C9C1]" aria-hidden="true">
+                |
               </span>
-              <span className="underline font-bold text-[#B81D38] ml-1 whitespace-nowrap">
-                {effectiveDeliveryLocation ? "Trocar" : "Informar"}
+              <span className="hidden lg:inline text-xs font-medium text-[#432724]/80">
+                Retirada grátis · Entrega R$ 5 (a partir de R$ 50)
+                {isBeforeChristmasDeadline() ? " · Natal até 23/12" : ""}
               </span>
-            </button>
+            </div>
 
             <div className="flex items-center gap-2">
               {activeInPersonEvents.some((ev) => ev.active) && (
@@ -1348,17 +1480,17 @@ export default function App() {
                         ?.scrollIntoView({ behavior: "smooth", block: "start" });
                     }
                   }}
-                  className="min-h-[38px] px-3 rounded-lg bg-[#F2F8F4] border border-[#1E5631]/25 text-xs font-bold text-[#1E5631] hover:border-[#1E5631] inline-flex items-center gap-1.5 whitespace-nowrap active-press"
+                  className="min-h-[36px] px-3 rounded-lg bg-[#F2F8F4] border border-[#1E5631]/25 text-xs font-bold text-[#1E5631] hover:border-[#1E5631] inline-flex items-center gap-1.5 whitespace-nowrap active-press"
                 >
                   <CalendarClock className="w-4 h-4 shrink-0" />
-                  <span>Onde vamos estar</span>
+                  <span>Onde estaremos</span>
                 </button>
               )}
 
               <button
                 type="button"
                 onClick={() => setTutorialOpen(true)}
-                className="min-h-[38px] px-3 rounded-lg bg-white border border-[#E7DCD6] text-xs font-bold text-[#432724] hover:border-[#B81D38] inline-flex items-center gap-1.5 whitespace-nowrap active-press"
+                className="min-h-[36px] px-3 rounded-lg bg-white border border-[#E7DCD6] text-xs font-bold text-[#432724] hover:border-[#B81D38] inline-flex items-center gap-1.5 whitespace-nowrap active-press"
               >
                 <HelpCircle className="w-4 h-4 text-[#1E5631]" />
                 <span>Como comprar?</span>
@@ -1457,7 +1589,7 @@ export default function App() {
           </div>
         ) : activeTab === "destaques" ? (
           <div className="space-y-7 pb-4">
-            {/* Video Shop Carousel directly at the top of the home screen */}
+            {/* Video Shop Carousel directly at the top of the home screen (untouched) */}
             <ReelsCarousel
               products={products}
               basketQuantities={basket.items}
@@ -1471,40 +1603,45 @@ export default function App() {
               onRemoveFromBasket={handleRemoveFromBasket}
             />
 
-            {/* Clear, accessible catalog CTA placed naturally right below the Video Shop */}
-            <div className="flex justify-center sm:justify-start">
-              <button
-                type="button"
-                onClick={() => switchTab("mesa", "Todos")}
-                className="w-full sm:w-auto min-h-[54px] px-6 py-3 rounded-2xl bg-[#B81D38] hover:bg-[#9E172F] text-white shadow-neubas active-press font-display font-extrabold text-base inline-flex items-center justify-center gap-2.5 whitespace-nowrap"
-              >
-                <ShoppingBasket className="w-5 h-5 shrink-0" />
-                <span>Ver catálogo completo</span>
-                <ArrowRight className="w-5 h-5 shrink-0" />
-              </button>
-            </div>
+            {/* Curated Best-Sellers 9:16 Showcase (mobile snap stories / desktop editorial grid) */}
+            <BestSellersStories
+              products={products}
+              basketQuantities={basket.items}
+              deliveryLocation={effectiveDeliveryLocation}
+              config={activeHomeShowcase.favorites}
+              onAddToBasket={handleAddToBasket}
+              onRemoveFromBasket={handleRemoveFromBasket}
+              onOpenFullCatalog={() => switchTab("mesa", "Todos")}
+            />
 
-            {/* Dedicated In-Person Schedule Section: Onde Vamos Estar */}
+            {/* Artisanal Brand Pillars ("O que faz um doce Neubas ser diferente?") */}
+            <NeubasBenefitsSection config={activeHomeShowcase.benefits} />
+
+            {/* Dedicated In-Person Schedule Section: Onde Vamos Estar + Google Maps */}
             <OndeEstamosSection events={activeInPersonEvents} />
 
             {/* Seasonal / Made-to-Order Showcase Section */}
-            {seasonalProducts.length > 0 && (
+            {activeHomeShowcase.seasonal.enabled && seasonalProducts.length > 0 && (
               <section
-                aria-label="Sazonais e sob encomenda"
+                aria-label={activeHomeShowcase.seasonal.title}
                 className="rounded-3xl border border-[#C89B3C]/35 bg-[#FDFBF8] p-4 sm:p-5 space-y-4"
               >
                 <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
                   <div>
-                    <p className="text-xs font-bold text-[#9A6B16] inline-flex items-center gap-1.5">
-                      <CalendarClock className="w-4 h-4" />
-                      <span>Preparados especialmente para o seu pedido</span>
-                    </p>
+                    {activeHomeShowcase.seasonal.kicker.trim() && (
+                      <p className="text-xs font-bold text-[#9A6B16] inline-flex items-center gap-1.5">
+                        <CalendarClock className="w-4 h-4" />
+                        <span>{activeHomeShowcase.seasonal.kicker}</span>
+                      </p>
+                    )}
                     <h2 className="font-display font-extrabold text-2xl sm:text-[26px] leading-tight text-[#432724] mt-0.5">
-                      Sazonais e sob encomenda
+                      {activeHomeShowcase.seasonal.title}
                     </h2>
-                    <p className="text-xs sm:text-sm text-[#432724]/75 mt-0.5">
-                      Receitas tradicionais da roça, geleias de tacho e sobremesas feitas por encomenda (não ficam a pronta entrega todos os dias).
-                    </p>
+                    {activeHomeShowcase.seasonal.subtitle.trim() && (
+                      <p className="text-xs sm:text-sm text-[#432724]/75 mt-0.5">
+                        {activeHomeShowcase.seasonal.subtitle}
+                      </p>
+                    )}
                   </div>
 
                   <button
@@ -1521,12 +1658,17 @@ export default function App() {
                   data-horizontal-scroll="true"
                   className="flex gap-3.5 overflow-x-auto snap-x snap-mandatory pb-2 -mx-2 px-2 sm:mx-0 sm:px-0 no-scrollbar swipe-scroll-x"
                 >
-                  {seasonalProducts.slice(0, 10).map((product) => {
+                  {seasonalProducts.slice(0, 12).map((product) => {
                     const qty = basket.items[product.id] ?? 0;
                     const available = isProductAvailableForLocation(
                       product,
                       effectiveDeliveryLocation
                     );
+                    const cardNote =
+                      activeHomeShowcase.seasonal.cardNotes?.[product.id]?.trim() ||
+                      "";
+                    const cardLabel =
+                      activeHomeShowcase.seasonal.defaultCardLabel.trim();
                     return (
                       <article
                         key={product.id}
@@ -1546,17 +1688,23 @@ export default function App() {
 
                         <div className="p-3 flex-1 flex flex-col justify-between gap-2.5">
                           <div className="space-y-0.5">
-                            <p className="text-[11px] font-bold text-[#9A6B16]">
-                              Feito sob encomenda
-                            </p>
+                            {cardLabel && (
+                              <p className="text-[11px] font-bold text-[#9A6B16]">
+                                {cardLabel}
+                              </p>
+                            )}
                             <h3 className="font-display font-extrabold text-sm leading-snug text-[#432724] line-clamp-2">
                               {product.name}
                             </h3>
-                            {(product.unitLabel || product.weight) && (
+                            {cardNote ? (
+                              <p className="text-xs text-[#432724]/75 leading-snug line-clamp-2 pt-0.5">
+                                {cardNote}
+                              </p>
+                            ) : (product.unitLabel || product.weight) ? (
                               <p className="text-xs text-[#5A2A45] font-medium truncate">
                                 {product.unitLabel || product.weight}
                               </p>
-                            )}
+                            ) : null}
                           </div>
 
                           <div className="space-y-2">
@@ -1757,6 +1905,89 @@ export default function App() {
         )}
       </main>
 
+      {/* Desktop Website Storefront Footer (hidden on mobile & installed PWA app) */}
+      {!isAdminRoute && !isStandalonePwa && (
+        <footer className="hidden md:block pwa-hide-in-app border-t border-[#E7DCD6] bg-[#FDFBF8] text-[#432724]">
+          <div className="max-w-6xl mx-auto px-6 py-10 grid grid-cols-1 md:grid-cols-12 gap-8">
+            <div className="md:col-span-5 space-y-2.5">
+              <p className="font-display font-extrabold text-2xl text-[#B81D38]">
+                {brand.brandName || "Neubas Confeitaria Artesanal"}
+              </p>
+              <p className="text-sm text-[#432724]/80 leading-relaxed max-w-md">
+                Cookies artesanais recheados, bolos caseiros, geleias de tacho, linha fitness e cestas presenteáveis preparados sob encomenda em Pinheiros - ES.
+              </p>
+              <p className="text-xs font-bold text-[#1E5631]">
+                Pinheiros, Espírito Santo · CEP 29980-000
+              </p>
+            </div>
+
+            <div className="md:col-span-4 space-y-2 text-sm">
+              <p className="font-display font-extrabold text-base text-[#432724]">
+                Entregas e encomendas
+              </p>
+              <ul className="space-y-1.5 text-xs text-[#432724]/80 leading-relaxed">
+                <li>
+                  <strong>Retirada na loja (Grátis):</strong> Seg–Sex após 18h, Sábado após 13h30 e Domingo o dia todo (em dezembro, almoço a partir de R$ 50).
+                </li>
+                <li>
+                  <strong>Entrega em Pinheiros ({formatBRL(activeShippingConfig.pinheirosFee)}):</strong> Liberada para pedidos a partir de R$ 50,00 · Prazo de 40 min a 1h nos fins de semana ou à noite.
+                </li>
+                <li>
+                  <strong>Natal:</strong> Encomendas para 24 e 25/12 aceitas até 23/12.
+                </li>
+                <li>
+                  <strong>Rastreio no app:</strong> Acompanhe seu pedido (Agendado, Em preparo, Saiu para entrega e Entregue) na aba Conta.
+                </li>
+              </ul>
+            </div>
+
+            <div className="md:col-span-3 space-y-2.5 text-sm">
+              <p className="font-display font-extrabold text-base text-[#432724]">
+                Navegação rápida
+              </p>
+              <div className="flex flex-col items-start gap-1.5 text-xs font-bold">
+                <button
+                  type="button"
+                  onClick={() => switchTab("destaques")}
+                  className="text-[#432724]/80 hover:text-[#B81D38] transition-colors"
+                >
+                  Destaques e vídeo shop
+                </button>
+                <button
+                  type="button"
+                  onClick={() => switchTab("mesa", "Todos")}
+                  className="text-[#432724]/80 hover:text-[#B81D38] transition-colors"
+                >
+                  Montar cesta completa
+                </button>
+                <button
+                  type="button"
+                  onClick={() => switchTab("mesa", "Linha Fitness")}
+                  className="text-[#432724]/80 hover:text-[#B81D38] transition-colors"
+                >
+                  Linha Fitness &amp; Restrições
+                </button>
+                <button
+                  type="button"
+                  onClick={() => switchTab("club")}
+                  className="text-[#432724]/80 hover:text-[#B81D38] transition-colors"
+                >
+                  Club Neubas (assinatura)
+                </button>
+                <a
+                  href={buildWhatsAppUrl("Olá Neubas! Vim pelo site e quero fazer uma encomenda.")}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[#1E5631] hover:underline"
+                >
+                  Falar no WhatsApp
+                </a>
+              </div>
+            </div>
+          </div>
+        </footer>
+      )}
+
       {/* Persistent High-Visibility Bottom Basket Bar */}
       {showFloatingBasketBar && (
         <div
@@ -1813,11 +2044,11 @@ export default function App() {
         aria-label="Navegação principal"
         className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white border-t border-[#E7DCD6] shadow-[0_-4px_14px_rgba(67,39,36,0.06)] safe-bottom"
       >
-        <div className="h-[66px] grid grid-cols-4 items-center px-1.5">
+        <div className="h-[60px] grid grid-cols-4 items-center px-1.5">
           {(
             [
-              { id: "destaques", label: "Destaques", icon: Flame },
-              { id: "mesa", label: "Montar Cesta", icon: ShoppingBasket },
+              { id: "destaques", label: "Início", icon: Flame },
+              { id: "mesa", label: "Cesta", icon: ShoppingBasket },
               { id: "club", label: "Club", icon: Crown },
               { id: "conta", label: "Conta", icon: User },
             ] as const
@@ -1830,7 +2061,7 @@ export default function App() {
                 type="button"
                 onClick={() => switchTab(tab.id)}
                 aria-current={isActive ? "page" : undefined}
-                className={`relative min-h-[52px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                className={`relative min-h-[48px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors ${
                   isActive
                     ? "bg-[#B81D38] text-white shadow-neubas-sm"
                     : "text-[#432724]/70 hover:text-[#432724]"

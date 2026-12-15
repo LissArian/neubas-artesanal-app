@@ -1,5 +1,6 @@
 import {
   Ban,
+  Calendar,
   CheckCircle2,
   ChefHat,
   Clock,
@@ -12,8 +13,16 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { formatBRL } from "../config/neubasConfig";
+import type { CalendarEventDraft } from "../firebase";
 import { fetchAdminOrders, updateAdminOrderStatus } from "../services/neonApi";
 import type { OrderRecord, OrderStatus } from "../types/neubas";
+import {
+  formatDateYmdPtBr,
+  getTomorrowYmd,
+  getWindowMeta,
+  isChristmasTargetDate,
+} from "../utils/deliverySchedule";
+import { CalendarConfirmModal } from "./CalendarConfirmModal";
 
 type StatusFilter = "todos" | OrderStatus;
 
@@ -31,6 +40,13 @@ const STATUS_META: Record<
     label: "Novo pedido",
     dotClass: "bg-[#B81D38]",
     textClass: "text-[#B81D38]",
+    nextStatus: "em_preparo",
+    nextLabel: "Iniciar preparo",
+  },
+  agendado: {
+    label: "Agendado",
+    dotClass: "bg-[#5A2A45]",
+    textClass: "text-[#5A2A45]",
     nextStatus: "em_preparo",
     nextLabel: "Iniciar preparo",
   },
@@ -74,10 +90,12 @@ function buildCustomerWhatsAppHref(order: OrderRecord, status: OrderStatus): str
   const firstName = (order.customer.name || "").trim().split(" ")[0] || "olá";
 
   let text = `Olá ${firstName}! Aqui é da Neubas sobre o seu pedido ${order.code}.`;
-  if (status === "em_preparo") {
+  if (status === "agendado") {
+    text = `Olá ${firstName}! Seu pedido ${order.code} está agendado e confirmado na agenda da Neubas.`;
+  } else if (status === "em_preparo") {
     text = `Olá ${firstName}! Seu pedido ${order.code} já está sendo preparado com carinho aqui na cozinha da Neubas.`;
   } else if (status === "saiu_entrega") {
-    text = `Olá ${firstName}! Seu pedido ${order.code} acabou de sair para entrega!`;
+    text = `Olá ${firstName}! Seu pedido ${order.code} acabou de sair para entrega! (Prazo estimado: 40 min a 1 hora).`;
   } else if (status === "entregue") {
     text = `Olá ${firstName}! Confirmamos a entrega do pedido ${order.code}. Esperamos que goste muito!`;
   } else if (status === "cancelado") {
@@ -115,6 +133,58 @@ export function AdminOrdersManager({ onOpenCountChange }: AdminOrdersManagerProp
   const [cancelingCode, setCancelingCode] = useState<string | null>(null);
   const [cancelReasonDraft, setCancelReasonDraft] = useState("");
   const [feedback, setFeedback] = useState("");
+  const [calendarTargetOrder, setCalendarTargetOrder] =
+    useState<OrderRecord | null>(null);
+  const [syncedCalendarCodes, setSyncedCalendarCodes] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem("neubas_admin_calendar_synced_codes");
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.filter((x) => typeof x === "string") : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const calendarDraft: CalendarEventDraft | null = useMemo(() => {
+    if (!calendarTargetOrder) return null;
+    const winMeta = getWindowMeta(calendarTargetOrder.scheduledWindow);
+    const itemsList = calendarTargetOrder.items
+      .map((item) => `• ${item.quantity}x ${item.title}`)
+      .join("\n");
+    return {
+      summary: `Pedido ${calendarTargetOrder.code} — ${calendarTargetOrder.customer.name}`,
+      description: [
+        `Cliente: ${calendarTargetOrder.customer.name}`,
+        calendarTargetOrder.customer.whatsapp
+          ? `WhatsApp: ${calendarTargetOrder.customer.whatsapp}`
+          : "",
+        `Recebimento: ${calendarTargetOrder.deliveryMethod || "A combinar"}`,
+        calendarTargetOrder.scheduledWindow
+          ? `Janela: ${calendarTargetOrder.scheduledWindow}`
+          : "",
+        `Pagamento: ${calendarTargetOrder.payment} · Total ${formatBRL(calendarTargetOrder.total)}`,
+        "",
+        "Itens:",
+        itemsList,
+      ]
+        .filter(Boolean)
+        .join("\n"),
+      location:
+        [
+          calendarTargetOrder.customer.address,
+          calendarTargetOrder.customer.number
+            ? `nº ${calendarTargetOrder.customer.number}`
+            : "",
+        ]
+          .filter(Boolean)
+          .join(", ") || "Pinheiros - ES",
+      dateYmd: calendarTargetOrder.scheduledDate || getTomorrowYmd(),
+      startHour: winMeta.startHour,
+      startMinute: winMeta.startMinute,
+      durationMinutes: winMeta.durationMinutes,
+    };
+  }, [calendarTargetOrder]);
 
   const loadOrders = useCallback(async () => {
     setLoading(true);
@@ -138,7 +208,7 @@ export function AdminOrdersManager({ onOpenCountChange }: AdminOrdersManagerProp
     setOrders(result.orders);
     const openCount = result.orders.filter((o) => {
       const st = o.orderStatus ?? "novo";
-      return st === "novo" || st === "em_preparo";
+      return st === "novo" || st === "agendado" || st === "em_preparo";
     }).length;
     onOpenCountChange?.(openCount);
   }, [onOpenCountChange]);
@@ -151,6 +221,7 @@ export function AdminOrdersManager({ onOpenCountChange }: AdminOrdersManagerProp
     const map: Record<StatusFilter, number> = {
       todos: orders.length,
       novo: 0,
+      agendado: 0,
       em_preparo: 0,
       saiu_entrega: 0,
       entregue: 0,
@@ -190,7 +261,7 @@ export function AdminOrdersManager({ onOpenCountChange }: AdminOrdersManagerProp
       const next = prev.map((item) => (item.code === updated.code ? updated : item));
       const openCount = next.filter((o) => {
         const st = o.orderStatus ?? "novo";
-        return st === "novo" || st === "em_preparo";
+        return st === "novo" || st === "agendado" || st === "em_preparo";
       }).length;
       onOpenCountChange?.(openCount);
       return next;
@@ -218,10 +289,14 @@ export function AdminOrdersManager({ onOpenCountChange }: AdminOrdersManagerProp
           </h3>
           <p className="text-xs sm:text-sm text-[#432724]/75 mt-0.5 tabular-nums">
             {counts.novo > 0
-              ? `${counts.novo} novo${counts.novo > 1 ? "s" : ""} aguardando preparo`
-              : "Nenhum pedido novo pendente"}
+              ? `${counts.novo} novo${counts.novo > 1 ? "s" : ""}`
+              : "Nenhum pedido novo"}
+            {counts.agendado > 0 ? ` · ${counts.agendado} agendado${counts.agendado > 1 ? "s" : ""}` : ""}
             {counts.em_preparo > 0 ? ` · ${counts.em_preparo} em preparo` : ""}
             {counts.saiu_entrega > 0 ? ` · ${counts.saiu_entrega} em entrega` : ""}
+          </p>
+          <p className="text-[11px] text-[#1E5631] font-medium mt-1">
+            Toque em <strong>Google Calendar</strong> em cada pedido para ativar seus alarmes automáticos (1 dia antes p/ agendados · 2h antes p/ mesmo dia).
           </p>
         </div>
 
@@ -246,6 +321,7 @@ export function AdminOrdersManager({ onOpenCountChange }: AdminOrdersManagerProp
           [
             { id: "todos", label: "Todos" },
             { id: "novo", label: "Novos" },
+            { id: "agendado", label: "Agendados" },
             { id: "em_preparo", label: "Em preparo" },
             { id: "saiu_entrega", label: "Saiu p/ entrega" },
             { id: "entregue", label: "Entregues" },
@@ -388,6 +464,26 @@ export function AdminOrdersManager({ onOpenCountChange }: AdminOrdersManagerProp
                       <MapPin className="w-3.5 h-3.5 text-[#B81D38] shrink-0" />
                       <span>{order.deliveryMethod || "Entrega combinada"}</span>
                     </p>
+                    {order.scheduledDate && (
+                      <p
+                        className={`text-xs font-extrabold inline-flex items-center gap-1.5 ${
+                          isChristmasTargetDate(order.scheduledDate)
+                            ? "text-[#B81D38]"
+                            : "text-[#1E5631]"
+                        }`}
+                      >
+                        <Calendar className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          {formatDateYmdPtBr(order.scheduledDate)}
+                          {order.scheduledWindow
+                            ? ` · ${order.scheduledWindow}`
+                            : ""}
+                          {isChristmasTargetDate(order.scheduledDate)
+                            ? " (Natal)"
+                            : ""}
+                        </span>
+                      </p>
+                    )}
                     {order.customer.address && (
                       <p className="leading-snug">
                         {order.customer.address}
@@ -556,6 +652,7 @@ export function AdminOrdersManager({ onOpenCountChange }: AdminOrdersManagerProp
                         className="min-h-[44px] rounded-xl border border-[#D8C9C1] bg-[#FDFBF8] px-3 text-xs sm:text-sm font-bold text-[#432724]"
                       >
                         <option value="novo">Novo pedido</option>
+                        <option value="agendado">Agendado</option>
                         <option value="em_preparo">Em preparo</option>
                         <option value="saiu_entrega">Saiu para entrega</option>
                         <option value="entregue">Entregue</option>
@@ -579,6 +676,25 @@ export function AdminOrdersManager({ onOpenCountChange }: AdminOrdersManagerProp
                     </>
                   )}
 
+                  {status !== "cancelado" && (
+                    <button
+                      type="button"
+                      onClick={() => setCalendarTargetOrder(order)}
+                      className={`min-h-[44px] px-3.5 rounded-xl border text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 active-press whitespace-nowrap ${
+                        syncedCalendarCodes.includes(order.code)
+                          ? "bg-[#F2F8F4] border-[#1E5631]/35 text-[#1E5631]"
+                          : "bg-white hover:bg-[#FDFBF8] border-[#D8C9C1] text-[#432724]"
+                      }`}
+                    >
+                      <Calendar className="w-4 h-4 text-[#B81D38]" />
+                      <span>
+                        {syncedCalendarCodes.includes(order.code)
+                          ? "No Calendar ✓"
+                          : "Google Calendar"}
+                      </span>
+                    </button>
+                  )}
+
                   {waHref && (
                     <a
                       href={waHref}
@@ -596,6 +712,34 @@ export function AdminOrdersManager({ onOpenCountChange }: AdminOrdersManagerProp
           })}
         </div>
       )}
+
+      <CalendarConfirmModal
+        isOpen={Boolean(calendarTargetOrder)}
+        draft={calendarDraft}
+        windowLabel={calendarTargetOrder?.scheduledWindow}
+        onClose={() => setCalendarTargetOrder(null)}
+        onScheduled={() => {
+          if (calendarTargetOrder) {
+            const code = calendarTargetOrder.code;
+            setSyncedCalendarCodes((prev) => {
+              if (prev.includes(code)) return prev;
+              const next = [code, ...prev].slice(0, 100);
+              try {
+                localStorage.setItem(
+                  "neubas_admin_calendar_synced_codes",
+                  JSON.stringify(next)
+                );
+              } catch {
+                // ignore storage errors
+              }
+              return next;
+            });
+            setFeedback(
+              `Pedido ${code} agendado no seu Google Calendar com alarmes automáticos!`
+            );
+          }
+        }}
+      />
     </div>
   );
 }

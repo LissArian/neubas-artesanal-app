@@ -165,3 +165,20 @@
     animation: none;
   }
 }
+
+/* Native app feel when installed as a PWA on mobile */
+@media (display-mode: standalone) {
+  html, body {
+    overscroll-behavior: none;
+    -webkit-touch-callout: none;
+  }
+
+  .pwa-compact-header {
+    min-height: 58px;
+  }
+
+  .pwa-hide-in-app {
+    display: none !important;
+  }
+}
+

@@ -28,6 +28,7 @@ import {
   CORREIOS_BOX_SPEC_LABEL,
   resolveShippingConfig,
 } from "../utils/shippingZones";
+import { AdminEventLocationPicker } from "./NeubasEventMap";
 
 interface AdminConfigProps {
   brand: BrandSettings;
@@ -765,6 +766,11 @@ export function ShippingAndThemeManager({
         dateLabel: ev.dateLabel.trim(),
         timeLabel: ev.timeLabel?.trim() || undefined,
         location: ev.location?.trim() || undefined,
+        address: ev.address?.trim() || undefined,
+        lat: typeof ev.lat === "number" ? ev.lat : undefined,
+        lng: typeof ev.lng === "number" ? ev.lng : undefined,
+        placeId: ev.placeId?.trim() || undefined,
+        giveawayNote: ev.giveawayNote?.trim() || undefined,
         note: ev.note?.trim() || undefined,
       }))
       .filter((ev) => ev.title && ev.dateLabel);
@@ -1125,39 +1131,87 @@ export function ShippingAndThemeManager({
                     </label>
                     <input
                       type="text"
-                      value={ev.location ?? ""}
+                      value={ev.address ?? ev.location ?? ""}
                       onChange={(e) =>
                         setEvents((prev) =>
                           prev.map((x) =>
                             x.id === ev.id
-                              ? { ...x, location: e.target.value }
+                              ? {
+                                  ...x,
+                                  location: e.target.value,
+                                  address: e.target.value,
+                                }
                               : x
                           )
                         )
                       }
-                      placeholder="Ex.: Praça central / Balneário"
+                      placeholder="Ex.: Praça central / Balneário de Pinheiros"
                       className="w-full min-h-[40px] rounded-xl border border-[#D8C9C1] bg-white px-3 text-sm"
                     />
                   </div>
                   <div>
                     <label className="block text-[11px] font-bold mb-1">
-                      Recado curto (opcional)
+                      Sorteio ou brinde especial no local (opcional)
                     </label>
                     <input
                       type="text"
-                      value={ev.note ?? ""}
+                      value={ev.giveawayNote ?? ""}
                       onChange={(e) =>
                         setEvents((prev) =>
                           prev.map((x) =>
-                            x.id === ev.id ? { ...x, note: e.target.value } : x
+                            x.id === ev.id
+                              ? { ...x, giveawayNote: e.target.value }
+                              : x
                           )
                         )
                       }
-                      placeholder="Ex.: Levando cookies, geleias e saladas de fruta!"
+                      placeholder="Ex.: Sorteio de uma Cesta Clássica às 16h!"
                       className="w-full min-h-[40px] rounded-xl border border-[#D8C9C1] bg-white px-3 text-sm"
                     />
                   </div>
                 </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold mb-1">
+                    Recado curto (opcional)
+                  </label>
+                  <input
+                    type="text"
+                    value={ev.note ?? ""}
+                    onChange={(e) =>
+                      setEvents((prev) =>
+                        prev.map((x) =>
+                          x.id === ev.id ? { ...x, note: e.target.value } : x
+                        )
+                      )
+                    }
+                    placeholder="Ex.: Levando cookies quentinhos, geleias e saladas de fruta!"
+                    className="w-full min-h-[40px] rounded-xl border border-[#D8C9C1] bg-white px-3 text-sm"
+                  />
+                </div>
+
+                <AdminEventLocationPicker
+                  lat={ev.lat}
+                  lng={ev.lng}
+                  address={ev.address}
+                  onChange={(patch) =>
+                    setEvents((prev) =>
+                      prev.map((x) =>
+                        x.id === ev.id
+                          ? {
+                              ...x,
+                              lat: patch.lat,
+                              lng: patch.lng,
+                              address: patch.address ?? x.address,
+                              location: patch.location ?? x.location,
+                              city: patch.city ?? x.city,
+                              placeId: patch.placeId ?? x.placeId,
+                            }
+                          : x
+                      )
+                    )
+                  }
+                />
               </div>
             ))}
           </div>

@@ -27,6 +27,7 @@ import type {
 import {
   getSelectedShippingOption,
   getShippingOptionsForLocation,
+  MIN_ORDER_FOR_DELIVERY,
   selectLocationShippingService,
 } from "../utils/shippingZones";
 
@@ -77,10 +78,27 @@ export function calculateBagTotals(
   const subtotal = Number((savedSubtotal + extraBasketTotal).toFixed(2));
   const hasClub = items.some((i) => i.type === "club" || i.freeShippingEligible);
 
-  const selectedOption = getSelectedShippingOption(
+  const rawSelectedOption = getSelectedShippingOption(
     deliveryLocation,
     shippingConfig
   );
+  const deliveryLockedByMinOrder =
+    !hasClub &&
+    rawSelectedOption.id === "cajazeiras_entrega" &&
+    subtotal < MIN_ORDER_FOR_DELIVERY;
+  const missingForDelivery = Math.max(
+    0,
+    Number((MIN_ORDER_FOR_DELIVERY - subtotal).toFixed(2))
+  );
+
+  // If local delivery is locked by the R$ 50 minimum, fall back cleanly to free store pickup
+  const selectedOption =
+    deliveryLockedByMinOrder && deliveryLocation
+      ? getShippingOptionsForLocation(deliveryLocation, shippingConfig).find(
+          (o) => o.id === "cajazeiras_loja"
+        ) ?? rawSelectedOption
+      : rawSelectedOption;
+
   const shippingQuotePending = !hasClub && selectedOption.quoteAfterOrder;
   const shipping =
     hasClub || shippingQuotePending ? 0 : Number(selectedOption.fee.toFixed(2));
@@ -92,13 +110,15 @@ export function calculateBagTotals(
     total,
     hasClub,
     shippingQuotePending,
+    deliveryLockedByMinOrder,
+    missingForDelivery,
     requiresAddress: selectedOption.requiresAddress,
     shippingDisplayLabel: hasClub
       ? "Grátis (Club Neubas)"
       : shippingQuotePending
         ? "Frete a combinar"
         : shipping === 0
-          ? "Grátis (com agendamento)"
+          ? "Grátis (retirada na loja)"
           : formatBRL(shipping),
     shippingMethodLabel: selectedOption.methodLabel,
   };
@@ -160,6 +180,7 @@ export function BagDrawer({
     total,
     hasClub,
     shippingQuotePending,
+    missingForDelivery,
     shippingDisplayLabel,
     shippingMethodLabel,
   } = calculateBagTotals(items, liveBasketTotal, deliveryLocation, shippingConfig);
@@ -167,7 +188,12 @@ export function BagDrawer({
   const deliveryOptions = deliveryLocation
     ? getShippingOptionsForLocation(deliveryLocation, shippingConfig)
     : [];
-  const selectedOption = getSelectedShippingOption(deliveryLocation, shippingConfig);
+  const rawSelectedOption = getSelectedShippingOption(deliveryLocation, shippingConfig);
+  const deliveryAllowed = hasClub || subtotal >= MIN_ORDER_FOR_DELIVERY;
+  const selectedOption =
+    !deliveryAllowed && rawSelectedOption.id === "cajazeiras_entrega"
+      ? deliveryOptions.find((o) => o.id === "cajazeiras_loja") ?? rawSelectedOption
+      : rawSelectedOption;
 
   const handleTouchStart = (e: React.TouchEvent<HTMLElement>) => {
     const t = e.touches[0];
@@ -300,37 +326,56 @@ export function BagDrawer({
             )}
           </div>
 
-          {/* Quick Delivery / Pickup / Presencial Mode Switcher */}
+          {/* Quick Delivery / Pickup Mode Switcher */}
           {deliveryLocation &&
             deliveryOptions.length > 1 &&
             onSelectLocation && (
-              <div className="pt-1 flex flex-wrap gap-1.5">
-                {deliveryOptions.map((opt) => {
-                  const active = selectedOption.id === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() =>
-                        onSelectLocation(
-                          selectLocationShippingService(
-                            deliveryLocation,
-                            opt.id,
-                            shippingConfig
-                          )
-                        )
-                      }
-                      aria-pressed={active}
-                      className={`min-h-[38px] px-2.5 py-1 rounded-lg border text-xs font-extrabold transition-colors inline-flex items-center gap-1.5 ${
-                        active
-                          ? "bg-[#1E5631] border-[#1E5631] text-white"
-                          : "bg-white border-[#D8C9C1] text-[#432724] hover:border-[#1E5631]"
-                      }`}
-                    >
-                      <span>{opt.shortName}</span>
-                    </button>
-                  );
-                })}
+              <div className="pt-1 space-y-1.5">
+                <div className="flex flex-wrap gap-1.5">
+                  {deliveryOptions.map((opt) => {
+                    const isMinLocked =
+                      opt.id === "cajazeiras_entrega" && !deliveryAllowed;
+                    const active = !isMinLocked && selectedOption.id === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={isMinLocked}
+                        onClick={() => {
+                          if (isMinLocked) return;
+                          onSelectLocation(
+                            selectLocationShippingService(
+                              deliveryLocation,
+                              opt.id,
+                              shippingConfig
+                            )
+                          );
+                        }}
+                        aria-pressed={active}
+                        className={`min-h-[38px] px-2.5 py-1 rounded-lg border text-xs font-extrabold transition-colors inline-flex items-center gap-1.5 ${
+                          isMinLocked
+                            ? "bg-[#F5F2F0] border-[#E0D6D0] text-[#432724]/45 cursor-not-allowed"
+                            : active
+                              ? "bg-[#1E5631] border-[#1E5631] text-white"
+                              : "bg-white border-[#D8C9C1] text-[#432724] hover:border-[#1E5631]"
+                        }`}
+                      >
+                        <span>
+                          {opt.shortName}
+                          {isMinLocked
+                            ? ` · mín. ${formatBRL(MIN_ORDER_FOR_DELIVERY)}`
+                            : ""}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {deliveryLocation.zone === "pinheiros" && !deliveryAllowed && (
+                  <p className="text-[11px] font-bold text-[#9A6B16]">
+                    Entrega liberada a partir de {formatBRL(MIN_ORDER_FOR_DELIVERY)} (faltam{" "}
+                    <span className="tabular-nums">{formatBRL(missingForDelivery)}</span>). Retirada na loja é sempre grátis!
+                  </p>
+                )}
               </div>
             )}
         </div>
