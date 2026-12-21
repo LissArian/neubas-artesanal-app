@@ -1,5 +1,4 @@
 import { auth } from "../firebase";
-import { verifyStaffCodeWithLimit } from "../config/neubasConfig";
 import type {
   AbandonedCartItemSummary,
   AbandonedCartRecord,
@@ -81,8 +80,12 @@ export async function loginAdminSession(
       error: data.error,
     };
   } catch {
-    // Fallback when running completely offline without backend
-    return verifyStaffCodeWithLimit(code);
+    // No client-side fallback: staff codes are verified ONLY server-side.
+    // Unlocking the admin UI offline would bypass all server rate limiting.
+    return {
+      ok: false,
+      error: "Sem conexão com o servidor. Verifique sua internet e tente novamente.",
+    };
   }
 }
 
@@ -742,7 +745,11 @@ export async function fetchMyNeonOrders(): Promise<OrderRecord[]> {
   }
 }
 
-export async function postOrderToNeon(order: OrderRecord): Promise<boolean> {
+export type PostOrderToNeonResult = "created" | "conflict" | "error";
+
+export async function postOrderToNeon(
+  order: OrderRecord
+): Promise<PostOrderToNeonResult> {
   try {
     const idToken = await getFirebaseIdToken();
     const cartSessionId = getOrCreateCartSessionId();
@@ -754,12 +761,17 @@ export async function postOrderToNeon(order: OrderRecord): Promise<boolean> {
       },
       body: JSON.stringify({ ...order, cartSessionId }),
     });
+    if (res.status === 409) {
+      // Order code collision — caller must retry with a freshly generated code
+      return "conflict";
+    }
     if (res.ok) {
       resetCartSessionId();
+      return "created";
     }
-    return res.ok;
+    return "error";
   } catch {
-    return false;
+    return "error";
   }
 }
 
@@ -791,8 +803,10 @@ export async function postNewsletterToNeon(email: string): Promise<boolean> {
 
 export interface InfinitePayLinkRequest {
   orderCode: string;
-  items: { description: string; quantity: number; unitPrice: number }[];
-  shipping: number;
+  // Legacy fields kept for compatibility — the server rebuilds the charge
+  // from the stored order and ignores client-sent amounts.
+  items?: { description: string; quantity: number; unitPrice: number }[];
+  shipping?: number;
   shippingLabel?: string;
   fallbackHandle?: string;
   customer?: { name?: string; email?: string; phone?: string };

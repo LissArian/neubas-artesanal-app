@@ -188,38 +188,44 @@ async function postToSheets(payload: Record<string, unknown>): Promise<boolean> 
   }
 }
 
-export async function submitOrderToBackend(order: OrderRecord): Promise<boolean> {
-  const [neonResult, sheetsResult] = await Promise.allSettled([
-    postOrderToNeon(order),
-    postToSheets({
-      aba: "Pedidos",
-      sheet: "Pedidos",
-      action: "pedido",
-      codigo: sanitizeForSheets(order.code),
-      data: order.createdAt,
-      nome: sanitizeForSheets(order.customer.name),
-      email: sanitizeForSheets(order.customer.email),
-      whatsapp: sanitizeForSheets(order.customer.whatsapp),
-      cep: sanitizeForSheets(order.customer.cep),
-      numero: sanitizeForSheets(order.customer.number),
-      endereco: sanitizeForSheets(order.customer.address),
-      pagamento: sanitizeForSheets(order.payment),
-      subtotal: order.subtotal,
-      frete: order.shipping,
-      total: order.total,
-      resumo: sanitizeForSheets(order.whatsappSummary),
-      itens: order.items.map((item) => ({
-        titulo: sanitizeForSheets(item.title),
-        tipo: item.type,
-        quantidade: item.quantity,
-        precoUnitario: item.unitPrice,
-        detalhes: sanitizeForSheets(item.subtitle),
-        recado: sanitizeForSheets(item.basketDetails?.cardMessage ?? ""),
-      })),
-    }),
-  ]);
-  const neonSaved = neonResult.status === "fulfilled" && neonResult.value;
-  const sheetsSaved = sheetsResult.status === "fulfilled" && sheetsResult.value;
+export async function submitOrderToBackend(
+  order: OrderRecord
+): Promise<{ synced: boolean; codeConflict: boolean }> {
+  // Check Neon first so an order code collision (HTTP 409) never writes a
+  // discarded row to Google Sheets before the caller retries with a new code.
+  const neonResult = await postOrderToNeon(order);
+  if (neonResult === "conflict") {
+    return { synced: false, codeConflict: true };
+  }
+
+  const neonSaved = neonResult === "created";
+  const sheetsSaved = await postToSheets({
+    aba: "Pedidos",
+    sheet: "Pedidos",
+    action: "pedido",
+    codigo: sanitizeForSheets(order.code),
+    data: order.createdAt,
+    nome: sanitizeForSheets(order.customer.name),
+    email: sanitizeForSheets(order.customer.email),
+    whatsapp: sanitizeForSheets(order.customer.whatsapp),
+    cep: sanitizeForSheets(order.customer.cep),
+    numero: sanitizeForSheets(order.customer.number),
+    endereco: sanitizeForSheets(order.customer.address),
+    pagamento: sanitizeForSheets(order.payment),
+    subtotal: order.subtotal,
+    frete: order.shipping,
+    total: order.total,
+    resumo: sanitizeForSheets(order.whatsappSummary),
+    itens: order.items.map((item) => ({
+      titulo: sanitizeForSheets(item.title),
+      tipo: item.type,
+      quantidade: item.quantity,
+      precoUnitario: item.unitPrice,
+      detalhes: sanitizeForSheets(item.subtitle),
+      recado: sanitizeForSheets(item.basketDetails?.cardMessage ?? ""),
+    })),
+  });
+
   const synced = neonSaved || sheetsSaved;
 
   // Store minimized order history locally (avoid duplicating sensitive address/email unnecessarily)
@@ -244,7 +250,7 @@ export async function submitOrderToBackend(order: OrderRecord): Promise<boolean>
     // ignore storage errors
   }
 
-  return synced;
+  return { synced, codeConflict: false };
 }
 
 export async function submitContactMessage(

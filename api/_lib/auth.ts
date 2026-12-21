@@ -16,16 +16,23 @@ const LOCKOUT_MS = 30_000;
 interface RateEntry {
   attempts: number;
   lockoutUntil: number;
+  lastSeen: number;
 }
 
 const loginRateMap = new Map<string, RateEntry>();
+const RATE_MAP_HARD_CAP = 10_000;
+const RATE_ENTRY_IDLE_MS = 10 * 60 * 1000;
+let lastRateMapSweep = 0;
 let fallbackEphemeralKey: Buffer | null = null;
+let warnedEphemeralKey = false;
 
+// Session tokens are derived ONLY from dedicated auth secrets. Never derive
+// them from DATABASE_URL: connection strings leak into logs/dashboards too
+// easily, and anyone holding one could forge admin tokens.
 function getSessionSigningKey(): Buffer {
   const envSeed =
     process.env.SESSION_SECRET?.trim() ||
-    process.env.ADMIN_PASSCODE?.trim() ||
-    process.env.DATABASE_URL?.trim();
+    process.env.ADMIN_PASSCODE?.trim();
 
   if (envSeed) {
     return crypto
@@ -36,6 +43,13 @@ function getSessionSigningKey(): Buffer {
 
   if (!fallbackEphemeralKey) {
     fallbackEphemeralKey = crypto.randomBytes(32);
+    if (!warnedEphemeralKey) {
+      warnedEphemeralKey = true;
+      console.warn(
+        "[segurança] SESSION_SECRET não definido: usando chave de sessão efêmera. " +
+          "Tokens admin expiram a cada restart/instância. Defina SESSION_SECRET no ambiente."
+      );
+    }
   }
   return fallbackEphemeralKey;
 }
@@ -66,11 +80,26 @@ export function verifyServerStaffCode(code: string): boolean {
   );
 }
 
+function sweepLoginRateMap(now: number): void {
+  if (now - lastRateMapSweep < 60_000) return;
+  lastRateMapSweep = now;
+  for (const [key, entry] of loginRateMap) {
+    if (entry.lockoutUntil <= now && now - entry.lastSeen > RATE_ENTRY_IDLE_MS) {
+      loginRateMap.delete(key);
+    }
+  }
+  // Safety valve against memory growth from forged source keys
+  if (loginRateMap.size > RATE_MAP_HARD_CAP) {
+    loginRateMap.clear();
+  }
+}
+
 export function checkLoginRateLimit(clientKey: string): {
   allowed: boolean;
   lockedSeconds?: number;
 } {
   const now = Date.now();
+  sweepLoginRateMap(now);
   const entry = loginRateMap.get(clientKey);
   if (!entry) return { allowed: true };
 
@@ -85,16 +114,23 @@ export function checkLoginRateLimit(clientKey: string): {
 }
 
 export function recordLoginAttempt(clientKey: string, success: boolean): number | undefined {
+  const now = Date.now();
+  sweepLoginRateMap(now);
   if (success) {
     loginRateMap.delete(clientKey);
     return undefined;
   }
 
-  const entry = loginRateMap.get(clientKey) ?? { attempts: 0, lockoutUntil: 0 };
+  const entry = loginRateMap.get(clientKey) ?? {
+    attempts: 0,
+    lockoutUntil: 0,
+    lastSeen: 0,
+  };
   entry.attempts += 1;
+  entry.lastSeen = now;
   if (entry.attempts >= MAX_ATTEMPTS) {
     entry.attempts = 0;
-    entry.lockoutUntil = Date.now() + LOCKOUT_MS;
+    entry.lockoutUntil = now + LOCKOUT_MS;
     loginRateMap.set(clientKey, entry);
     return Math.ceil(LOCKOUT_MS / 1000);
   }

@@ -2247,7 +2247,6 @@ export default function App() {
         savedCustomer={customer}
         deliveryLocation={effectiveDeliveryLocation}
         shippingConfig={activeShippingConfig}
-        brandInfinitePayHandle={brand.infinitePayHandle}
         onLocationDetected={handleSelectLocation}
         onClose={() => setCheckoutOpen(false)}
         onOrderCompleted={handleOrderCompleted}

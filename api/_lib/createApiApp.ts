@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import express, { type Express, type Request, type Response, Router } from "express";
+import crypto from "node:crypto";
+import express, { type Express, type NextFunction, type Request, type Response, Router } from "express";
 import {
   checkLoginRateLimit,
   extractFirebaseUserFromRequest,
@@ -32,6 +33,18 @@ import {
   saveMediaBuffer,
   saveMediaChunk,
 } from "./storage.ts";
+import {
+  BASKET_TIERS,
+  CLUB_PLANS,
+  DEFAULT_PACKAGING_OPTIONS,
+  DEFAULT_SHIPPING_CONFIG,
+} from "../../src/data/storeDefaults.ts";
+import type {
+  BasketTier,
+  ClubPlan,
+  PackagingOption,
+  ShippingConfig,
+} from "../../src/types/neubas.ts";
 
 const VALID_CATEGORIES = new Set([
   "Cookies",
@@ -74,6 +87,22 @@ const VALID_ORDER_STATUSES = new Set([
   "cancelado",
 ]);
 const ALLOWED_ICON_PROXY_HOSTS = new Set(["lh3.googleusercontent.com"]);
+
+const VALID_PAYMENT_METHODS = new Set([
+  "InfinitePay (Pix ou Cartão online)",
+  "Pix",
+  "Cartão de crédito",
+  "Dinheiro na entrega",
+]);
+
+// Hosts allowed to build public redirect/webhook URLs when APP_URL is unset.
+// Everything else (including forged x-forwarded-host headers) falls back to
+// the canonical storefront domain.
+const ALLOWED_PUBLIC_HOSTNAMES = new Set([
+  "neubas.com.br",
+  "www.neubas.com.br",
+]);
+const FALLBACK_PUBLIC_ORIGIN = "https://www.neubas.com.br";
 
 interface OrderDbRow {
   code: string;
@@ -812,11 +841,106 @@ async function resolveGooglePhotosShareUrl(rawUrl: string): Promise<string | nul
 }
 
 function getClientIp(req: Request): string {
+  // Behind Vercel/NGINX the edge proxy APPENDS the real client IP as the LAST
+  // x-forwarded-for entry; earlier entries are client-spoofable and must not
+  // be used as rate-limit keys.
   const fwd = req.headers["x-forwarded-for"];
   if (typeof fwd === "string" && fwd.length > 0) {
-    return fwd.split(",")[0].trim();
+    const parts = fwd
+      .split(",")
+      .map((p) => p.trim())
+      .filter(Boolean);
+    const last = parts[parts.length - 1];
+    if (last) return last;
   }
   return req.socket.remoteAddress || "unknown";
+}
+
+// ---------------------------------------------------------------------------
+// Lightweight fixed-window rate limiting for public write endpoints.
+// In-memory (per instance) — best effort, no external dependency.
+// ---------------------------------------------------------------------------
+interface PublicRateBucket {
+  count: number;
+  resetAt: number;
+}
+const publicRateBuckets = new Map<string, PublicRateBucket>();
+const PUBLIC_RATE_MAP_HARD_CAP = 20_000;
+let lastPublicRateSweep = 0;
+
+function hitPublicRateLimit(
+  key: string,
+  limit: number,
+  windowMs: number
+): { allowed: boolean; retryAfterSeconds: number } {
+  const now = Date.now();
+  if (now - lastPublicRateSweep > 60_000) {
+    lastPublicRateSweep = now;
+    for (const [bucketKey, bucket] of publicRateBuckets) {
+      if (bucket.resetAt <= now) publicRateBuckets.delete(bucketKey);
+    }
+    if (publicRateBuckets.size > PUBLIC_RATE_MAP_HARD_CAP) {
+      publicRateBuckets.clear();
+    }
+  }
+
+  const bucket = publicRateBuckets.get(key);
+  if (!bucket || bucket.resetAt <= now) {
+    publicRateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+    return { allowed: true, retryAfterSeconds: 0 };
+  }
+
+  bucket.count += 1;
+  if (bucket.count > limit) {
+    return {
+      allowed: false,
+      retryAfterSeconds: Math.max(1, Math.ceil((bucket.resetAt - now) / 1000)),
+    };
+  }
+  return { allowed: true, retryAfterSeconds: 0 };
+}
+
+function publicRateLimit(scope: string, limit: number, windowMs: number) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const decision = hitPublicRateLimit(
+      `${scope}:${getClientIp(req)}`,
+      limit,
+      windowMs
+    );
+    if (!decision.allowed) {
+      res.setHeader("Retry-After", String(decision.retryAfterSeconds));
+      res.status(429).json({
+        ok: false,
+        error: `Muitas requisições. Aguarde ${decision.retryAfterSeconds}s e tente novamente.`,
+      });
+      return;
+    }
+    next();
+  };
+}
+
+function getInfinitePayWebhookSecret(): string | null {
+  const secret = process.env.INFINITEPAY_WEBHOOK_SECRET?.trim();
+  return secret && secret.length >= 16 ? secret : null;
+}
+
+function timingSafeTextEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function isAllowedPublicHostname(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  if (ALLOWED_PUBLIC_HOSTNAMES.has(lower)) return true;
+  // Vercel preview/production deployments of this project
+  if (lower.endsWith(".vercel.app")) return true;
+  // Local development
+  if (lower === "localhost" || lower === "127.0.0.1" || lower === "::1") {
+    return true;
+  }
+  return false;
 }
 
 function resolvePublicOrigin(req: Request): string {
@@ -829,9 +953,12 @@ function resolvePublicOrigin(req: Request): string {
     typeof protoHeader === "string" && protoHeader.split(",")[0].trim() === "https"
       ? "https"
       : req.protocol || "https";
-  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim();
-  if (!host || !/^[a-zA-Z0-9.:-]+$/.test(host)) {
-    return "https://www.neubas.com.br";
+  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "")
+    .split(",")[0]
+    .trim();
+  const hostname = host.split(":")[0];
+  if (!host || !/^[a-zA-Z0-9.:-]+$/.test(host) || !isAllowedPublicHostname(hostname)) {
+    return FALLBACK_PUBLIC_ORIGIN;
   }
   return `${proto}://${host}`;
 }
@@ -930,19 +1057,342 @@ async function resolveActiveInfinitePayHandle(): Promise<string | null> {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Server-side order total recomputation — client-sent prices, discounts and
+// packaging fees are NEVER trusted. Every item, basket tier discount,
+// packaging fee and club plan is resolved strictly from live catalog/settings.
+// ---------------------------------------------------------------------------
+const MAX_ITEM_QTY = 99;
+const MAX_BASKET_DISCOUNT_PERCENT = 50;
+const MAX_BASKET_PACKAGING_FEE = 200;
+
+function clampMoney(val: number, min: number, max: number): number | null {
+  if (!Number.isFinite(val) || val < min || val > max) return null;
+  return Math.round(val * 100) / 100;
+}
+
+interface NormalizedBasketLine {
+  productId: string;
+  name: string;
+  qty: number;
+  unitPrice: number;
+}
+
+interface NormalizedOrderItem {
+  id: string;
+  type: string;
+  title: string;
+  subtitle: string;
+  unitPrice: number;
+  quantity: number;
+  basketDetails?: {
+    tierName: string;
+    discountPercent: number;
+    subtotalBeforeDiscount: number;
+    discountAmount: number;
+    packagingLabel: string;
+    packagingFee: number;
+    cardMessage: string;
+    lines: NormalizedBasketLine[];
+  };
+}
+
+export async function recomputeOrderItems(
+  pool: Pick<ReturnType<typeof getPool>, "query">,
+  rawItems: unknown[],
+  clubPlans: ClubPlan[],
+  basketTiers: BasketTier[] = BASKET_TIERS,
+  packagingOptions: PackagingOption[] = DEFAULT_PACKAGING_OPTIONS
+): Promise<{ items?: NormalizedOrderItem[]; subtotal?: number; error?: string }> {
+  // Gather candidate catalog product ids (single items + basket lines)
+  const productIds = new Set<string>();
+  for (const raw of rawItems) {
+    if (!raw || typeof raw !== "object") continue;
+    const item = raw as Record<string, unknown>;
+    if (item.type === "single" && typeof item.id === "string") {
+      productIds.add(item.id);
+    }
+    const bd = item.basketDetails as Record<string, unknown> | undefined;
+    const lines = bd && Array.isArray(bd.lines) ? bd.lines : [];
+    for (const line of lines) {
+      if (line && typeof line === "object") {
+        const pid = (line as Record<string, unknown>).productId;
+        if (typeof pid === "string") productIds.add(pid);
+      }
+    }
+  }
+
+  const priceById = new Map<string, number>();
+  const ids = [...productIds].filter((id) => SAFE_ID_RE.test(id)).slice(0, 200);
+  if (ids.length > 0) {
+    const res = await pool.query<{ id: string; price: number | string }>(
+      `SELECT id, price FROM products WHERE id = ANY($1::text[])`,
+      [ids]
+    );
+    for (const row of res.rows) priceById.set(row.id, Number(row.price));
+  }
+
+  const effectiveClubPlans = clubPlans.length > 0 ? clubPlans : CLUB_PLANS;
+  const clubPriceById = new Map<string, number>();
+  for (const plan of effectiveClubPlans) {
+    if (
+      plan &&
+      typeof plan.id === "string" &&
+      typeof plan.price === "number" &&
+      Number.isFinite(plan.price) &&
+      plan.price > 0
+    ) {
+      clubPriceById.set(plan.id, Math.round(plan.price * 100) / 100);
+    }
+  }
+
+  const effectiveBasketTiers = basketTiers.length > 0 ? basketTiers : BASKET_TIERS;
+  const effectivePackagingOptions =
+    packagingOptions.length > 0 ? packagingOptions : DEFAULT_PACKAGING_OPTIONS;
+
+  const items: NormalizedOrderItem[] = [];
+  let subtotal = 0;
+
+  for (const raw of rawItems) {
+    if (!raw || typeof raw !== "object") continue;
+    const item = raw as Record<string, unknown>;
+    const type =
+      item.type === "basket" || item.type === "club" ? item.type : "single";
+    const title = cleanString(item.title, 140);
+    const quantity = Math.floor(Number(item.quantity));
+    if (!title || !Number.isInteger(quantity) || quantity < 1 || quantity > MAX_ITEM_QTY) {
+      return { error: "Itens do pedido inválidos." };
+    }
+
+    let unitPrice: number | null = null;
+    let basketDetails: NormalizedOrderItem["basketDetails"];
+
+    if (type === "basket") {
+      const bd = (item.basketDetails ?? {}) as Record<string, unknown>;
+      const rawLines = Array.isArray(bd.lines) ? bd.lines.slice(0, 60) : [];
+      if (rawLines.length === 0) {
+        return { error: "Cesta sem itens." };
+      }
+      const lines: NormalizedBasketLine[] = [];
+      let linesTotal = 0;
+      for (const rawLine of rawLines) {
+        if (!rawLine || typeof rawLine !== "object") continue;
+        const line = rawLine as Record<string, unknown>;
+        const productId = cleanString(line.productId, 80);
+        const qty = Math.floor(Number(line.qty));
+        const price = productId ? priceById.get(productId) : undefined;
+        if (
+          !productId ||
+          !Number.isInteger(qty) ||
+          qty < 1 ||
+          qty > MAX_ITEM_QTY ||
+          price === undefined
+        ) {
+          return {
+            error:
+              "Item da cesta fora do cardápio atual. Atualize a página e monte a cesta novamente.",
+          };
+        }
+        linesTotal += price * qty;
+        lines.push({
+          productId,
+          name: cleanString(line.name, 140) || "Item",
+          qty,
+          unitPrice: price,
+        });
+      }
+      if (lines.length === 0) {
+        return { error: "Cesta sem itens válidos." };
+      }
+
+      // Resolve tier discount strictly from store basket tiers (never trust client discountPercent)
+      const tierName = cleanString(bd.tierName, 60);
+      const tierKey = tierName.toLowerCase();
+      const matchedTier = effectiveBasketTiers.find(
+        (t) =>
+          t.name.toLowerCase() === tierKey || t.id.toLowerCase() === tierKey
+      );
+      const discountPercent =
+        clampMoney(
+          matchedTier?.discountPercent ?? 0,
+          0,
+          MAX_BASKET_DISCOUNT_PERCENT
+        ) ?? 0;
+
+      // Resolve packaging fee strictly from store packaging options
+      const packagingLabel = cleanString(bd.packagingLabel, 80);
+      const packagingKey = packagingLabel.toLowerCase();
+      const matchedPackaging = effectivePackagingOptions.find(
+        (p) =>
+          p.name.toLowerCase() === packagingKey ||
+          p.id.toLowerCase() === packagingKey
+      );
+      const packagingFee =
+        clampMoney(
+          matchedPackaging?.fee ?? 0,
+          0,
+          MAX_BASKET_PACKAGING_FEE
+        ) ?? 0;
+
+      const linesTotalRounded = Math.round(linesTotal * 100) / 100;
+      unitPrice =
+        Math.round(
+          (linesTotalRounded * (1 - discountPercent / 100) + packagingFee) * 100
+        ) / 100;
+      basketDetails = {
+        tierName: matchedTier?.name || tierName,
+        discountPercent,
+        subtotalBeforeDiscount: linesTotalRounded,
+        discountAmount:
+          Math.round(linesTotalRounded * (discountPercent / 100) * 100) / 100,
+        packagingLabel: matchedPackaging?.name || packagingLabel,
+        packagingFee,
+        cardMessage: cleanString(bd.cardMessage, 200),
+        lines,
+      };
+    } else if (type === "club") {
+      const id = typeof item.id === "string" ? item.id : "";
+      const planPrice = clubPriceById.get(id);
+      if (planPrice === undefined) {
+        return {
+          error:
+            "Plano do Club fora do catálogo atual. Atualize a página e tente novamente.",
+        };
+      }
+      unitPrice = planPrice;
+    } else {
+      const id = typeof item.id === "string" ? item.id : "";
+      const catalogPrice = priceById.get(id);
+      if (catalogPrice === undefined) {
+        return {
+          error:
+            "Produto fora do cardápio atual. Atualize a página e tente novamente.",
+        };
+      }
+      unitPrice = catalogPrice;
+    }
+
+    if (unitPrice === null || !Number.isFinite(unitPrice) || unitPrice <= 0) {
+      return {
+        error: "Preço de item inválido. Atualize a página e tente novamente.",
+      };
+    }
+
+    subtotal += unitPrice * quantity;
+    items.push({
+      id: cleanString(item.id, 80),
+      type,
+      title,
+      subtitle: cleanString(item.subtitle, 160),
+      unitPrice,
+      quantity,
+      ...(basketDetails ? { basketDetails } : {}),
+    });
+  }
+
+  if (items.length === 0) {
+    return { error: "Pedido sem itens válidos." };
+  }
+
+  return { items, subtotal: Math.round(subtotal * 100) / 100 };
+}
+
+interface ServerShippingConfig {
+  pinheirosFee: number;
+  esFee: number;
+  esSedexFee: number;
+  vitoriaSedex12Fee: number;
+  brasilFee: number;
+  brasilSedexFee: number;
+  correiosEnabled: boolean;
+}
+
+function resolveServerShippingConfig(
+  override?: ShippingConfig
+): ServerShippingConfig {
+  const pick = (val: number | undefined, fallback: number) =>
+    typeof val === "number" && Number.isFinite(val) && val >= 0
+      ? Math.round(val * 100) / 100
+      : fallback;
+  const cfg: Partial<ShippingConfig> = override ?? {};
+  return {
+    pinheirosFee: pick(cfg.pinheirosFee, DEFAULT_SHIPPING_CONFIG.pinheirosFee),
+    esFee: pick(cfg.esFee, DEFAULT_SHIPPING_CONFIG.esFee),
+    esSedexFee: pick(cfg.esSedexFee, DEFAULT_SHIPPING_CONFIG.esSedexFee ?? 34),
+    vitoriaSedex12Fee: pick(
+      cfg.vitoriaSedex12Fee,
+      DEFAULT_SHIPPING_CONFIG.vitoriaSedex12Fee ?? 48.1
+    ),
+    brasilFee: pick(cfg.brasilFee, DEFAULT_SHIPPING_CONFIG.brasilFee),
+    brasilSedexFee: pick(
+      cfg.brasilSedexFee,
+      DEFAULT_SHIPPING_CONFIG.brasilSedexFee ?? 71.4
+    ),
+    correiosEnabled: Boolean(cfg.correiosEnabled),
+  };
+}
+
+function allowedShippingFees(
+  zone: string | null,
+  cfg: ServerShippingConfig
+): number[] {
+  // 0 is always allowed: store pickup, Club Neubas free shipping and
+  // "frete a combinar" (quote after checkout) flows.
+  const fees = new Set<number>([0]);
+  const zoneKey = (zone || "").toLowerCase();
+  if (!zoneKey || zoneKey === "pinheiros") {
+    fees.add(cfg.pinheirosFee);
+  }
+  if (cfg.correiosEnabled) {
+    if (!zoneKey || zoneKey === "es") {
+      fees.add(cfg.esFee);
+      fees.add(cfg.esSedexFee);
+      fees.add(cfg.vitoriaSedex12Fee);
+    }
+    if (!zoneKey || zoneKey === "brasil") {
+      fees.add(cfg.brasilFee);
+      fees.add(cfg.brasilSedexFee);
+    }
+  }
+  return [...fees];
+}
+
+function matchAllowedShippingFee(
+  clientFee: number,
+  allowed: number[]
+): number | null {
+  for (const fee of allowed) {
+    if (Math.abs(fee - clientFee) <= 0.011) return fee;
+  }
+  return null;
+}
+
+async function loadBrandForOrders(pool: ReturnType<typeof getPool>) {
+  const res = await pool.query<BrandRow>(
+    `SELECT logo_url, app_icon_url, brand_name, infinite_pay_handle, store_config_json
+     FROM brand_settings WHERE id = 'default' LIMIT 1`
+  );
+  return mapBrandRow(res.rows[0]);
+}
+
 export function createApiRouter(): Router {
   const router = Router();
 
-  // Health & status check (safe metadata only, never exposes credentials)
+  // Baseline security headers on every API response. Admin/customer private
+  // endpoints additionally opt out of any caching.
+  router.use((req: Request, res: Response, next: NextFunction) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    if (req.path.startsWith("/admin") || req.path.startsWith("/me")) {
+      res.setHeader("Cache-Control", "no-store");
+    }
+    next();
+  });
+
+  // Health & status check (minimal metadata only)
   router.get("/health", async (_req: Request, res: Response) => {
     const dbConfigured = isDatabaseConfigured();
     if (!dbConfigured) {
-      res.json({
-        ok: true,
-        database: "unconfigured",
-        storage: isObjectStorageConfigured() ? "object-storage" : "none",
-        infinitePay: Boolean(sanitizeInfinitePayHandle(process.env.INFINITEPAY_HANDLE)),
-      });
+      res.json({ ok: true, database: "unconfigured" });
       return;
     }
 
@@ -950,20 +1400,10 @@ export function createApiRouter(): Router {
       await ensureSchema();
       const pool = getPool();
       await pool.query("SELECT 1");
-      const ipHandle = await resolveActiveInfinitePayHandle();
-      res.json({
-        ok: true,
-        database: "neon",
-        storage: isObjectStorageConfigured() ? "object-storage" : "postgres",
-        infinitePay: Boolean(ipHandle),
-      });
+      res.json({ ok: true, database: "neon" });
     } catch (err) {
       console.error("Neon health check failed:", err);
-      res.status(503).json({
-        ok: false,
-        database: "error",
-        storage: isObjectStorageConfigured() ? "object-storage" : "postgres",
-      });
+      res.status(503).json({ ok: false, database: "error" });
     }
   });
 
@@ -1451,10 +1891,7 @@ export function createApiRouter(): Router {
       } catch (err) {
         console.error("POST /api/admin/media failed:", err);
         res.status(500).json({
-          error:
-            err instanceof Error
-              ? err.message
-              : "Não foi possível salvar a mídia no banco Neon.",
+          error: "Não foi possível salvar a mídia. Tente novamente.",
         });
       }
     }
@@ -1486,11 +1923,9 @@ export function createApiRouter(): Router {
         });
         res.status(201).json(created);
       } catch (err) {
+        console.error("POST /api/admin/media/init failed:", err);
         res.status(400).json({
-          error:
-            err instanceof Error
-              ? err.message
-              : "Não foi possível iniciar o envio para o Neon.",
+          error: "Não foi possível iniciar o envio. Confira o arquivo e tente novamente.",
         });
       }
     }
@@ -1517,10 +1952,7 @@ export function createApiRouter(): Router {
       } catch (err) {
         console.error("POST /api/admin/media/:id/chunk/:index failed:", err);
         res.status(400).json({
-          error:
-            err instanceof Error
-              ? err.message
-              : "Falha ao salvar uma parte do arquivo no Neon.",
+          error: "Falha ao salvar uma parte do arquivo. Tente reenviar esta parte.",
         });
       }
     }
@@ -1543,10 +1975,7 @@ export function createApiRouter(): Router {
       } catch (err) {
         console.error("POST /api/admin/media/:id/complete failed:", err);
         res.status(400).json({
-          error:
-            err instanceof Error
-              ? err.message
-              : "Falha ao finalizar o envio da mídia no Neon.",
+          error: "Falha ao finalizar o envio da mídia. Tente novamente.",
         });
       }
     }
@@ -1763,33 +2192,30 @@ export function createApiRouter(): Router {
       try {
         await ensureSchema();
         const pool = getPool();
+        // PUT semantics: update only. Creating a product via PUT on a typo'd
+        // id silently duplicates the catalog — return 404 instead.
         const result = await pool.query<ProductRow>(
           `
-          INSERT INTO products (
-            id, pid, name, category, price, weight, unit_label, availability,
-            tag, dietary_info, local_only_pinheiros, description, image_url,
-            video_url, illustration, accent_color, featured_reel, visible, updated_at
-          )
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,now())
-          ON CONFLICT (id) DO UPDATE SET
-            pid = EXCLUDED.pid,
-            name = EXCLUDED.name,
-            category = EXCLUDED.category,
-            price = EXCLUDED.price,
-            weight = EXCLUDED.weight,
-            unit_label = EXCLUDED.unit_label,
-            availability = EXCLUDED.availability,
-            tag = EXCLUDED.tag,
-            dietary_info = EXCLUDED.dietary_info,
-            local_only_pinheiros = EXCLUDED.local_only_pinheiros,
-            description = EXCLUDED.description,
-            image_url = EXCLUDED.image_url,
-            video_url = EXCLUDED.video_url,
-            illustration = EXCLUDED.illustration,
-            accent_color = EXCLUDED.accent_color,
-            featured_reel = EXCLUDED.featured_reel,
-            visible = EXCLUDED.visible,
+          UPDATE products SET
+            pid = $2,
+            name = $3,
+            category = $4,
+            price = $5,
+            weight = $6,
+            unit_label = $7,
+            availability = $8,
+            tag = $9,
+            dietary_info = $10,
+            local_only_pinheiros = $11,
+            description = $12,
+            image_url = $13,
+            video_url = $14,
+            illustration = $15,
+            accent_color = $16,
+            featured_reel = $17,
+            visible = $18,
             updated_at = now()
+          WHERE id = $1
           RETURNING id, pid, name, category, price, weight, unit_label, availability,
                     tag, dietary_info, local_only_pinheiros, description, image_url,
                     video_url, illustration, accent_color, featured_reel, visible
@@ -1815,6 +2241,11 @@ export function createApiRouter(): Router {
             p.visible,
           ]
         );
+
+        if (result.rows.length === 0) {
+          res.status(404).json({ error: "Produto não encontrado." });
+          return;
+        }
 
         res.json({ product: mapProductRow(result.rows[0]) });
       } catch (err) {
@@ -1843,7 +2274,11 @@ export function createApiRouter(): Router {
       try {
         await ensureSchema();
         const pool = getPool();
-        await pool.query(`DELETE FROM products WHERE id = $1`, [id]);
+        const result = await pool.query(`DELETE FROM products WHERE id = $1`, [id]);
+        if (result.rowCount === 0) {
+          res.status(404).json({ error: "Produto não encontrado." });
+          return;
+        }
         res.json({ ok: true, id });
       } catch (err) {
         console.error("DELETE /api/admin/products/:id failed:", err);
@@ -2125,7 +2560,8 @@ export function createApiRouter(): Router {
       const body = (req.body ?? {}) as Record<string, unknown>;
       const profile = {
         name: cleanString(body.name, 120) || fbUser.displayName || "",
-        email: cleanString(body.email, 160) || fbUser.email,
+        // E-mail is identity: always the Firebase-verified one, never client input
+        email: fbUser.email,
         whatsapp: cleanString(body.whatsapp, 40),
         cep: cleanString(body.cep, 20),
         number: cleanString(body.number, 20),
@@ -2206,8 +2642,14 @@ export function createApiRouter(): Router {
     }
   });
 
-  // Public (optionally Firebase-authenticated): Save order record to Neon Postgres
-  router.post("/orders", express.json({ limit: "64kb" }), async (req: Request, res: Response) => {
+  // Public (optionally Firebase-authenticated): Save order record to Neon Postgres.
+  // Prices, subtotal, shipping and total are ALWAYS recomputed server-side
+  // from the live catalog — client-sent amounts are never trusted.
+  router.post(
+    "/orders",
+    publicRateLimit("orders", 20, 10 * 60 * 1000),
+    express.json({ limit: "64kb" }),
+    async (req: Request, res: Response) => {
     if (!isDatabaseConfigured()) {
       res.status(503).json({ ok: false, configured: false });
       return;
@@ -2215,22 +2657,27 @@ export function createApiRouter(): Router {
 
     const fbUser = await extractFirebaseUserFromRequest(req);
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const code = cleanString(body.code, 32);
+    const code = cleanString(body.code, 32).toUpperCase();
     const customer = (body.customer ?? {}) as Record<string, unknown>;
     const customerName = cleanString(customer.name, 120);
     const payment = cleanString(body.payment, 60);
-    const subtotal = Number(body.subtotal);
-    const shipping = Number(body.shipping);
-    const total = Number(body.total);
     const deliveryZone = cleanString(body.deliveryZone, 32) || null;
     const deliveryMethod = cleanString(body.deliveryMethod, 120) || null;
     const rawScheduledDate = cleanString(body.scheduledDate, 20);
     const scheduledDate = /^\d{4}-\d{2}-\d{2}$/.test(rawScheduledDate) ? rawScheduledDate : null;
     const scheduledWindow = cleanString(body.scheduledWindow, 80) || null;
-    const items = Array.isArray(body.items) ? body.items.slice(0, 60) : [];
+    const rawItems = Array.isArray(body.items) ? body.items.slice(0, 60) : [];
 
-    if (!code || !customerName || !payment || !Number.isFinite(total) || total < 0) {
+    if (!code || !SAFE_ID_RE.test(code) || !customerName) {
       res.status(400).json({ error: "Dados do pedido incompletos." });
+      return;
+    }
+    if (!VALID_PAYMENT_METHODS.has(payment)) {
+      res.status(400).json({ error: "Forma de pagamento inválida." });
+      return;
+    }
+    if (rawItems.length === 0) {
+      res.status(400).json({ error: "Pedido sem itens." });
       return;
     }
 
@@ -2238,15 +2685,59 @@ export function createApiRouter(): Router {
       timeZone: "America/Sao_Paulo",
     });
     const initialOrderStatus =
-      body.orderStatus === "agendado" ||
-      (scheduledDate && scheduledDate > todaySaoPaulo)
-        ? "agendado"
-        : "novo";
+      scheduledDate && scheduledDate > todaySaoPaulo ? "agendado" : "novo";
 
     try {
       await ensureSchema();
       const pool = getPool();
-      await pool.query(
+      const brand = await loadBrandForOrders(pool);
+
+      // 1) Recompute every line price from the live catalog
+      const recomputed = await recomputeOrderItems(
+        pool,
+        rawItems,
+        brand.clubPlans ?? CLUB_PLANS,
+        brand.basketTiers ?? BASKET_TIERS,
+        brand.packagingOptions ?? DEFAULT_PACKAGING_OPTIONS
+      );
+      if (recomputed.error || !recomputed.items || recomputed.subtotal === undefined) {
+        res.status(400).json({
+          error: recomputed.error || "Itens do pedido inválidos.",
+        });
+        return;
+      }
+
+      // 2) Validate shipping against fees allowed for the delivery zone
+      const clientShipping = Number(body.shipping);
+      const matchedShipping = matchAllowedShippingFee(
+        Number.isFinite(clientShipping) ? clientShipping : 0,
+        allowedShippingFees(
+          deliveryZone,
+          resolveServerShippingConfig(brand.shippingConfig)
+        )
+      );
+      if (matchedShipping === null) {
+        res.status(400).json({
+          error: "Frete desatualizado. Atualize a página e tente novamente.",
+        });
+        return;
+      }
+
+      const subtotal = recomputed.subtotal;
+      const shipping = matchedShipping;
+      const total = Math.round((subtotal + shipping) * 100) / 100;
+
+      const clientSubtotal = Number(body.subtotal);
+      if (
+        Number.isFinite(clientSubtotal) &&
+        Math.abs(clientSubtotal - subtotal) > 0.05
+      ) {
+        console.warn(
+          `POST /api/orders: client subtotal ${clientSubtotal} corrected to ${subtotal} (code ${code})`
+        );
+      }
+
+      const insertRes = await pool.query(
         `
         INSERT INTO orders (
           code, firebase_uid, customer_name, customer_email, customer_whatsapp,
@@ -2268,8 +2759,8 @@ export function createApiRouter(): Router {
           cleanString(customer.number, 20),
           cleanString(customer.address, 300),
           payment,
-          Number.isFinite(subtotal) ? subtotal : 0,
-          Number.isFinite(shipping) ? shipping : 0,
+          subtotal,
+          shipping,
           total,
           deliveryZone,
           deliveryMethod,
@@ -2277,9 +2768,19 @@ export function createApiRouter(): Router {
           scheduledWindow,
           initialOrderStatus,
           cleanString(body.whatsappSummary, 4000),
-          JSON.stringify(items),
+          JSON.stringify(recomputed.items),
         ]
       );
+
+      if (insertRes.rowCount === 0) {
+        // Order code collision: the client must retry with a fresh code
+        res.status(409).json({
+          ok: false,
+          codeConflict: true,
+          error: "Código do pedido em conflito. Tente novamente.",
+        });
+        return;
+      }
 
       const cartSessionId = cleanString(body.cartSessionId, 80);
       if (cartSessionId && SAFE_ID_RE.test(cartSessionId)) {
@@ -2316,8 +2817,12 @@ export function createApiRouter(): Router {
     }
   });
 
-  // Public safe order status tracking by order code (no PII exposed)
-  router.get("/orders/:code/track", async (req: Request, res: Response) => {
+  // Public safe order status tracking by order code (rate-limited: high-entropy
+  // codes + throttling make bulk enumeration impractical)
+  router.get(
+    "/orders/:code/track",
+    publicRateLimit("track", 60, 10 * 60 * 1000),
+    async (req: Request, res: Response) => {
     if (!isDatabaseConfigured()) {
       res.status(503).json({ ok: false, configured: false });
       return;
@@ -2348,7 +2853,7 @@ export function createApiRouter(): Router {
       if (!row) {
         res.status(404).json({
           ok: false,
-          error: "Pedido não encontrado. Confira o código (ex.: NB12345).",
+          error: "Pedido não encontrado. Confira o código (ex.: NBK7M2QX).",
         });
         return;
       }
@@ -2394,31 +2899,107 @@ export function createApiRouter(): Router {
     }
   });
 
-  // Public: Generate real InfinitePay Checkout Link (Checkout Integrado)
+  // Public: Generate real InfinitePay Checkout Link (Checkout Integrado).
+  // Line items and shipping are ALWAYS rebuilt from the stored order —
+  // client-sent prices are ignored, so the charged amount can't be tampered.
   router.post(
     "/payments/infinitepay",
+    publicRateLimit("payments", 20, 10 * 60 * 1000),
     express.json({ limit: "32kb" }),
     async (req: Request, res: Response) => {
       const body = (req.body ?? {}) as Record<string, unknown>;
-      const orderCode = cleanString(body.orderCode, 40);
+      const orderCode = cleanString(body.orderCode, 40).toUpperCase();
       if (!SAFE_ID_RE.test(orderCode)) {
         res.status(400).json({ ok: false, error: "Código do pedido inválido." });
         return;
       }
 
-      const rawItems = Array.isArray(body.items) ? body.items.slice(0, 50) : [];
-      const shipping = Number(body.shipping ?? 0);
+      if (!isDatabaseConfigured()) {
+        res.status(503).json({ ok: false, error: "Banco Neon não configurado." });
+        return;
+      }
 
+      const handle = await resolveActiveInfinitePayHandle();
+
+      if (!handle) {
+        res.status(200).json({
+          ok: false,
+          configured: false,
+          error:
+            "A InfiniteTag da loja ainda não foi cadastrada. Cadastre em Painel Admin → Logo & Pagamento.",
+        });
+        return;
+      }
+
+      // Load the stored order: the ONLY source of truth for what gets charged
+      let orderRow: {
+        items_json: unknown;
+        shipping: string | number;
+        payment_status: string | null;
+        order_status: string | null;
+        customer_name: string;
+        customer_email: string | null;
+        customer_whatsapp: string | null;
+      } | undefined;
+      try {
+        await ensureSchema();
+        const pool = getPool();
+        const orderRes = await pool.query<{
+          items_json: unknown;
+          shipping: string | number;
+          payment_status: string | null;
+          order_status: string | null;
+          customer_name: string;
+          customer_email: string | null;
+          customer_whatsapp: string | null;
+        }>(
+          `SELECT items_json, shipping, payment_status, order_status,
+                  customer_name, customer_email, customer_whatsapp
+           FROM orders WHERE UPPER(code) = $1 LIMIT 1`,
+          [orderCode]
+        );
+        orderRow = orderRes.rows[0];
+      } catch (err) {
+        console.error("POST /api/payments/infinitepay order lookup failed:", err);
+        res.status(500).json({ ok: false, error: "Falha ao consultar o pedido." });
+        return;
+      }
+
+      if (!orderRow) {
+        res.status(404).json({
+          ok: false,
+          error: "Pedido não encontrado. Registre o pedido antes de pagar.",
+        });
+        return;
+      }
+      if (orderRow.order_status === "cancelado") {
+        res.status(400).json({
+          ok: false,
+          error: "Este pedido foi cancelado e não pode ser pago.",
+        });
+        return;
+      }
+      if (orderRow.payment_status === "paid") {
+        res.status(400).json({
+          ok: false,
+          error: "Este pedido já consta como pago.",
+        });
+        return;
+      }
+
+      const storedItems = Array.isArray(orderRow.items_json)
+        ? orderRow.items_json
+        : [];
       const lineItems: { quantity: number; price: number; description: string }[] = [];
-      for (const entry of rawItems) {
+      for (const entry of storedItems) {
         if (!entry || typeof entry !== "object") continue;
         const obj = entry as Record<string, unknown>;
-        const description = cleanString(obj.description, 120);
+        const description = cleanString(obj.title, 120);
         const quantity = Math.floor(Number(obj.quantity));
         const unitPrice = Number(obj.unitPrice);
         if (
           !description ||
-          !Number.isFinite(quantity) ||
+          !Number.isInteger(quantity) ||
           quantity < 1 ||
           quantity > 99 ||
           !Number.isFinite(unitPrice) ||
@@ -2433,44 +3014,32 @@ export function createApiRouter(): Router {
         });
       }
 
+      const storedShipping = Number(orderRow.shipping);
+      if (Number.isFinite(storedShipping) && storedShipping > 0 && storedShipping <= 500) {
+        lineItems.push({
+          quantity: 1,
+          price: Math.round(storedShipping * 100),
+          description: "Frete de entrega",
+        });
+      }
+
       if (lineItems.length === 0) {
         res.status(400).json({ ok: false, error: "Nenhum item válido para cobrança." });
         return;
       }
 
-      if (Number.isFinite(shipping) && shipping > 0 && shipping <= 500) {
-        lineItems.push({
-          quantity: 1,
-          price: Math.round(shipping * 100),
-          description: cleanString(body.shippingLabel, 80) || "Frete de entrega",
-        });
-      }
-
-      const handle =
-        (await resolveActiveInfinitePayHandle()) ||
-        sanitizeInfinitePayHandle(body.fallbackHandle);
-
-      if (!handle) {
-        res.status(200).json({
-          ok: false,
-          configured: false,
-          error:
-            "A InfiniteTag da loja ainda não foi cadastrada. Cadastre em Painel Admin → Logo & Pagamento.",
-        });
-        return;
-      }
-
       const origin = resolvePublicOrigin(req);
       const redirectUrl = `${origin}/?pagamento=infinitepay&order_nsu=${encodeURIComponent(orderCode)}`;
-      const webhookUrl = origin.startsWith("https://")
-        ? `${origin}/api/webhooks/infinitepay`
-        : undefined;
+      const webhookSecret = getInfinitePayWebhookSecret();
+      const webhookUrl =
+        origin.startsWith("https://") && webhookSecret
+          ? `${origin}/api/webhooks/infinitepay?key=${encodeURIComponent(webhookSecret)}`
+          : undefined;
 
-      const customerInput = (body.customer ?? {}) as Record<string, unknown>;
       const customerPayload: Record<string, string> = {};
-      const cName = cleanString(customerInput.name, 100);
-      const cEmail = cleanString(customerInput.email, 140);
-      const cPhoneDigits = cleanString(customerInput.phone, 24).replace(/\D/g, "");
+      const cName = cleanString(orderRow.customer_name, 100);
+      const cEmail = cleanString(orderRow.customer_email ?? "", 140);
+      const cPhoneDigits = cleanString(orderRow.customer_whatsapp ?? "", 24).replace(/\D/g, "");
       if (cName) customerPayload.name = cName;
       if (cEmail && cEmail.includes("@")) customerPayload.email = cEmail;
       if (cPhoneDigits.length >= 10) {
@@ -2545,30 +3114,52 @@ export function createApiRouter(): Router {
         return;
       }
 
-      if (isDatabaseConfigured()) {
-        try {
-          await ensureSchema();
-          const pool = getPool();
-          await pool.query(
-            `UPDATE orders SET payment_url = $1, payment_status = 'awaiting_payment' WHERE code = $2`,
-            [checkoutUrl, orderCode]
-          );
-        } catch (err) {
-          console.error("Failed to store InfinitePay payment URL on order:", err);
-        }
+      // Store the payment URL only while the order is still payable — never
+      // overwrite an already-paid or cancelled order.
+      try {
+        const pool = getPool();
+        await pool.query(
+          `UPDATE orders SET payment_url = $1, payment_status = 'awaiting_payment'
+           WHERE UPPER(code) = $2 AND payment_status <> 'paid' AND order_status <> 'cancelado'`,
+          [checkoutUrl, orderCode]
+        );
+      } catch (err) {
+        console.error("Failed to store InfinitePay payment URL on order:", err);
       }
 
       res.status(200).json({ ok: true, configured: true, url: checkoutUrl });
     }
   );
 
-  // Public: InfinitePay Webhook receiver (marks order as paid in Neon Postgres)
+  // InfinitePay Webhook receiver (marks order as paid in Neon Postgres).
+  // SECURITY: the webhook URL carries a shared secret (?key=) configured via
+  // INFINITEPAY_WEBHOOK_SECRET. Without a valid secret no order is ever
+  // marked as paid — unauthenticated callers cannot forge payments.
   router.post(
     "/webhooks/infinitepay",
+    publicRateLimit("webhook", 120, 10 * 60 * 1000),
     express.json({ limit: "32kb" }),
     async (req: Request, res: Response) => {
+      const secret = getInfinitePayWebhookSecret();
+      if (!secret) {
+        // Fail closed: without a configured secret, auto-marking as paid is
+        // disabled. Payments still work; the owner confirms them manually.
+        res.status(200).json({
+          ok: true,
+          paid: false,
+          reason: "webhook_secret_not_configured",
+        });
+        return;
+      }
+
+      const providedKey = typeof req.query.key === "string" ? req.query.key : "";
+      if (!providedKey || !timingSafeTextEqual(providedKey, secret)) {
+        res.status(401).json({ ok: false, error: "Webhook não autorizado." });
+        return;
+      }
+
       const body = (req.body ?? {}) as Record<string, unknown>;
-      const orderNsu = cleanString(body.order_nsu, 40);
+      const orderNsu = cleanString(body.order_nsu, 40).toUpperCase();
       if (!SAFE_ID_RE.test(orderNsu)) {
         res.status(400).json({ ok: false, error: "order_nsu inválido." });
         return;
@@ -2582,11 +3173,62 @@ export function createApiRouter(): Router {
       try {
         await ensureSchema();
         const pool = getPool();
-        await pool.query(
-          `UPDATE orders SET payment_status = 'paid' WHERE code = $1`,
+        // Only pending orders in a payable state can transition to paid;
+        // cancelled orders and repeated webhooks are handled idempotently.
+        const result = await pool.query<{ total: string | number }>(
+          `UPDATE orders SET payment_status = 'paid', status_updated_at = now()
+           WHERE UPPER(code) = $1 AND order_status <> 'cancelado' AND payment_status <> 'paid'
+           RETURNING total`,
           [orderNsu]
         );
-        res.status(200).json({ ok: true, order_nsu: orderNsu });
+
+        if (result.rows.length === 0) {
+          const existing = await pool.query<{
+            order_status: string;
+            payment_status: string;
+          }>(
+            `SELECT order_status, payment_status FROM orders WHERE UPPER(code) = $1 LIMIT 1`,
+            [orderNsu]
+          );
+          const existingRow = existing.rows[0];
+          if (!existingRow) {
+            res.status(404).json({ ok: false, error: "Pedido não encontrado." });
+            return;
+          }
+          if (existingRow.payment_status === "paid") {
+            res.status(200).json({
+              ok: true,
+              paid: true,
+              alreadyPaid: true,
+              order_nsu: orderNsu,
+            });
+            return;
+          }
+          res.status(200).json({
+            ok: true,
+            paid: false,
+            reason: "order_cancelled",
+            order_nsu: orderNsu,
+          });
+          return;
+        }
+
+        // Best-effort amount cross-check (payload schema may vary: R$ or cents)
+        const paidAmount = Number(
+          body.amount ?? body.total ?? body.paid_amount ?? NaN
+        );
+        if (Number.isFinite(paidAmount)) {
+          const orderTotal = Number(result.rows[0].total);
+          const matchesReais = Math.abs(paidAmount - orderTotal) <= 0.05;
+          const matchesCents = Math.abs(paidAmount / 100 - orderTotal) <= 0.05;
+          if (!matchesReais && !matchesCents) {
+            console.warn(
+              `InfinitePay webhook: valor informado (${paidAmount}) diverge do pedido ${orderNsu} (R$ ${orderTotal}). Revisar manualmente.`
+            );
+          }
+        }
+
+        res.status(200).json({ ok: true, paid: true, order_nsu: orderNsu });
       } catch (err) {
         console.error("POST /api/webhooks/infinitepay failed:", err);
         res.status(500).json({ ok: false });
@@ -2595,7 +3237,11 @@ export function createApiRouter(): Router {
   );
 
   // Public: Save contact message
-  router.post("/messages", express.json({ limit: "32kb" }), async (req: Request, res: Response) => {
+  router.post(
+    "/messages",
+    publicRateLimit("messages", 10, 10 * 60 * 1000),
+    express.json({ limit: "32kb" }),
+    async (req: Request, res: Response) => {
     if (!isDatabaseConfigured()) {
       res.status(503).json({ ok: false, configured: false });
       return;
@@ -2629,6 +3275,7 @@ export function createApiRouter(): Router {
   // Public: Save newsletter email
   router.post(
     "/newsletter",
+    publicRateLimit("newsletter", 10, 10 * 60 * 1000),
     express.json({ limit: "8kb" }),
     async (req: Request, res: Response) => {
       if (!isDatabaseConfigured()) {
@@ -2660,6 +3307,7 @@ export function createApiRouter(): Router {
   // Public: Track active cart / abandoned checkout session (leads recovery)
   router.post(
     "/cart-session",
+    publicRateLimit("cart_session", 60, 10 * 60 * 1000),
     express.json({ limit: "32kb" }),
     async (req: Request, res: Response) => {
       if (!isDatabaseConfigured()) {
@@ -2782,6 +3430,7 @@ export function createApiRouter(): Router {
   // Public: Lightweight privacy-friendly pageview counter
   router.post(
     "/track-view",
+    publicRateLimit("track_view", 120, 10 * 60 * 1000),
     express.json({ limit: "4kb" }),
     async (req: Request, res: Response) => {
       if (!isDatabaseConfigured()) {

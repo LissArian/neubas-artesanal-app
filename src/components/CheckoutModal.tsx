@@ -74,7 +74,6 @@ interface CheckoutModalProps {
   savedCustomer: CustomerProfile | null;
   deliveryLocation: DeliveryLocation | null;
   shippingConfig?: ShippingConfig;
-  brandInfinitePayHandle?: string;
   onLocationDetected: (loc: DeliveryLocation) => void;
   onClose: () => void;
   onOrderCompleted: (order: OrderRecord, updatedCustomer: CustomerProfile) => void;
@@ -155,7 +154,6 @@ export function CheckoutModal({
   savedCustomer,
   deliveryLocation,
   shippingConfig,
-  brandInfinitePayHandle,
   onLocationDetected,
   onClose,
   onOrderCompleted,
@@ -364,8 +362,6 @@ export function CheckoutModal({
     }
 
     setSubmitting(true);
-    const code = generateOrderCode();
-    const createdAt = new Date().toISOString();
 
     const orderCustomer: CustomerProfile = requiresAddress
       ? {
@@ -407,94 +403,108 @@ export function CheckoutModal({
       ? "agendado"
       : "novo";
 
-    const initialOrder: OrderRecord = {
-      code,
-      createdAt,
-      customer: orderCustomer,
-      payment: form.payment,
-      items: [...items],
-      subtotal,
-      shipping,
-      total,
-      deliveryZone: activeLocation.zone,
-      deliveryMethod: shippingMethodLabel,
-      scheduledDate,
-      scheduledWindow,
-      orderStatus: initialOrderStatus,
-      whatsappSummary: buildOrderWhatsAppSummary(
+    // The backend rejects duplicated order codes (HTTP 409): regenerate the
+    // code and retry a few times before giving up.
+    let completedOrder: OrderRecord | null = null;
+
+    for (let attempt = 0; attempt < 3 && !completedOrder; attempt++) {
+      const code = generateOrderCode();
+      const createdAt = new Date().toISOString();
+
+      const initialOrder: OrderRecord = {
         code,
-        {
-          ...orderCustomer,
-          payment: form.payment,
-          scheduledDate,
-          scheduledWindow,
-        },
-        items,
+        createdAt,
+        customer: orderCustomer,
+        payment: form.payment,
+        items: [...items],
         subtotal,
-        total,
-        shippingMethodLabel,
-        requiresAddress,
-        shippingDisplayLabel,
-        shippingQuotePending
-      ),
-      syncedToSheets: false,
-    };
-
-    const synced = await submitOrderToBackend(initialOrder);
-
-    let paymentUrl: string | undefined;
-    if (form.payment === "InfinitePay (Pix ou Cartão online)") {
-      const linkRes = await createInfinitePayCheckoutLink({
-        orderCode: code,
-        items: items.map((item) => ({
-          description: item.title,
-          quantity: item.quantity,
-          unitPrice: item.unitPrice,
-        })),
         shipping,
-        shippingLabel: shippingMethodLabel,
-        fallbackHandle: brandInfinitePayHandle,
-        customer: {
-          name: orderCustomer.name,
-          email: orderCustomer.email,
-          phone: orderCustomer.whatsapp,
-        },
-      });
+        total,
+        deliveryZone: activeLocation.zone,
+        deliveryMethod: shippingMethodLabel,
+        scheduledDate,
+        scheduledWindow,
+        orderStatus: initialOrderStatus,
+        whatsappSummary: buildOrderWhatsAppSummary(
+          code,
+          {
+            ...orderCustomer,
+            payment: form.payment,
+            scheduledDate,
+            scheduledWindow,
+          },
+          items,
+          subtotal,
+          total,
+          shippingMethodLabel,
+          requiresAddress,
+          shippingDisplayLabel,
+          shippingQuotePending
+        ),
+        syncedToSheets: false,
+      };
 
-      if (linkRes.ok && linkRes.url) {
-        paymentUrl = linkRes.url;
-      } else if (linkRes.error) {
-        setInfinitePayNotice(linkRes.error);
+      const submitRes = await submitOrderToBackend(initialOrder);
+      if (submitRes.codeConflict) {
+        continue;
       }
+
+      let paymentUrl: string | undefined;
+      if (form.payment === "InfinitePay (Pix ou Cartão online)") {
+        // The server rebuilds the charge from the stored order — only the
+        // order code is needed to generate the checkout link.
+        const linkRes = await createInfinitePayCheckoutLink({
+          orderCode: code,
+          customer: {
+            name: orderCustomer.name,
+            email: orderCustomer.email,
+            phone: orderCustomer.whatsapp,
+          },
+        });
+
+        if (linkRes.ok && linkRes.url) {
+          paymentUrl = linkRes.url;
+        } else if (linkRes.error) {
+          setInfinitePayNotice(linkRes.error);
+        }
+      }
+
+      completedOrder = {
+        ...initialOrder,
+        paymentUrl,
+        paymentStatus: paymentUrl ? "awaiting_payment" : "pending",
+        whatsappSummary: buildOrderWhatsAppSummary(
+          code,
+          {
+            ...orderCustomer,
+            payment: form.payment,
+            scheduledDate,
+            scheduledWindow,
+          },
+          items,
+          subtotal,
+          total,
+          shippingMethodLabel,
+          requiresAddress,
+          shippingDisplayLabel,
+          shippingQuotePending,
+          paymentUrl
+        ),
+        syncedToSheets: submitRes.synced,
+      };
     }
 
-    const finalOrder: OrderRecord = {
-      ...initialOrder,
-      paymentUrl,
-      paymentStatus: paymentUrl ? "awaiting_payment" : "pending",
-      whatsappSummary: buildOrderWhatsAppSummary(
-        code,
-        {
-          ...orderCustomer,
-          payment: form.payment,
-          scheduledDate,
-          scheduledWindow,
-        },
-        items,
-        subtotal,
-        total,
-        shippingMethodLabel,
-        requiresAddress,
-        shippingDisplayLabel,
-        shippingQuotePending,
-        paymentUrl
-      ),
-      syncedToSheets: synced,
-    };
+    if (!completedOrder) {
+      setSubmitting(false);
+      setErrorMsg(
+        "Não foi possível gerar o código do pedido. Tente novamente."
+      );
+      return;
+    }
 
     setSubmitting(false);
-    setCompletedOrder(finalOrder);
-    onOrderCompleted(finalOrder, profileToSave);
+    setCompletedOrder(completedOrder);
+    onOrderCompleted(completedOrder, profileToSave);
   };
 
   const handleCloseAll = () => {
