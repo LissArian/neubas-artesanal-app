@@ -431,7 +431,221 @@ function sanitizeStoreConfig(body: Record<string, unknown>) {
     };
   }
 
+  if (body.themePalette && typeof body.themePalette === "object") {
+    const tp = body.themePalette as Record<string, unknown>;
+    const pickHex = (v: unknown, fallback: string) => {
+      const s = cleanString(v, 16).toUpperCase();
+      return HEX_COLOR_RE.test(s) ? s : fallback;
+    };
+    const rawPreset = cleanString(tp.preset, 24);
+    const preset =
+      rawPreset === "oficial" ||
+      rawPreset === "pascoa" ||
+      rawPreset === "personalizada"
+        ? rawPreset
+        : "natal";
+    out.themePalette = {
+      preset,
+      primary: pickHex(tp.primary, "#B81D38"),
+      secondary: pickHex(tp.secondary, "#1E5631"),
+      accent: pickHex(tp.accent, "#C89B3C"),
+      ink: pickHex(tp.ink, "#432724"),
+      surface: pickHex(tp.surface, "#FFFFFF"),
+      softSurface: pickHex(tp.softSurface, "#FAF7F5"),
+    };
+  }
+
+  if (body.analytics && typeof body.analytics === "object") {
+    const an = body.analytics as Record<string, unknown>;
+    const rawGa4 = cleanString(an.ga4MeasurementId, 32).toUpperCase();
+    out.analytics = {
+      ga4MeasurementId: /^G-[A-Z0-9]{6,20}$/.test(rawGa4) ? rawGa4 : "",
+    };
+  }
+
   return out;
+}
+
+const SAFE_NTFY_TOPIC_RE = /^[a-zA-Z0-9_-]{3,64}$/;
+
+function isSafePublicHttpsWebhookUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      !host ||
+      host === "localhost" ||
+      host.endsWith(".local") ||
+      host.endsWith(".internal") ||
+      host === "::1" ||
+      host.startsWith("127.") ||
+      host.startsWith("10.") ||
+      host.startsWith("169.254.") ||
+      host.startsWith("192.168.") ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+      host.startsWith("fc") ||
+      host.startsWith("fd")
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+interface StoredOwnerAlerts {
+  enabled: boolean;
+  ownerWhatsapp: string;
+  ownerInstagram: string;
+  callMeBotApiKey: string;
+  ntfyTopic: string;
+  customWebhookUrl: string;
+  notifyOnNewOrder: boolean;
+  notifyOnCheckoutLead: boolean;
+}
+
+async function loadOwnerAlerts(pool: ReturnType<typeof getPool>): Promise<StoredOwnerAlerts> {
+  const defaults: StoredOwnerAlerts = {
+    enabled: false,
+    ownerWhatsapp: "5527996405338",
+    ownerInstagram: "",
+    callMeBotApiKey: "",
+    ntfyTopic: "",
+    customWebhookUrl: "",
+    notifyOnNewOrder: true,
+    notifyOnCheckoutLead: true,
+  };
+  try {
+    const res = await pool.query<{ payload_json: Partial<StoredOwnerAlerts> | null }>(
+      `SELECT payload_json FROM neubas_admin_state WHERE key = 'alerts' LIMIT 1`
+    );
+    const saved = res.rows[0]?.payload_json;
+    if (!saved || typeof saved !== "object") return defaults;
+    return {
+      ...defaults,
+      enabled: Boolean(saved.enabled),
+      ownerWhatsapp: cleanString(saved.ownerWhatsapp, 24) || defaults.ownerWhatsapp,
+      ownerInstagram: cleanString(saved.ownerInstagram, 64),
+      callMeBotApiKey: cleanString(saved.callMeBotApiKey, 120),
+      ntfyTopic: cleanString(saved.ntfyTopic, 64),
+      customWebhookUrl: cleanString(saved.customWebhookUrl, 300),
+      notifyOnNewOrder: saved.notifyOnNewOrder !== false,
+      notifyOnCheckoutLead: saved.notifyOnCheckoutLead !== false,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+async function dispatchOwnerAlert(
+  pool: ReturnType<typeof getPool>,
+  eventKind: "new_order" | "checkout_lead" | "test",
+  title: string,
+  message: string,
+  meta: Record<string, unknown>
+): Promise<{ sentChannels: string[]; errors: string[] }> {
+  const cfg = await loadOwnerAlerts(pool);
+  const sentChannels: string[] = [];
+  const errors: string[] = [];
+
+  if (eventKind !== "test") {
+    if (!cfg.enabled) return { sentChannels, errors };
+    if (eventKind === "new_order" && !cfg.notifyOnNewOrder) {
+      return { sentChannels, errors };
+    }
+    if (eventKind === "checkout_lead" && !cfg.notifyOnCheckoutLead) {
+      return { sentChannels, errors };
+    }
+  }
+
+  const tasks: Promise<void>[] = [];
+
+  // 1. CallMeBot WhatsApp Free API
+  const digitsPhone = cfg.ownerWhatsapp.replace(/\D/g, "");
+  if (digitsPhone.length >= 10 && cfg.callMeBotApiKey) {
+    tasks.push(
+      (async () => {
+        try {
+          const controller = new AbortController();
+          const t = setTimeout(() => controller.abort(), 7000);
+          const url = `https://api.callmebot.com/whatsapp.php?phone=${encodeURIComponent(
+            digitsPhone
+          )}&text=${encodeURIComponent(`${title}\n${message}`)}&apikey=${encodeURIComponent(
+            cfg.callMeBotApiKey
+          )}`;
+          const r = await fetch(url, { signal: controller.signal });
+          clearTimeout(t);
+          if (r.ok) sentChannels.push("WhatsApp (CallMeBot)");
+          else errors.push(`CallMeBot retornou HTTP ${r.status}`);
+        } catch {
+          errors.push("Falha ao contatar CallMeBot WhatsApp");
+        }
+      })()
+    );
+  }
+
+  // 2. ntfy.sh instant phone push
+  if (cfg.ntfyTopic && SAFE_NTFY_TOPIC_RE.test(cfg.ntfyTopic)) {
+    tasks.push(
+      (async () => {
+        try {
+          const controller = new AbortController();
+          const t = setTimeout(() => controller.abort(), 7000);
+          const r = await fetch(`https://ntfy.sh/${encodeURIComponent(cfg.ntfyTopic)}`, {
+            method: "POST",
+            headers: {
+              Title: title,
+              Priority: eventKind === "new_order" ? "high" : "default",
+            },
+            body: message,
+            signal: controller.signal,
+          });
+          clearTimeout(t);
+          if (r.ok) sentChannels.push("Push no celular (ntfy)");
+          else errors.push(`ntfy retornou HTTP ${r.status}`);
+        } catch {
+          errors.push("Falha ao enviar push ntfy");
+        }
+      })()
+    );
+  }
+
+  // 3. Custom HTTPS Webhook (Make / Zapier / n8n / Evolution API -> WhatsApp or Instagram)
+  if (cfg.customWebhookUrl && isSafePublicHttpsWebhookUrl(cfg.customWebhookUrl)) {
+    tasks.push(
+      (async () => {
+        try {
+          const controller = new AbortController();
+          const t = setTimeout(() => controller.abort(), 7000);
+          const r = await fetch(cfg.customWebhookUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              source: "neubas-store",
+              event: eventKind,
+              title,
+              message,
+              ownerWhatsapp: digitsPhone,
+              ownerInstagram: cfg.ownerInstagram,
+              timestamp: new Date().toISOString(),
+              ...meta,
+            }),
+            signal: controller.signal,
+          });
+          clearTimeout(t);
+          if (r.ok) sentChannels.push("Webhook (WhatsApp/Instagram)");
+          else errors.push(`Webhook retornou HTTP ${r.status}`);
+        } catch {
+          errors.push("Falha ao enviar para o Webhook configurado");
+        }
+      })()
+    );
+  }
+
+  await Promise.all(tasks);
+  return { sentChannels, errors };
 }
 
 const GOOGLE_MEDIA_RESOLVE_HOSTS = new Set([
@@ -2067,6 +2281,34 @@ export function createApiRouter(): Router {
         ]
       );
 
+      const cartSessionId = cleanString(body.cartSessionId, 80);
+      if (cartSessionId && SAFE_ID_RE.test(cartSessionId)) {
+        await pool
+          .query(
+            `UPDATE abandoned_carts SET status = 'convertido', updated_at = now() WHERE session_id = $1`,
+            [cartSessionId]
+          )
+          .catch(() => {});
+      }
+
+      // Fire automatic owner alert in background (non-blocking)
+      void dispatchOwnerAlert(
+        pool,
+        "new_order",
+        `Novo pedido Neubas #${code}`,
+        `Cliente: ${customerName}\nWhatsApp: ${cleanString(customer.whatsapp, 40) || "não informado"}\nTotal: R$ ${total.toFixed(2).replace(".", ",")}\nEntrega: ${deliveryMethod || "A combinar"}\nPagamento: ${payment}`,
+        {
+          orderCode: code,
+          customerName,
+          customerWhatsapp: cleanString(customer.whatsapp, 40),
+          total,
+          deliveryMethod,
+          payment,
+          scheduledDate,
+          scheduledWindow,
+        }
+      );
+
       res.status(201).json({ ok: true, code, orderStatus: initialOrderStatus });
     } catch (err) {
       console.error("POST /api/orders failed:", err);
@@ -2411,6 +2653,560 @@ export function createApiRouter(): Router {
       } catch (err) {
         console.error("POST /api/newsletter failed:", err);
         res.status(500).json({ error: "Falha ao cadastrar e-mail." });
+      }
+    }
+  );
+
+  // Public: Track active cart / abandoned checkout session (leads recovery)
+  router.post(
+    "/cart-session",
+    express.json({ limit: "32kb" }),
+    async (req: Request, res: Response) => {
+      if (!isDatabaseConfigured()) {
+        res.status(200).json({ ok: false, configured: false });
+        return;
+      }
+
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const sessionId = cleanString(body.sessionId, 80);
+      if (!sessionId || !SAFE_ID_RE.test(sessionId)) {
+        res.status(400).json({ ok: false, error: "sessionId inválido." });
+        return;
+      }
+
+      const itemsRaw = Array.isArray(body.items) ? body.items.slice(0, 40) : [];
+      const items = itemsRaw
+        .map((it) => {
+          if (!it || typeof it !== "object") return null;
+          const row = it as Record<string, unknown>;
+          const title = cleanString(row.title, 100);
+          const qty = Math.max(1, Math.min(99, Math.round(Number(row.qty) || 1)));
+          const unitPrice = Math.max(0, Number(row.unitPrice) || 0);
+          if (!title) return null;
+          return { title, qty, unitPrice: Number(unitPrice.toFixed(2)) };
+        })
+        .filter(Boolean);
+
+      const subtotal = Math.max(0, Number(body.subtotal) || 0);
+      const customerName = cleanString(body.customerName, 120);
+      const customerWhatsapp = cleanString(body.customerWhatsapp, 40);
+      const customerEmail = cleanString(body.customerEmail, 160);
+      const city = cleanString(body.city, 80);
+
+      try {
+        await ensureSchema();
+        const pool = getPool();
+
+        if (items.length === 0) {
+          await pool.query(
+            `DELETE FROM abandoned_carts WHERE session_id = $1 AND status = 'ativo'`,
+            [sessionId]
+          );
+          res.status(200).json({ ok: true, cleared: true });
+          return;
+        }
+
+        const existing = await pool.query<{
+          status: string;
+          notified_at: string | null;
+        }>(
+          `SELECT status, notified_at FROM abandoned_carts WHERE session_id = $1 LIMIT 1`,
+          [sessionId]
+        );
+        if (existing.rows[0]?.status === "convertido") {
+          res.status(200).json({ ok: true, alreadyConverted: true });
+          return;
+        }
+
+        await pool.query(
+          `
+          INSERT INTO abandoned_carts (
+            session_id, customer_name, customer_whatsapp, customer_email,
+            city, items_json, subtotal, status, updated_at
+          )
+          VALUES ($1,$2,$3,$4,$5,$6,$7,'ativo',now())
+          ON CONFLICT (session_id) DO UPDATE SET
+            customer_name = CASE WHEN EXCLUDED.customer_name <> '' THEN EXCLUDED.customer_name ELSE abandoned_carts.customer_name END,
+            customer_whatsapp = CASE WHEN EXCLUDED.customer_whatsapp <> '' THEN EXCLUDED.customer_whatsapp ELSE abandoned_carts.customer_whatsapp END,
+            customer_email = CASE WHEN EXCLUDED.customer_email <> '' THEN EXCLUDED.customer_email ELSE abandoned_carts.customer_email END,
+            city = CASE WHEN EXCLUDED.city <> '' THEN EXCLUDED.city ELSE abandoned_carts.city END,
+            items_json = EXCLUDED.items_json,
+            subtotal = EXCLUDED.subtotal,
+            updated_at = now()
+          `,
+          [
+            sessionId,
+            customerName,
+            customerWhatsapp,
+            customerEmail,
+            city,
+            JSON.stringify(items),
+            Number(subtotal.toFixed(2)),
+          ]
+        );
+
+        // If the customer typed a WhatsApp number and we haven't notified for this session yet, trigger lead alert
+        const digitsWa = customerWhatsapp.replace(/\D/g, "");
+        if (digitsWa.length >= 10 && !existing.rows[0]?.notified_at) {
+          await pool.query(
+            `UPDATE abandoned_carts SET notified_at = now() WHERE session_id = $1`,
+            [sessionId]
+          );
+          const itemListText = items
+            .slice(0, 5)
+            .map((x) => `${x!.qty}x ${x!.title}`)
+            .join(", ");
+          void dispatchOwnerAlert(
+            pool,
+            "checkout_lead",
+            "Cliente montando pedido na Neubas",
+            `Nome: ${customerName || "Visitante"}\nWhatsApp: ${customerWhatsapp}\nItens: ${itemListText}\nSubtotal: R$ ${subtotal.toFixed(2).replace(".", ",")}\n(Se não finalizar, você já tem o contato no painel!)`,
+            {
+              sessionId,
+              customerName,
+              customerWhatsapp,
+              subtotal,
+              items,
+            }
+          );
+        }
+
+        res.status(200).json({ ok: true });
+      } catch (err) {
+        console.error("POST /api/cart-session failed:", err);
+        res.status(500).json({ ok: false });
+      }
+    }
+  );
+
+  // Public: Lightweight privacy-friendly pageview counter
+  router.post(
+    "/track-view",
+    express.json({ limit: "4kb" }),
+    async (req: Request, res: Response) => {
+      if (!isDatabaseConfigured()) {
+        res.status(200).json({ ok: false });
+        return;
+      }
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const viewPath = cleanString(body.path, 120) || "/";
+      const visitorHash = cleanString(body.visitorId, 64) || null;
+      try {
+        await ensureSchema();
+        const pool = getPool();
+        await pool.query(
+          `INSERT INTO page_views (path, visitor_hash) VALUES ($1, $2)`,
+          [viewPath, visitorHash]
+        );
+        res.status(201).json({ ok: true });
+      } catch {
+        res.status(200).json({ ok: false });
+      }
+    }
+  );
+
+  // Admin: Fetch abandoned / active carts for customer recovery
+  router.get(
+    "/admin/abandoned-carts",
+    requireAdmin,
+    async (_req: Request, res: Response) => {
+      if (!isDatabaseConfigured()) {
+        res.status(503).json({ error: "Banco Neon não configurado." });
+        return;
+      }
+      try {
+        await ensureSchema();
+        const pool = getPool();
+        const result = await pool.query<{
+          session_id: string;
+          customer_name: string;
+          customer_whatsapp: string;
+          customer_email: string;
+          city: string;
+          items_json: unknown;
+          subtotal: number;
+          status: string;
+          created_at: string;
+          updated_at: string;
+        }>(
+          `
+          SELECT session_id, customer_name, customer_whatsapp, customer_email,
+                 city, items_json, subtotal, status, created_at, updated_at
+          FROM abandoned_carts
+          WHERE status <> 'convertido'
+          ORDER BY updated_at DESC
+          LIMIT 100
+          `
+        );
+        res.json({
+          carts: result.rows.map((r) => ({
+            sessionId: r.session_id,
+            customerName: r.customer_name || "",
+            customerWhatsapp: r.customer_whatsapp || "",
+            customerEmail: r.customer_email || "",
+            city: r.city || "",
+            items: Array.isArray(r.items_json) ? r.items_json : [],
+            subtotal: Number(r.subtotal) || 0,
+            status:
+              r.status === "contatado" || r.status === "convertido"
+                ? r.status
+                : "ativo",
+            createdAt: r.created_at,
+            updatedAt: r.updated_at,
+          })),
+        });
+      } catch (err) {
+        console.error("GET /api/admin/abandoned-carts failed:", err);
+        res.status(500).json({ error: "Não foi possível carregar carrinhos." });
+      }
+    }
+  );
+
+  router.patch(
+    "/admin/abandoned-carts/:sessionId",
+    requireAdmin,
+    express.json({ limit: "8kb" }),
+    async (req: Request, res: Response) => {
+      if (!isDatabaseConfigured()) {
+        res.status(503).json({ error: "Banco Neon não configurado." });
+        return;
+      }
+      const sessionId = cleanString(req.params.sessionId, 80);
+      const status = cleanString((req.body as Record<string, unknown>)?.status, 24);
+      if (
+        !SAFE_ID_RE.test(sessionId) ||
+        !["ativo", "contatado", "convertido"].includes(status)
+      ) {
+        res.status(400).json({ error: "Parâmetros inválidos." });
+        return;
+      }
+      try {
+        await ensureSchema();
+        const pool = getPool();
+        await pool.query(
+          `UPDATE abandoned_carts SET status = $1, updated_at = now() WHERE session_id = $2`,
+          [status, sessionId]
+        );
+        res.json({ ok: true });
+      } catch (err) {
+        console.error("PATCH /api/admin/abandoned-carts failed:", err);
+        res.status(500).json({ error: "Falha ao atualizar status." });
+      }
+    }
+  );
+
+  router.delete(
+    "/admin/abandoned-carts/:sessionId",
+    requireAdmin,
+    async (req: Request, res: Response) => {
+      if (!isDatabaseConfigured()) {
+        res.status(503).json({ error: "Banco Neon não configurado." });
+        return;
+      }
+      const sessionId = cleanString(req.params.sessionId, 80);
+      if (!SAFE_ID_RE.test(sessionId)) {
+        res.status(400).json({ error: "ID inválido." });
+        return;
+      }
+      try {
+        await ensureSchema();
+        const pool = getPool();
+        await pool.query(`DELETE FROM abandoned_carts WHERE session_id = $1`, [
+          sessionId,
+        ]);
+        res.json({ ok: true });
+      } catch (err) {
+        console.error("DELETE /api/admin/abandoned-carts failed:", err);
+        res.status(500).json({ error: "Falha ao excluir registro." });
+      }
+    }
+  );
+
+  // Admin: Pricing, Stock & Finance state + real orders revenue summary
+  router.get(
+    "/admin/finance",
+    requireAdmin,
+    async (_req: Request, res: Response) => {
+      if (!isDatabaseConfigured()) {
+        res.status(503).json({ error: "Banco Neon não configurado." });
+        return;
+      }
+      try {
+        await ensureSchema();
+        const pool = getPool();
+        const [stateRes, ordersSummaryRes] = await Promise.all([
+          pool.query<{ payload_json: unknown }>(
+            `SELECT payload_json FROM neubas_admin_state WHERE key = 'finance' LIMIT 1`
+          ),
+          pool.query<{
+            total_orders: string;
+            total_revenue: string;
+            month_revenue: string;
+          }>(
+            `
+            SELECT
+              COUNT(*)::text AS total_orders,
+              COALESCE(SUM(total), 0)::text AS total_revenue,
+              COALESCE(SUM(CASE WHEN created_at >= date_trunc('month', now()) THEN total ELSE 0 END), 0)::text AS month_revenue
+            FROM orders
+            WHERE COALESCE(order_status, 'novo') <> 'cancelado'
+            `
+          ),
+        ]);
+
+        const revRow = ordersSummaryRes.rows[0];
+        res.json({
+          finance: stateRes.rows[0]?.payload_json ?? null,
+          ordersRevenue: {
+            totalOrders: Number(revRow?.total_orders ?? 0),
+            totalRevenue: Number(revRow?.total_revenue ?? 0),
+            monthRevenue: Number(revRow?.month_revenue ?? 0),
+          },
+        });
+      } catch (err) {
+        console.error("GET /api/admin/finance failed:", err);
+        res.status(500).json({ error: "Falha ao carregar dados financeiros." });
+      }
+    }
+  );
+
+  router.put(
+    "/admin/finance",
+    requireAdmin,
+    express.json({ limit: "512kb" }),
+    async (req: Request, res: Response) => {
+      if (!isDatabaseConfigured()) {
+        res.status(503).json({ error: "Banco Neon não configurado." });
+        return;
+      }
+      const payload = (req.body ?? {}) as Record<string, unknown>;
+      if (!Array.isArray(payload.ingredients) || !Array.isArray(payload.recipes)) {
+        res.status(400).json({ error: "Dados de precificação inválidos." });
+        return;
+      }
+      const rawPlanner =
+        payload.tripPlanner && typeof payload.tripPlanner === "object"
+          ? (payload.tripPlanner as Record<string, unknown>)
+          : null;
+      const cleanTripPlanner = rawPlanner
+        ? {
+            originAddress: String(rawPlanner.originAddress ?? "").slice(0, 240),
+            gasPricePerLiter: Math.max(0, Number(rawPlanner.gasPricePerLiter) || 6.29),
+            vehicleKmPerLiter: Math.max(1, Number(rawPlanner.vehicleKmPerLiter) || 11),
+            roundTrip: rawPlanner.roundTrip !== false,
+            extraTripCost: Math.max(0, Number(rawPlanner.extraTripCost) || 0),
+            selectedDestinationId: String(rawPlanner.selectedDestinationId ?? "").slice(
+              0,
+              80
+            ),
+            destinations: Array.isArray(rawPlanner.destinations)
+              ? rawPlanner.destinations.slice(0, 120)
+              : [],
+          }
+        : undefined;
+
+      const cleanPayload = {
+        ingredients: payload.ingredients.slice(0, 400),
+        recipes: payload.recipes.slice(0, 150),
+        transactions: Array.isArray(payload.transactions)
+          ? payload.transactions.slice(0, 500)
+          : [],
+        tripFuelCost: Math.max(0, Number(payload.tripFuelCost) || 50),
+        tripBreakEvenSales: Math.max(0, Number(payload.tripBreakEvenSales) || 125),
+        tripTargetSales: Math.max(0, Number(payload.tripTargetSales) || 300),
+        initialToolsInvestment: Math.max(
+          0,
+          Number(payload.initialToolsInvestment) || 60
+        ),
+        ...(cleanTripPlanner ? { tripPlanner: cleanTripPlanner } : {}),
+        importedFlyerIds: Array.isArray(payload.importedFlyerIds)
+          ? payload.importedFlyerIds
+              .filter((id): id is string => typeof id === "string")
+              .slice(0, 50)
+          : [],
+        updatedAt: new Date().toISOString(),
+      };
+      try {
+        await ensureSchema();
+        const pool = getPool();
+        await pool.query(
+          `
+          INSERT INTO neubas_admin_state (key, payload_json, updated_at)
+          VALUES ('finance', $1::jsonb, now())
+          ON CONFLICT (key) DO UPDATE SET
+            payload_json = EXCLUDED.payload_json,
+            updated_at = now()
+          `,
+          [JSON.stringify(cleanPayload)]
+        );
+        res.json({ ok: true, finance: cleanPayload });
+      } catch (err) {
+        console.error("PUT /api/admin/finance failed:", err);
+        res.status(500).json({ error: "Falha ao salvar dados financeiros." });
+      }
+    }
+  );
+
+  // Admin: Owner Alert settings (WhatsApp CallMeBot, ntfy push, Custom HTTPS Webhook)
+  router.get(
+    "/admin/alerts",
+    requireAdmin,
+    async (_req: Request, res: Response) => {
+      if (!isDatabaseConfigured()) {
+        res.status(503).json({ error: "Banco Neon não configurado." });
+        return;
+      }
+      try {
+        await ensureSchema();
+        const pool = getPool();
+        const alerts = await loadOwnerAlerts(pool);
+        res.json({ alerts });
+      } catch (err) {
+        console.error("GET /api/admin/alerts failed:", err);
+        res.status(500).json({ error: "Falha ao carregar configurações de alerta." });
+      }
+    }
+  );
+
+  router.put(
+    "/admin/alerts",
+    requireAdmin,
+    express.json({ limit: "32kb" }),
+    async (req: Request, res: Response) => {
+      if (!isDatabaseConfigured()) {
+        res.status(503).json({ error: "Banco Neon não configurado." });
+        return;
+      }
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      const rawWebhook = cleanString(b.customWebhookUrl, 300);
+      if (rawWebhook && !isSafePublicHttpsWebhookUrl(rawWebhook)) {
+        res.status(400).json({
+          error: "A URL do webhook precisa começar com https:// e apontar para um domínio público válido.",
+        });
+        return;
+      }
+      const rawNtfy = cleanString(b.ntfyTopic, 64);
+      if (rawNtfy && !SAFE_NTFY_TOPIC_RE.test(rawNtfy)) {
+        res.status(400).json({
+          error: "O tópico ntfy deve ter apenas letras, números, hífen ou sublinhado.",
+        });
+        return;
+      }
+
+      const alerts: StoredOwnerAlerts = {
+        enabled: Boolean(b.enabled),
+        ownerWhatsapp: cleanString(b.ownerWhatsapp, 24).replace(/\D/g, ""),
+        ownerInstagram: cleanString(b.ownerInstagram, 64).replace(/^@+/, ""),
+        callMeBotApiKey: cleanString(b.callMeBotApiKey, 120),
+        ntfyTopic: rawNtfy,
+        customWebhookUrl: rawWebhook,
+        notifyOnNewOrder: b.notifyOnNewOrder !== false,
+        notifyOnCheckoutLead: b.notifyOnCheckoutLead !== false,
+      };
+
+      try {
+        await ensureSchema();
+        const pool = getPool();
+        await pool.query(
+          `
+          INSERT INTO neubas_admin_state (key, payload_json, updated_at)
+          VALUES ('alerts', $1::jsonb, now())
+          ON CONFLICT (key) DO UPDATE SET
+            payload_json = EXCLUDED.payload_json,
+            updated_at = now()
+          `,
+          [JSON.stringify(alerts)]
+        );
+        res.json({ ok: true, alerts });
+      } catch (err) {
+        console.error("PUT /api/admin/alerts failed:", err);
+        res.status(500).json({ error: "Falha ao salvar alertas." });
+      }
+    }
+  );
+
+  router.post(
+    "/admin/alerts/test",
+    requireAdmin,
+    async (_req: Request, res: Response) => {
+      if (!isDatabaseConfigured()) {
+        res.status(503).json({ error: "Banco Neon não configurado." });
+        return;
+      }
+      try {
+        await ensureSchema();
+        const pool = getPool();
+        const outcome = await dispatchOwnerAlert(
+          pool,
+          "test",
+          "Teste de alerta Neubas",
+          "Seu aviso automático de novos pedidos e carrinhos abandonados está funcionando!",
+          { test: true }
+        );
+        res.json({ ok: outcome.sentChannels.length > 0, ...outcome });
+      } catch (err) {
+        console.error("POST /api/admin/alerts/test failed:", err);
+        res.status(500).json({ error: "Não foi possível testar o envio." });
+      }
+    }
+  );
+
+  // Admin: Built-in pageviews summary
+  router.get(
+    "/admin/analytics-summary",
+    requireAdmin,
+    async (_req: Request, res: Response) => {
+      if (!isDatabaseConfigured()) {
+        res.status(503).json({ error: "Banco Neon não configurado." });
+        return;
+      }
+      try {
+        await ensureSchema();
+        const pool = getPool();
+        const [countsRes, dailyRes] = await Promise.all([
+          pool.query<{
+            today: string;
+            last_7: string;
+            last_30: string;
+            total: string;
+          }>(
+            `
+            SELECT
+              COUNT(*) FILTER (WHERE viewed_at >= date_trunc('day', now() AT TIME ZONE 'America/Sao_Paulo') AT TIME ZONE 'America/Sao_Paulo')::text AS today,
+              COUNT(*) FILTER (WHERE viewed_at >= now() - interval '7 days')::text AS last_7,
+              COUNT(*) FILTER (WHERE viewed_at >= now() - interval '30 days')::text AS last_30,
+              COUNT(*)::text AS total
+            FROM page_views
+            `
+          ),
+          pool.query<{ day: string; views: string }>(
+            `
+            SELECT
+              to_char(viewed_at AT TIME ZONE 'America/Sao_Paulo', 'DD/MM') AS day,
+              COUNT(*)::text AS views
+            FROM page_views
+            WHERE viewed_at >= now() - interval '7 days'
+            GROUP BY 1, date_trunc('day', viewed_at AT TIME ZONE 'America/Sao_Paulo')
+            ORDER BY date_trunc('day', viewed_at AT TIME ZONE 'America/Sao_Paulo') ASC
+            `
+          ),
+        ]);
+        const c = countsRes.rows[0];
+        res.json({
+          stats: {
+            today: Number(c?.today ?? 0),
+            last7Days: Number(c?.last_7 ?? 0),
+            last30Days: Number(c?.last_30 ?? 0),
+            total: Number(c?.total ?? 0),
+            dailySeries: dailyRes.rows.map((r) => ({
+              day: r.day,
+              views: Number(r.views) || 0,
+            })),
+          },
+        });
+      } catch (err) {
+        console.error("GET /api/admin/analytics-summary failed:", err);
+        res.status(500).json({ error: "Falha ao carregar visualizações." });
       }
     }
   );

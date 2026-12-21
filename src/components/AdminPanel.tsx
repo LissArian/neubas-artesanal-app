@@ -1,8 +1,10 @@
 import {
   AlertTriangle,
   ArrowLeft,
+  Calculator,
   CheckCircle2,
   ClipboardList,
+  Compass,
   Crown,
   Eye,
   EyeOff,
@@ -16,6 +18,7 @@ import {
   RefreshCw,
   Search,
   ShoppingBag,
+  ShoppingCart,
   Smartphone,
   Trash2,
   Upload,
@@ -46,8 +49,15 @@ import type {
   ProductAvailability,
   ProductCategory,
 } from "../types/neubas";
+import {
+  AbandonedCartsPanel,
+  OwnerAlertsConfigCard,
+  PaletteAndAnalyticsManager,
+} from "./AdminAbandonedCartsAndAlerts";
 import { AdminHomeShowcase } from "./AdminHomeShowcase";
 import { AdminOrdersManager } from "./AdminOrdersManager";
+import { AdminPricingFinance } from "./AdminPricingFinance";
+import { AdminTripPlanner } from "./AdminTripPlanner";
 import { ClubsAndBasketsManager, ShippingAndThemeManager } from "./AdminStoreConfig";
 import { ProductMedia } from "./ArtisanalArtwork";
 
@@ -1127,7 +1137,13 @@ function BrandIdentityManager({
         )}
       </section>
 
-      {/* 3.5. Frete para Pinheiros - ES, Correios & Decoração de Natal */}
+      {/* 3.5. Paleta Oficial & Sazonal + Google Analytics 4 */}
+      <PaletteAndAnalyticsManager brand={brand} onUpdateBrand={onUpdateBrand} />
+
+      {/* 3.6. Alertas Automáticos (Push, WhatsApp, Instagram/Webhook) */}
+      <OwnerAlertsConfigCard />
+
+      {/* 3.7. Frete para Pinheiros - ES, Correios & Decoração de Natal */}
       <ShippingAndThemeManager brand={brand} onUpdateBrand={onUpdateBrand} />
 
       {/* 4. Status do Banco Neon & Login Google */}
@@ -1206,9 +1222,18 @@ export function AdminPanel({
   const [checking, setChecking] = useState(false);
 
   const [adminSection, setAdminSection] = useState<
-    "pedidos" | "vitrine" | "reels" | "produtos" | "clubes" | "identidade"
+    | "pedidos"
+    | "financeiro"
+    | "viagens"
+    | "vitrine"
+    | "reels"
+    | "produtos"
+    | "clubes"
+    | "identidade"
   >("pedidos");
+  const [pedidosSubTab, setPedidosSubTab] = useState<"pedidos" | "carrinhos">("pedidos");
   const [openOrdersCount, setOpenOrdersCount] = useState<number | null>(null);
+  const [abandonedCartsCount, setAbandonedCartsCount] = useState<number | null>(null);
   const [isCreatingNew, setIsCreatingNew] = useState(false);
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const [draft, setDraft] = useState<ProductDraft>(EMPTY_DRAFT);
@@ -1529,11 +1554,11 @@ export function AdminPanel({
         </h2>
       </header>
 
-      {/* Admin Section Switcher: Pedidos, Vitrine Home, Vídeos, Produtos, Clubes & Cestas, Logo/Frete/Natal */}
+      {/* Admin Section Switcher */}
       <div
         role="tablist"
         aria-label="Seções do painel administrativo"
-        className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5 p-1.5 rounded-2xl bg-[#FDFBF8] border border-[#E7DCD6]"
+        className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1.5 rounded-2xl bg-[#FDFBF8] border border-[#E7DCD6]"
       >
         <button
           type="button"
@@ -1553,6 +1578,42 @@ export function AdminPanel({
           <span className="truncate tabular-nums">
             Pedidos{openOrdersCount !== null ? ` (${openOrdersCount})` : ""}
           </span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={adminSection === "financeiro"}
+          onClick={() => {
+            setAdminSection("financeiro");
+            closeEditor();
+          }}
+          className={`min-h-[44px] px-2 sm:px-3 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+            adminSection === "financeiro"
+              ? "bg-[#1E5631] text-white shadow-neubas-sm"
+              : "text-[#432724] hover:bg-white"
+          }`}
+        >
+          <Calculator className="w-4 h-4 shrink-0" />
+          <span className="truncate">Financeiro</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={adminSection === "viagens"}
+          onClick={() => {
+            setAdminSection("viagens");
+            closeEditor();
+          }}
+          className={`min-h-[44px] px-2 sm:px-3 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+            adminSection === "viagens"
+              ? "bg-[#B81D38] text-white shadow-neubas-sm"
+              : "text-[#432724] hover:bg-white"
+          }`}
+        >
+          <Compass className="w-4 h-4 shrink-0" />
+          <span className="truncate">Para onde vamos</span>
         </button>
 
         <button
@@ -1642,7 +1703,7 @@ export function AdminPanel({
           }`}
         >
           <Palette className="w-4 h-4 shrink-0" />
-          <span className="truncate">Logo &amp; Frete</span>
+          <span className="truncate">Paleta &amp; Alertas</span>
         </button>
       </div>
 
@@ -1662,9 +1723,52 @@ export function AdminPanel({
         />
       )}
 
-      {/* SECTION: Pedidos, Vitrine Home, Identidade, Clubes, Vídeos ou Produtos */}
+      {/* SECTION: Pedidos/Carrinhos, Financeiro, Vitrine Home, Identidade, Clubes, Vídeos ou Produtos */}
       {adminSection === "pedidos" ? (
-        <AdminOrdersManager onOpenCountChange={setOpenOrdersCount} />
+        <div className="space-y-4">
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setPedidosSubTab("pedidos")}
+              className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 transition-colors ${
+                pedidosSubTab === "pedidos"
+                  ? "bg-[#B81D38] text-white shadow-neubas-sm"
+                  : "bg-white text-[#432724] border border-[#E7DCD6]"
+              }`}
+            >
+              <ClipboardList className="w-4 h-4" />
+              <span className="tabular-nums">
+                Pedidos recebidos{openOrdersCount !== null ? ` (${openOrdersCount})` : ""}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setPedidosSubTab("carrinhos")}
+              className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 transition-colors ${
+                pedidosSubTab === "carrinhos"
+                  ? "bg-[#1E5631] text-white shadow-neubas-sm"
+                  : "bg-white text-[#432724] border border-[#E7DCD6]"
+              }`}
+            >
+              <ShoppingCart className="w-4 h-4" />
+              <span className="tabular-nums">
+                Carrinhos abandonados
+                {abandonedCartsCount !== null ? ` (${abandonedCartsCount})` : ""}
+              </span>
+            </button>
+          </div>
+
+          {pedidosSubTab === "pedidos" ? (
+            <AdminOrdersManager onOpenCountChange={setOpenOrdersCount} />
+          ) : (
+            <AbandonedCartsPanel onActiveCountChange={setAbandonedCartsCount} />
+          )}
+        </div>
+      ) : adminSection === "financeiro" ? (
+        <AdminPricingFinance />
+      ) : adminSection === "viagens" ? (
+        <AdminTripPlanner />
       ) : adminSection === "vitrine" ? (
         <AdminHomeShowcase
           brand={brand}

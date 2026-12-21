@@ -15,7 +15,7 @@ import {
   formatBRL,
   generateOrderCode,
 } from "../config/neubasConfig";
-import { createInfinitePayCheckoutLink } from "../services/neonApi";
+import { createInfinitePayCheckoutLink, syncCartSessionToNeon } from "../services/neonApi";
 import { submitOrderToBackend } from "../services/sheetsApi";
 import type {
   BagItem,
@@ -263,6 +263,39 @@ export function CheckoutModal({
       setForm((prev) => ({ ...prev, scheduledWindow: firstEnabled.label }));
     }
   }, [availableTimeWindows, form.scheduledWindow]);
+
+  // Sync partial checkout lead (name / WhatsApp / email) so unfinished checkouts can be recovered
+  useEffect(() => {
+    if (!isOpen || completedOrder || items.length === 0) return;
+    const waDigits = form.whatsapp.replace(/\D/g, "");
+    if (!form.name.trim() && waDigits.length < 10 && !form.email.trim()) return;
+
+    const timer = window.setTimeout(() => {
+      void syncCartSessionToNeon({
+        items: items.map((it) => ({
+          title: it.title,
+          qty: it.quantity,
+          unitPrice: it.unitPrice,
+        })),
+        subtotal,
+        customerName: form.name.trim(),
+        customerWhatsapp: form.whatsapp.trim(),
+        customerEmail: form.email.trim(),
+        city: activeLocation.city || "",
+      });
+    }, 1200);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    isOpen,
+    completedOrder,
+    items,
+    subtotal,
+    form.name,
+    form.whatsapp,
+    form.email,
+    activeLocation.city,
+  ]);
 
   if (!isOpen) return null;
 

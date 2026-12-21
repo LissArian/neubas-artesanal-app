@@ -1,0 +1,208 @@
+================================================================================
+NEUBAS — BASE COMPLETA DE CUSTOS, RENDIMENTO POR RECEITA E REGRAS DE PRECIFICAÇÃO
+Objetivo: Alimentar painel/calculadora de custos no Google AI Studio
+Atualizado em: 20/12/2026 | Localização: Montanha-ES / Pinheiros-ES (Balneário)
+================================================================================
+
+1. CONTEXTO OPERACIONAL E LOGÍSTICA (CUSTOS FIXOS / VARIÁVEIS DE OPERAÇÃO)
+--------------------------------------------------------------------------------
+- Modelo de operação: Produção artesanal na roça (Montanha-ES), vendas online
+  (pré-encomenda até quinta-feira) + 2 dias fixos/semana em Pinheiros-ES e feiras.
+- Custo por viagem (ida e volta até Pinheiros): R$ 50,00 (combustível).
+- Ponto de equilíbrio de viagem (com margem média de 40%): R$ 125,00 em vendas.
+- Meta mínima de faturamento por viagem: R$ 300,00+.
+- Investimento inicial em ferramentas (não entra no custo unitário, mas deve ser
+  amortizado no lucro): Cortadores ejetores (R$ 20,00) + Rolo (R$ 20,00) +
+  Pacote de cortadores extra (R$ 20,00) = R$ 60,00.
+- Itens de produção própria (fazenda): Ovos, leite de vaca e mel devem ser
+  contabilizados pelo valor de mercado/venda para garantir reposição e lucro real.
+
+2. TABELA DE INSUMOS, EMBALAGENS E COTAÇÕES (PREÇOS REAIS LEVANTADOS)
+--------------------------------------------------------------------------------
+[A] INSUMOS DA FAZENDA & MERCADO BASE
+- Farinha de trigo sem fermento (1 kg): R$ 4,99 -> R$ 0,00499/g (R$ 0,50 / 100g)
+- Açúcar cristal (pacote 5 kg): R$ 17,99 -> R$ 0,00360/g (R$ 0,36 / 100g)
+- Amido de milho (500 g): R$ 4,99 -> R$ 0,00998/g (R$ 1,00 / 100g)
+- Fubá de milho (1 kg): R$ 5,25 (média R$ 4,99 a R$ 5,50) -> R$ 0,53 / 100g
+- Margarina 80% lipídios (pote 1 kg): R$ 13,50 -> R$ 0,01350/g (R$ 1,35 / 100g)
+- Manteiga (pote 500 g): R$ 25,00 (promo R$ 20–24) -> R$ 0,05000/g (R$ 5,00 / 100g)
+- Leite condensado Piracanjuba (395 g): R$ 6,99 (promo R$ 5,50–6,00) -> R$ 1,77 / 100g
+- Fermento químico em pó Dr. Oetker (250 g): R$ 9,99 -> R$ 0,20 / colher chá (5g)
+- Ovos caipiras (produção própria - ref. mercado dúzia R$ 10,00): R$ 0,83 / unid.
+- Leite de vaca fresco (produção própria - ref. venda R$ 8,00 / 2L): R$ 4,00 / L (R$ 0,40 / 100ml)
+- Mel puro (produção própria - ref. garrafa ~1 kg R$ 45,00): R$ 4,50 / 100g
+- Gelatina em pó saborizada (pacote): R$ 1,50 (média R$ 1,50 a R$ 2,50)
+
+[B] LOJA 1 — ARTIGOS DE FESTA E CONFEITARIA (1ª COTAÇÃO)
+- [COMPRADO] Corante líquido 10 ml (verde e vermelho): R$ 3,99 cada (R$ 7,98 total)
+- Corante soft gel (sem vermelho): R$ 4,99 (cotação)
+- Saco para presente P3 (10x14 cm, estampa Natal, pct c/ 50 unid.): R$ 6,49 -> R$ 0,13 / unid.
+- Touquinhas de culinária (pct c/ 9 unid.): R$ 2,70 -> R$ 0,30 / unid.
+- Barbante / fio de juta (rolo 5 m): R$ 2,75 -> R$ 0,55 / metro (~R$ 0,14 por laço de 25cm)
+- Lacre de segurança (pct c/ 10 unid.): R$ 5,39 -> R$ 0,54 / unid.
+- Tag para presente "Feliz Natal" (pct c/ 2 unid.): R$ 6,50 -> R$ 3,25 / unid.
+- Cestinha aberta de Natal (unidade): R$ 4,49
+- Caixa maleta de Natal pequena c/ alça verde ("Feliz Natal"): R$ 2,50 / unid.
+- Caixa maleta de Natal c/ alça vermelha/verde Cromus: R$ 4,49 / unid.
+- Sacola de papel kraft verde Cromus (cód. 14001497): R$ 3,99 / unid.
+- Sacola de presente Natal Cromus xadrez c/ Papai Noel (21,5x15x8 cm): R$ 5,29 / unid.
+- Sacola de presente Natal Cromus xadrez "Magia Nunca Acabe" (23x19x10 cm): R$ 7,99 / unid.
+- Caixa grande de presente: R$ 10,99 / unid.
+- Embalagem bola de Natal acrílica/plástica (5x5 cm): R$ 16,99
+- Sacola de papel preto Scrity (14,5x8x16 cm, pct c/ 10 unid.): R$ 24,90 -> R$ 2,49 / unid.
+- Mini vaso de Natal c/ Papai Noel de balão: R$ 7,99 / unid.
+- Velinha de Natal / Árvore de Natal em balão: R$ 5,99 / unid.
+- Palitos decorativos Papai Noel (pct c/ 12 unid.): R$ 7,99 -> R$ 0,67 / unid.
+- Pó/aroma Selecta sabor e cor (morango ou coco): R$ 8,99
+- Bico de confeitar perlé riscado Mago inox: R$ 9,00 / unid.
+- Bico de confeitar perlé modelo 3 pequeno inox: R$ 9,00 / unid.
+- Papel manteiga (rolo): R$ 6,00 (~R$ 0,25 por assadeira)
+- Plástico filme (rolo): R$ 5,00 (~R$ 0,15 por porção congelada)
+
+[C] LOJA 2 — LOJINHA DA RUA DA FEIRA & ATACADÃO DE CONFEITARIA (2ª COTAÇÃO)
+- [COMPRADO] Gotas Confeiteiro Ki-Kakau (meio amargo/ao leite/branco, 1,010 kg): R$ 29,90 (promo) -> R$ 0,0296/g (R$ 2,96 / 100g)
+- Cobertura fracionada Chocomais Confeiteiro Jazamp meio amargo (1,01 kg): R$ 32,90 -> R$ 3,26 / 100g
+- Cobertura fracionada Chocomais Confeiteiro Jazamp ao leite (1,01 kg): R$ 33,90 -> R$ 3,36 / 100g
+- Cobertura fracionada Harald Confeiteiro ao leite (500 g): R$ 21,49 -> R$ 4,30 / 100g
+- Granulé Melken Harald chocolate meio amargo (pacote): R$ 48,49
+- Granulado macio Jazamp Sprinkles (500 g): R$ 11,99 -> R$ 2,40 / 100g
+- Granulado tradicional Dori Confeiteiro zero lactose (400 g): R$ 12,20 -> R$ 3,05 / 100g
+- Chantilly Norcau Chanty (caixa 1 L): R$ 24,90 -> R$ 2,49 / 100ml
+- Leite de coco Ingá (garrafinha 200 ml): R$ 3,00 -> R$ 1,50 / 100ml
+- Doce cremoso com leite Souvenir Food Service (bisnaga 1,2 kg): R$ 26,00 -> R$ 2,17 / 100g
+- Mistura para Glacê Real Mix sabor baunilha (500 g): R$ 11,49 -> R$ 2,30 / 100g
+- Amendoim granulado e torrado sem sal Mindy (500 g): R$ 11,99 -> R$ 2,40 / 100g
+- Farofa de amendoim com açúcar Mindy (500 g): R$ 11,99 -> R$ 2,40 / 100g
+- [REFERÊNCIA DE MERCADO - EVITAR] Barra Nestlé 90 g: R$ 9,00 (R$ 10,00 / 100g) | Barra pequena 80 g: R$ 6,50 (R$ 8,13 / 100g)
+
+3. MÉTRICAS DE RENDIMENTO POR RECEITA E CUSTO ESTIMADO (CATÁLOGO NEUBAS)
+--------------------------------------------------------------------------------
+Observação: Rendimentos baseados em padrões de confeitaria artesanal e receitas
+já testadas no caderno da Neubas. Custo estimado inclui ingredientes + embalagem
+básica (não inclui gás/energia elétrica — adicionar ~10% a 15% de custos indiretos).
+
+[LINHA 1: COOKIES ARTESANAIS]
+- Base de cálculo: 1 receita base (~720 g a 750 g de massa crua).
+- Rendimento por fornada:
+  * Tamanho Mini (15 g/unid.): ~48 a 50 mini cookies -> rende 8 pacotinhos de 6 unid. (~90g) OU 4 potes de 12 unid. (~180g).
+  * Tamanho Médio/Tradicional (55 g a 60 g/unid.): ~12 a 13 cookies grandes -> rende 12 unid. avulsas OU 3 caixas com 4 cookies.
+- Sabores do catálogo:
+  1. Cookie Tradicional Gotas de Chocolate:
+     - Custo massa inteira (c/ margarina e gotas Ki-Kakau): ~R$ 9,75
+     - Custo unitário Mini (6 unid. no saco P3 + juta): R$ 1,49 | Preço atual: R$ 4,99
+     - Custo unitário Pote Presente (12 mini cookies + pote/laço): R$ 3,94 | Preço sugerido: R$ 18,00
+     - Custo unitário Cookie Grande (55g, avulso): R$ 1,10 | Preço sugerido: R$ 6,00 a R$ 7,00
+     - Custo Caixa 4 Cookies Grandes: R$ 4,75 | Preço sugerido: R$ 22,00 a R$ 25,00
+  2. Cookie de Limão / Cookie de Maracujá (massa base + suco/raspas fruta da roça):
+     - Rendimento: 48 mini cookies ou 12 grandes.
+     - Custo pacote 6 mini cookies: ~R$ 1,35 | Preço sugerido: R$ 4,99 a R$ 5,50
+  3. Cookie Red Velvet com Gotas de Chocolate Branco (massa base + cacau + corante + gotas brancas):
+     - Rendimento: 48 mini cookies ou 12 grandes.
+     - Custo pacote 6 mini cookies: ~R$ 1,65 | Preço sugerido: R$ 5,50 a R$ 6,00 (Pote 12 unid.: R$ 19,00)
+
+[LINHA 2: BISCOITERIA E AMANTEIGADOS RETRÔ]
+- Base de cálculo: 1 receita (~650 g a 700 g de massa).
+- Rendimento por fornada: ~50 a 60 biscoitos pequenos (10 g a 12 g cada) -> rende ~9 a 10 saquinhos com 5 a 6 unidades (~60 g).
+- Itens do catálogo:
+  4. Amanteigado Estrelado / Flor com Geleia Artesanal:
+     - Rendimento: ~55 unidades (10 saquinhos P3 de 5–6 unid.).
+     - Custo por saquinho (c/ margarina + geleia + saco P3 + juta): R$ 1,18 (c/ manteiga: R$ 1,55).
+     - Preço sugerido: R$ 5,00 a R$ 6,00 (saquinho) | R$ 16,00 (pote 150g).
+  5. Biscoito Grão de Café com Chocolate:
+     - Rendimento: ~50 unidades (8 a 9 saquinhos).
+     - Custo por saquinho: ~R$ 1,25 | Preço sugerido: R$ 5,50 a R$ 6,50.
+  6. Broinha Fitness de Fubá com Mel (sem açúcar refinado):
+     - Rendimento: ~36 a 40 broinhas pequenas -> 6 a 7 pacotinhos com 6 unid.
+     - Custo por pacotinho (fubá + ovo + mel da roça + embalagem): ~R$ 1,60.
+     - Referência concorrente mercado (250g): R$ 8,50 | Preço sugerido Neubas (6 unid.): R$ 6,00 a R$ 7,00.
+  7. Sequilhos (Coco ou Leite Condensado) / Casadinhos (Goiabada ou Doce de Leite):
+     - Rendimento Sequilho (receita 500g amido): ~70 a 80 unidades -> 10 a 12 saquinhos (~60g).
+     - Custo por saquinho: ~R$ 1,10 | Preço sugerido: R$ 5,00.
+     - Rendimento Casadinho: ~30 pares unidos -> 6 saquinhos de 5 pares.
+     - Custo por saquinho: ~R$ 1,50 | Preço sugerido: R$ 6,50 a R$ 7,50.
+
+[LINHA 3: BOLOS CASEIROS DA ROÇA]
+- Base de cálculo: Forma redonda furo no meio (20 cm a 22 cm) = 1 bolo inteiro (~800 g a 1,1 kg) OU rende 8 a 10 fatias/potes individuais (200 ml a 250 ml).
+- Itens do catálogo:
+  8. Bolo de Fubá com Coco e Doce de Leite / Bolo de Aipim Cremoso:
+     - Rendimento: 1 bolo inteiro (serve 8 a 10 fatias).
+     - Custo produção inteiro (insumos + embalagem boleira/caixa): ~R$ 9,72.
+     - Preço sugerido Inteiro: R$ 32,00 a R$ 38,00 | Fatia/Pote individual: R$ 7,00 a R$ 8,50.
+  9. Bolo de Abacaxi com Coco e Doce de Leite / Bolo de Morango com Creme:
+     - Rendimento: 1 bolo inteiro (serve 8 a 10 fatias).
+     - Custo produção inteiro: ~R$ 12,50 a R$ 14,50 (frutas frescas + recheio).
+     - Preço sugerido Inteiro: R$ 38,00 a R$ 45,00 | Fatia/Pote individual: R$ 8,50 a R$ 10,00.
+
+[LINHA 4: SOBREMESAS DE COLHER & GELADAS (POTES / COPOS 500 ML)]
+- Base de cálculo: 1 receita de panela/liquidificador (~1,2 L a 1,5 L de creme/doce) rende 6 a 8 potes redondos (180–200 ml) OU 3 a 4 copos de 500 ml.
+- Itens do catálogo:
+  10. Trifle Exclusivo Neubas (bolo + cocada cremosa + geleia + manga caramelizada):
+      - Rendimento por montagem: 6 potes de 220 ml ou 4 copos de 500 ml.
+      - Custo estimado por pote (220 ml): ~R$ 3,20 | Copo 500 ml: ~R$ 5,50.
+      - Preço sugerido: R$ 10,00 a R$ 12,00 (pote) | R$ 16,00 a R$ 18,00 (copo 500 ml).
+  11. Curau de Milho Verde / Pudim de Leite da Roça / Ambrosia / Manjar de Coco:
+      - Rendimento: 6 a 8 potes (180–200 ml) por receita.
+      - Custo estimado por pote (usando leite da roça): ~R$ 2,50 a R$ 2,90.
+      - Preço sugerido: R$ 9,00 a R$ 10,00 por pote.
+  12. Torta de Limão / Tartelete de Morango (individual):
+      - Rendimento: 8 a 10 unidades individuais (fornadas de massinha podre).
+      - Custo estimado por unidade: ~R$ 2,80 (limão) a R$ 3,50 (morango).
+      - Preço sugerido: R$ 9,00 a R$ 12,00 por unidade.
+  13. Salada de Manga Temperada / Salada de Frutas Retrô (Copo 500 ml):
+      - Rendimento: 1 manga grande + temperos/frutas = ~2 copos de 500 ml.
+      - Custo estimado por copo 500 ml (fruta da roça + copo com tampa): ~R$ 2,20 a R$ 2,80.
+      - Preço sugerido: R$ 8,00 a R$ 10,00 (ideal pós-corrida no Balneário).
+
+[LINHA 5: GELEIAS, DOCES DE TACHO E FAZENDA]
+- Base de cálculo: 1 kg de fruta limpa + açúcar rende ~2 a 3 potes de vidro de 240 g (~550 g a 700 g de geleia pronta após apurar).
+- Itens do catálogo:
+  14. Geleias Artesanais (Morango, Laranja, Limão, Maracujá, Banana c/ Maçã, Abóbora c/ Abacaxi):
+      - Rendimento: ~2,5 potes de 240 g por kg de fruta.
+      - Custo por pote 240 g (fruta + açúcar + pote vidro/tampa + rótulo): ~R$ 4,50 a R$ 6,00 (frutas da roça saem mais baratas que morango comprado).
+      - Preço sugerido: R$ 16,00 a R$ 22,00 (pote 240 g).
+  15. Doce de Abóbora / Doce de Mamão (pote 300 g a 400 g):
+      - Rendimento: 1 kg de fruta rende ~3 potes de 300 g.
+      - Custo por pote: ~R$ 3,80 a R$ 4,50 | Preço sugerido: R$ 14,00 a R$ 18,00.
+  16. Leite de Vaca Fresco (garrafa 2 L):
+      - Preço já praticado: R$ 8,00 (2 L).
+
+[LINHA 6: KITS, CESTAS E PRESENTES (ALTA MARGEM)]
+  17. Kit Trio Mini Cookies (3 pacotinhos P3 sortidos + fio de juta + tag):
+      - Custo total: R$ 4,72 | Preço sugerido: R$ 14,90 a R$ 15,00 (Margem: ~68,5%).
+  18. Cesta Presente Neubas (cestinha Natal R$ 4,49 + 2 pac. mini cookies + 1 pac. amanteigado + 1 geleia 240g + juta):
+      - Custo total: R$ 12,75 | Preço sugerido: R$ 60,00 a R$ 65,00 (Margem: ~78,8%).
+
+[LINHA 7: ATELIÊ CROCHÊ & CLUB NEUBAS]
+  19. Peças de Crochê (Jogo de Banheiro 3 peças / Jogo de Mesa / Sousplat):
+      - Regra de cálculo diferente de alimentos: (Custo do barbante/fio + embalagem) + (Horas trabalhadas x Valor/hora desejado, ex.: R$ 15 a R$ 25/hora).
+      - Não usar multiplicador simples de padaria; precificar por hora artesanal + material.
+  20. Club Neubas (Assinatura / Box Mensal não perecível):
+      - Composição sugerida: 2 pacotes biscoitos/cookies + 1 geleia 240g + 1 item pequeno ateliê/crochê + cartão à mão.
+      - Custo estimado da box: ~R$ 18,00 a R$ 22,00 | Preço assinatura sugerido: R$ 59,90 a R$ 69,90/mês (+ frete se Correios).
+
+4. REGRAS DE PRECIFICAÇÃO PARA O PAINEL DO GOOGLE AI STUDIO
+--------------------------------------------------------------------------------
+Fórmula base para o painel calcular 3 faixas de preço para cada produto:
+
+1. CUSTO TOTAL UNITÁRIO (CTU):
+   CTU = (Custo Ingredientes da Receita ÷ Rendimento em Unidades) + Embalagem Unitária + Rateio Indireto (12% para gás/energia/perdas)
+
+2. FAIXA 1 — PREÇO DE ENTRADA / "BARATINHO" (Produtos isca e giro rápido, ex.: pacotinhos R$ 4,99–R$ 6,00, copo salada):
+   - Markup sugerido: 2,5x a 3,0x sobre o CTU (Margem bruta de 60% a 67%).
+   - Função estratégica: Atrair clientes novos na feira/Balneário sem barreira de preço,
+     pagar o combustível da viagem (meta R$ 300+/viagem) e puxar venda cruzada.
+
+3. FAIXA 2 — PREÇO PADRÃO / EQUILÍBRIO (Produtos do dia a dia, bolos inteiros, sobremesas de pote, potes de 12 cookies):
+   - Markup sugerido: 3,2x a 3,8x sobre o CTU (Margem bruta de 68% a 74%).
+   - Função estratégica: Garantir remuneração da mão de obra na cozinha e lucro líquido real.
+
+4. FAIXA 3 — PREÇO PREMIUM / PRESENTE (Cestas de Natal, caixas de cookies, geleias especiais, kits):
+   - Markup sugerido: 4,0x a 5,0x sobre o CTU (Margem bruta de 75% a 80%).
+   - Função estratégica: Capturar alto valor percebido ("feito à mão na roça"),
+     compensar o baixo giro dos itens baratinhos e gerar caixa rápido.
+
+5. TRAVA DE SEGURANÇA DO PAINEL (ALERTAS AUTOMÁTICOS):
+   - Alerta Vermelho: Se Margem Bruta < 55% (risco de não cobrir os R$ 50,00 de gasolina por viagem).
+   - Alerta Amarelo: Se Margem Bruta entre 55% e 65% (permitido apenas para produtos "isca" de até R$ 7,00).
+   - Verde Ideal: Margem Bruta >= 68%.
+================================================================================

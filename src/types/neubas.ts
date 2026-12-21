@@ -147,6 +147,22 @@ export interface HomeShowcaseConfig {
   benefits: HomeBenefitsConfig;
 }
 
+export type ThemePresetId = "natal" | "oficial" | "pascoa" | "personalizada";
+
+export interface ThemePaletteConfig {
+  preset: ThemePresetId;
+  primary: string;
+  secondary: string;
+  accent: string;
+  ink: string;
+  surface: string;
+  softSurface: string;
+}
+
+export interface AnalyticsConfig {
+  ga4MeasurementId?: string;
+}
+
 export interface BrandSettings {
   logoUrl?: string;
   appIconUrl?: string;
@@ -159,6 +175,8 @@ export interface BrandSettings {
   packagingOptions?: PackagingOption[];
   inPersonEvents?: InPersonEvent[];
   homeShowcase?: HomeShowcaseConfig;
+  themePalette?: ThemePaletteConfig;
+  analytics?: AnalyticsConfig;
 }
 
 export type DeliveryZone = "pinheiros" | "es" | "brasil";

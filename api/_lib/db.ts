@@ -2,6 +2,7 @@ import { attachDatabasePool } from "@vercel/functions";
 import { Pool } from "pg";
 import { INITIAL_PRODUCTS } from "../../src/data/initialProducts.ts";
 import type {
+  AnalyticsConfig,
   BasketTier,
   BrandSettings,
   ClubPlan,
@@ -12,6 +13,7 @@ import type {
   ProductAvailability,
   ProductCategory,
   ShippingConfig,
+  ThemePaletteConfig,
 } from "../../src/types/neubas.ts";
 
 declare global {
@@ -223,6 +225,40 @@ async function runSchemaAndSeed(): Promise<void> {
     );
   `);
 
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS neubas_admin_state (
+      key TEXT PRIMARY KEY,
+      payload_json JSONB NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS abandoned_carts (
+      session_id TEXT PRIMARY KEY,
+      customer_name TEXT NOT NULL DEFAULT '',
+      customer_whatsapp TEXT NOT NULL DEFAULT '',
+      customer_email TEXT NOT NULL DEFAULT '',
+      city TEXT NOT NULL DEFAULT '',
+      items_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+      subtotal DOUBLE PRECISION NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'ativo',
+      notified_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS page_views (
+      id BIGSERIAL PRIMARY KEY,
+      path TEXT NOT NULL DEFAULT '/',
+      visitor_hash TEXT,
+      viewed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_page_views_viewed_at ON page_views (viewed_at DESC);
+  `);
+
   // One-time catalog migration (inserts all new products without overwriting user's existing items)
   const migKey = "2026_12_full_catalog_v2";
   const migCheck = await pool.query<{ id: string }>(
@@ -341,6 +377,8 @@ export interface StoreConfigJson {
   packagingOptions?: PackagingOption[];
   inPersonEvents?: InPersonEvent[];
   homeShowcase?: HomeShowcaseConfig;
+  themePalette?: ThemePaletteConfig;
+  analytics?: AnalyticsConfig;
 }
 
 export interface BrandRow {
@@ -373,6 +411,14 @@ export function mapBrandRow(row?: BrandRow): BrandSettings {
     homeShowcase:
       cfg.homeShowcase && typeof cfg.homeShowcase === "object"
         ? cfg.homeShowcase
+        : undefined,
+    themePalette:
+      cfg.themePalette && typeof cfg.themePalette === "object"
+        ? cfg.themePalette
+        : undefined,
+    analytics:
+      cfg.analytics && typeof cfg.analytics === "object"
+        ? cfg.analytics
         : undefined,
   };
 }

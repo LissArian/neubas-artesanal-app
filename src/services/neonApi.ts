@@ -1,6 +1,13 @@
 import { auth } from "../firebase";
 import { verifyStaffCodeWithLimit } from "../config/neubasConfig";
 import type {
+  AbandonedCartItemSummary,
+  AbandonedCartRecord,
+  FinanceState,
+  OwnerAlertConfig,
+  PageViewStats,
+} from "../types/finance";
+import type {
   BrandSettings,
   ContactMessagePayload,
   CustomerProfile,
@@ -738,14 +745,18 @@ export async function fetchMyNeonOrders(): Promise<OrderRecord[]> {
 export async function postOrderToNeon(order: OrderRecord): Promise<boolean> {
   try {
     const idToken = await getFirebaseIdToken();
+    const cartSessionId = getOrCreateCartSessionId();
     const res = await fetch("/api/orders", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
       },
-      body: JSON.stringify(order),
+      body: JSON.stringify({ ...order, cartSessionId }),
     });
+    if (res.ok) {
+      resetCartSessionId();
+    }
     return res.ok;
   } catch {
     return false;
@@ -816,5 +827,310 @@ export async function createInfinitePayCheckoutLink(
       error:
         "Sem conexão com o servidor de pagamento. Tente novamente ou finalize pelo WhatsApp.",
     };
+  }
+}
+
+const CART_SESSION_KEY = "neubas_cart_session_id";
+const VISITOR_ID_KEY = "neubas_visitor_id";
+
+export function getOrCreateCartSessionId(): string {
+  try {
+    const existing = localStorage.getItem(CART_SESSION_KEY);
+    if (existing && /^[a-zA-Z0-9_-]{8,64}$/.test(existing)) return existing;
+    const next = `cs_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    localStorage.setItem(CART_SESSION_KEY, next);
+    return next;
+  } catch {
+    return `cs_${Date.now().toString(36)}`;
+  }
+}
+
+export function resetCartSessionId(): void {
+  try {
+    const next = `cs_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    localStorage.setItem(CART_SESSION_KEY, next);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function syncCartSessionToNeon(payload: {
+  items: AbandonedCartItemSummary[];
+  subtotal: number;
+  customerName?: string;
+  customerWhatsapp?: string;
+  customerEmail?: string;
+  city?: string;
+}): Promise<void> {
+  try {
+    const sessionId = getOrCreateCartSessionId();
+    await fetch("/api/cart-session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sessionId, ...payload }),
+    });
+  } catch {
+    // silent background sync
+  }
+}
+
+export async function recordPageViewToNeon(pathLabel: string): Promise<void> {
+  try {
+    let visitorId = "";
+    try {
+      visitorId = localStorage.getItem(VISITOR_ID_KEY) || "";
+      if (!visitorId) {
+        visitorId = `v_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 9)}`;
+        localStorage.setItem(VISITOR_ID_KEY, visitorId);
+      }
+    } catch {
+      // ignore
+    }
+    await fetch("/api/track-view", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: pathLabel, visitorId }),
+    });
+  } catch {
+    // ignore
+  }
+}
+
+export interface AdminFinanceLoadResult {
+  ok: boolean;
+  finance: FinanceState | null;
+  ordersRevenue: {
+    totalOrders: number;
+    totalRevenue: number;
+    monthRevenue: number;
+  };
+  error?: string;
+}
+
+export async function fetchAdminFinance(): Promise<AdminFinanceLoadResult> {
+  const token = await resolveAdminBearerToken();
+  if (!token) {
+    return {
+      ok: false,
+      finance: null,
+      ordersRevenue: { totalOrders: 0, totalRevenue: 0, monthRevenue: 0 },
+      error: "Sessão expirada.",
+    };
+  }
+  try {
+    const res = await fetch("/api/admin/finance", {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      finance?: FinanceState | null;
+      ordersRevenue?: {
+        totalOrders: number;
+        totalRevenue: number;
+        monthRevenue: number;
+      };
+      error?: string;
+    };
+    if (!res.ok) {
+      return {
+        ok: false,
+        finance: null,
+        ordersRevenue: { totalOrders: 0, totalRevenue: 0, monthRevenue: 0 },
+        error: data.error || "Falha ao carregar financeiro.",
+      };
+    }
+    return {
+      ok: true,
+      finance: data.finance ?? null,
+      ordersRevenue: data.ordersRevenue ?? {
+        totalOrders: 0,
+        totalRevenue: 0,
+        monthRevenue: 0,
+      },
+    };
+  } catch {
+    return {
+      ok: false,
+      finance: null,
+      ordersRevenue: { totalOrders: 0, totalRevenue: 0, monthRevenue: 0 },
+      error: "Sem conexão com o servidor.",
+    };
+  }
+}
+
+export async function saveAdminFinance(
+  state: FinanceState
+): Promise<{ ok: boolean; error?: string }> {
+  const token = await resolveAdminBearerToken();
+  if (!token) return { ok: false, error: "Sessão expirada." };
+  try {
+    const res = await fetch("/api/admin/finance", {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(state),
+    });
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    return { ok: res.ok, error: data.error };
+  } catch {
+    return { ok: false, error: "Sem conexão com o servidor." };
+  }
+}
+
+export async function fetchAdminAbandonedCarts(): Promise<{
+  ok: boolean;
+  carts: AbandonedCartRecord[];
+  error?: string;
+}> {
+  const token = await resolveAdminBearerToken();
+  if (!token) return { ok: false, carts: [], error: "Sessão expirada." };
+  try {
+    const res = await fetch("/api/admin/abandoned-carts", {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      carts?: AbandonedCartRecord[];
+      error?: string;
+    };
+    if (!res.ok) {
+      return { ok: false, carts: [], error: data.error || "Erro ao buscar carrinhos." };
+    }
+    return { ok: true, carts: Array.isArray(data.carts) ? data.carts : [] };
+  } catch {
+    return { ok: false, carts: [], error: "Sem conexão com o servidor." };
+  }
+}
+
+export async function updateAdminAbandonedCartStatus(
+  sessionId: string,
+  status: "ativo" | "contatado" | "convertido"
+): Promise<boolean> {
+  const token = await resolveAdminBearerToken();
+  if (!token) return false;
+  try {
+    const res = await fetch(
+      `/api/admin/abandoned-carts/${encodeURIComponent(sessionId)}`,
+      {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ status }),
+      }
+    );
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function deleteAdminAbandonedCart(sessionId: string): Promise<boolean> {
+  const token = await resolveAdminBearerToken();
+  if (!token) return false;
+  try {
+    const res = await fetch(
+      `/api/admin/abandoned-carts/${encodeURIComponent(sessionId)}`,
+      {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      }
+    );
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchAdminOwnerAlerts(): Promise<{
+  ok: boolean;
+  alerts: OwnerAlertConfig | null;
+}> {
+  const token = await resolveAdminBearerToken();
+  if (!token) return { ok: false, alerts: null };
+  try {
+    const res = await fetch("/api/admin/alerts", {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      alerts?: OwnerAlertConfig;
+    };
+    return { ok: res.ok, alerts: data.alerts ?? null };
+  } catch {
+    return { ok: false, alerts: null };
+  }
+}
+
+export async function saveAdminOwnerAlerts(
+  alerts: OwnerAlertConfig
+): Promise<{ ok: boolean; error?: string }> {
+  const token = await resolveAdminBearerToken();
+  if (!token) return { ok: false, error: "Sessão expirada." };
+  try {
+    const res = await fetch("/api/admin/alerts", {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(alerts),
+    });
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    return { ok: res.ok, error: data.error };
+  } catch {
+    return { ok: false, error: "Sem conexão." };
+  }
+}
+
+export async function testAdminOwnerAlerts(): Promise<{
+  ok: boolean;
+  sentChannels: string[];
+  errors: string[];
+}> {
+  const token = await resolveAdminBearerToken();
+  if (!token) {
+    return { ok: false, sentChannels: [], errors: ["Sessão expirada."] };
+  }
+  try {
+    const res = await fetch("/api/admin/alerts/test", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      sentChannels?: string[];
+      errors?: string[];
+    };
+    return {
+      ok: Boolean(data.ok),
+      sentChannels: Array.isArray(data.sentChannels) ? data.sentChannels : [],
+      errors: Array.isArray(data.errors) ? data.errors : [],
+    };
+  } catch {
+    return { ok: false, sentChannels: [], errors: ["Sem conexão."] };
+  }
+}
+
+export async function fetchAdminAnalyticsSummary(): Promise<{
+  ok: boolean;
+  stats: PageViewStats | null;
+}> {
+  const token = await resolveAdminBearerToken();
+  if (!token) return { ok: false, stats: null };
+  try {
+    const res = await fetch("/api/admin/analytics-summary", {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      stats?: PageViewStats;
+    };
+    return { ok: res.ok, stats: data.stats ?? null };
+  } catch {
+    return { ok: false, stats: null };
   }
 }

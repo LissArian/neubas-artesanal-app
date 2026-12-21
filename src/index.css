@@ -18,14 +18,49 @@
   --color-cacau: #432724;
 }
 
+:root {
+  --neubas-primary: #B81D38;
+  --neubas-secondary: #1E5631;
+  --neubas-accent: #C89B3C;
+  --neubas-ink: #432724;
+  --neubas-surface: #FFFFFF;
+  --neubas-soft: #FAF7F5;
+}
+
 @layer base {
   html, body {
     font-family: var(--font-sans);
-    color: #432724;
-    background-color: #FFFFFF;
+    color: var(--neubas-ink, #432724);
+    background-color: var(--neubas-surface, #FFFFFF);
     -webkit-tap-highlight-color: transparent;
     overscroll-behavior-y: none;
     overflow-x: clip;
+  }
+
+  /* Live Palette Overrides so Admin Palette Selector re-themes the entire storefront & PWA */
+  .bg-\[\#B81D38\], .bg-\[\#B3243F\] {
+    background-color: var(--neubas-primary, #B81D38) !important;
+  }
+  .text-\[\#B81D38\], .text-\[\#B3243F\] {
+    color: var(--neubas-primary, #B81D38) !important;
+  }
+  .border-\[\#B81D38\], .border-\[\#B3243F\] {
+    border-color: var(--neubas-primary, #B81D38) !important;
+  }
+  .bg-\[\#1E5631\] {
+    background-color: var(--neubas-secondary, #1E5631) !important;
+  }
+  .text-\[\#1E5631\] {
+    color: var(--neubas-secondary, #1E5631) !important;
+  }
+  .border-\[\#1E5631\] {
+    border-color: var(--neubas-secondary, #1E5631) !important;
+  }
+  .bg-\[\#C89B3C\] {
+    background-color: var(--neubas-accent, #C89B3C) !important;
+  }
+  .text-\[\#432724\], .text-\[\#3b1f1c\] {
+    color: var(--neubas-ink, #432724);
   }
 
   button, a, [role="button"], [role="tab"] {

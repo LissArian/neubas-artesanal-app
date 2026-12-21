@@ -6,6 +6,8 @@ import type {
   PackagingOption,
   ProductCategory,
   ShippingConfig,
+  ThemePaletteConfig,
+  ThemePresetId,
 } from "../types/neubas";
 
 export const CATEGORY_DISPLAY_LABELS: Record<"Todos" | ProductCategory, string> = {
@@ -253,5 +255,78 @@ export function resolveHomeShowcase(
           ? ben.items
           : DEFAULT_HOME_SHOWCASE.benefits.items,
     },
+  };
+}
+
+export const THEME_PALETTE_PRESETS: Record<
+  Exclude<ThemePresetId, "personalizada">,
+  { label: string; description: string; palette: ThemePaletteConfig }
+> = {
+  natal: {
+    label: "Sazonal · Natal",
+    description: "Vermelho natalino, verde pinheiro e dourado festivo sobre branco limpo.",
+    palette: {
+      preset: "natal",
+      primary: "#B81D38",
+      secondary: "#1E5631",
+      accent: "#C89B3C",
+      ink: "#432724",
+      surface: "#FFFFFF",
+      softSurface: "#FAF7F5",
+    },
+  },
+  oficial: {
+    label: "Paleta Oficial Neubas",
+    description: "Identidade fixa da Neubas: framboesa/vinho artesanal, cacau profundo e detalhe ameixa.",
+    palette: {
+      preset: "oficial",
+      primary: "#B3243F",
+      secondary: "#5A2A45",
+      accent: "#C98A4B",
+      ink: "#3B1F1C",
+      surface: "#FFFFFF",
+      softSurface: "#FAF7F7",
+    },
+  },
+  pascoa: {
+    label: "Sazonal · Páscoa & Cacau",
+    description: "Chocolate amargo, caramelo tostado e verde folha para campanhas de Páscoa.",
+    palette: {
+      preset: "pascoa",
+      primary: "#6E2C1B",
+      secondary: "#2F5233",
+      accent: "#C98A4B",
+      ink: "#311B16",
+      surface: "#FFFFFF",
+      softSurface: "#FAF6F3",
+    },
+  },
+};
+
+export const DEFAULT_THEME_PALETTE: ThemePaletteConfig =
+  THEME_PALETTE_PRESETS.natal.palette;
+
+export function resolveThemePalette(
+  override?: ThemePaletteConfig
+): ThemePaletteConfig {
+  if (!override) return DEFAULT_THEME_PALETTE;
+  const hex = (v: unknown, fallback: string) =>
+    typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v.trim())
+      ? v.trim().toUpperCase()
+      : fallback;
+  const preset: ThemePresetId =
+    override.preset === "oficial" ||
+    override.preset === "pascoa" ||
+    override.preset === "personalizada"
+      ? override.preset
+      : "natal";
+  return {
+    preset,
+    primary: hex(override.primary, DEFAULT_THEME_PALETTE.primary),
+    secondary: hex(override.secondary, DEFAULT_THEME_PALETTE.secondary),
+    accent: hex(override.accent, DEFAULT_THEME_PALETTE.accent),
+    ink: hex(override.ink, DEFAULT_THEME_PALETTE.ink),
+    surface: hex(override.surface, DEFAULT_THEME_PALETTE.surface),
+    softSurface: hex(override.softSurface, DEFAULT_THEME_PALETTE.softSurface),
   };
 }

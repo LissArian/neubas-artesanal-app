@@ -52,6 +52,7 @@ import {
   DEFAULT_IN_PERSON_EVENTS,
   DEFAULT_PACKAGING_OPTIONS,
   resolveHomeShowcase,
+  resolveThemePalette,
 } from "./data/storeDefaults";
 import { onAuthStateChanged, type User as FirebaseUser } from "firebase/auth";
 import {
@@ -66,9 +67,11 @@ import {
   fetchAdminProducts,
   fetchMyNeonOrders,
   fetchMyNeonProfile,
+  recordPageViewToNeon,
   saveBrandToNeon,
   saveMyNeonProfile,
   saveProductToNeon,
+  syncCartSessionToNeon,
 } from "./services/neonApi";
 import {
   fetchProductsCatalog,
@@ -199,6 +202,11 @@ export default function App() {
     [brand.homeShowcase]
   );
 
+  const activeThemePalette = useMemo(
+    () => resolveThemePalette(brand.themePalette),
+    [brand.themePalette]
+  );
+
   const christmasEnabled = brand.christmasTheme !== false;
 
   const [deliveryLocation, setDeliveryLocation] = useState<DeliveryLocation | null>(
@@ -258,6 +266,107 @@ export default function App() {
   const tabSwipeStartRef = useRef<{ x: number; y: number; time: number } | null>(
     null
   );
+
+  // Apply active theme palette to CSS custom properties across site & PWA
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty("--neubas-primary", activeThemePalette.primary);
+    root.style.setProperty("--neubas-secondary", activeThemePalette.secondary);
+    root.style.setProperty("--neubas-accent", activeThemePalette.accent);
+    root.style.setProperty("--neubas-ink", activeThemePalette.ink);
+    root.style.setProperty("--neubas-surface", activeThemePalette.surface);
+    root.style.setProperty("--neubas-soft", activeThemePalette.softSurface);
+  }, [activeThemePalette]);
+
+  // Inject Google Analytics 4 (GA4) cleanly when Measurement ID is configured
+  const ga4Id = brand.analytics?.ga4MeasurementId?.trim().toUpperCase() || "";
+  useEffect(() => {
+    if (!/^G-[A-Z0-9]{6,20}$/.test(ga4Id)) return;
+    const scriptId = "neubas-ga4-gtag";
+    const win = window as unknown as {
+      dataLayer?: unknown[];
+      gtag?: (...args: unknown[]) => void;
+    };
+    if (!document.getElementById(scriptId)) {
+      const s = document.createElement("script");
+      s.id = scriptId;
+      s.async = true;
+      s.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(ga4Id)}`;
+      document.head.appendChild(s);
+      win.dataLayer = win.dataLayer || [];
+      win.gtag = function gtag(...args: unknown[]) {
+        win.dataLayer?.push(args);
+      };
+      win.gtag("js", new Date());
+    }
+    win.gtag?.("config", ga4Id, { send_page_view: false });
+  }, [ga4Id]);
+
+  // Track storefront views (built-in Neon counter + GA4 when enabled), ignoring /#/admin
+  useEffect(() => {
+    if (isAdminRoute) return;
+    const viewPath = `/${activeTab}`;
+    void recordPageViewToNeon(viewPath);
+    if (/^G-[A-Z0-9]{6,20}$/.test(ga4Id)) {
+      const win = window as unknown as {
+        gtag?: (...args: unknown[]) => void;
+      };
+      win.gtag?.("event", "page_view", {
+        page_path: viewPath,
+        page_title: `Neubas · ${activeTab}`,
+      });
+    }
+  }, [activeTab, isAdminRoute, ga4Id]);
+
+  // Debounced abandoned-cart / active-bag sync for recovery in Admin Panel
+  useEffect(() => {
+    if (isAdminRoute) return;
+    const itemsSummary: { title: string; qty: number; unitPrice: number }[] = [];
+    for (const bagItem of bag) {
+      itemsSummary.push({
+        title: bagItem.title,
+        qty: bagItem.quantity,
+        unitPrice: bagItem.unitPrice,
+      });
+    }
+    for (const [pid, qty] of Object.entries(basket.items)) {
+      if (qty <= 0) continue;
+      const prod = products.find((p) => p.id === pid);
+      if (prod) {
+        itemsSummary.push({
+          title: prod.name,
+          qty,
+          unitPrice: prod.price,
+        });
+      }
+    }
+    if (itemsSummary.length === 0) return;
+
+    const subtotal = itemsSummary.reduce(
+      (acc, item) => acc + item.unitPrice * item.qty,
+      0
+    );
+    const timer = window.setTimeout(() => {
+      void syncCartSessionToNeon({
+        items: itemsSummary,
+        subtotal,
+        customerName: customer?.name || firebaseUser?.displayName || "",
+        customerWhatsapp: customer?.whatsapp || "",
+        customerEmail: customer?.email || firebaseUser?.email || "",
+        city: effectiveDeliveryLocation?.city || "",
+      });
+    }, 1800);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    bag,
+    basket.items,
+    products,
+    customer,
+    firebaseUser,
+    effectiveDeliveryLocation,
+    isAdminRoute,
+  ]);
 
   // Google Maps Platform Demo Key quota defense listener
   useEffect(() => {
