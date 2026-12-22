@@ -1,4 +1,4 @@
-const CACHE_NAME = "neubas-app-shell-v4";
+const CACHE_NAME = "neubas-app-shell-v5";
 const APP_SHELL_URLS = [
   "/",
   "/icon.svg",
@@ -46,7 +46,6 @@ self.addEventListener("fetch", (event) => {
     url.pathname.startsWith("/api/") ||
     url.pathname === "/manifest.webmanifest" ||
     url.pathname === "/apple-touch-icon.png" ||
-    url.hostname.includes("script.google.com") ||
     url.hostname.includes("googleusercontent.com") ||
     url.pathname.startsWith("/src/") ||
     url.pathname.startsWith("/@") ||

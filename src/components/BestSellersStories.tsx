@@ -1,5 +1,5 @@
 import { ArrowRight, MapPin, Minus, Plus, ShoppingBasket } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { formatBRL } from "../config/neubasConfig";
 import { DEFAULT_HOME_SHOWCASE } from "../data/storeDefaults";
 import { useResolvedMedia } from "../services/mediaStore";
@@ -89,16 +89,46 @@ function StoryProductCard({
   const resolvedImage = useResolvedMedia(product.image);
   const [videoFailed, setVideoFailed] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
+  const [isVisible, setIsVisible] = useState(false);
+  const cardRef = useRef<HTMLElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
 
-  const showVideo = Boolean(resolvedVideo && !videoFailed);
-  const showImage = Boolean(!showVideo && resolvedImage && !imgFailed);
+  useEffect(() => {
+    const el = cardRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        setIsVisible(Boolean(entries[0]?.isIntersecting));
+      },
+      { rootMargin: "120px 0px", threshold: 0.1 }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    if (isVisible) {
+      v.play().catch(() => {});
+    } else {
+      v.pause();
+    }
+  }, [isVisible]);
+
+  const showVideo = Boolean(resolvedVideo && !videoFailed && isVisible);
+  const showImage = Boolean(resolvedImage && !imgFailed);
 
   return (
-    <article className="group relative aspect-[9/16] w-full rounded-2xl overflow-hidden border border-[#E7DCD6] bg-[#2D1A18] shadow-neubas-sm hover:shadow-neubas transition-shadow duration-200 flex flex-col justify-end">
+    <article
+      ref={cardRef}
+      className="group relative aspect-[9/16] w-full rounded-2xl overflow-hidden border border-[#E7DCD6] bg-[#2D1A18] shadow-neubas-sm hover:shadow-neubas transition-shadow duration-200 flex flex-col justify-end"
+    >
       {/* Full-Bleed 9:16 Media Layer */}
       <div className="absolute inset-0">
         {showVideo ? (
           <video
+            ref={videoRef}
             src={resolvedVideo}
             poster={resolvedImage || undefined}
             muted

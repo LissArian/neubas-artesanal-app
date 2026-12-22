@@ -22,6 +22,7 @@ import {
 import {
   ALLOWED_MEDIA_MIMES,
   completeChunkedMediaUpload,
+  INITIAL_STREAM_WINDOW_BYTES,
   initChunkedMediaUpload,
   isObjectStorageConfigured,
   isValidMediaId,
@@ -90,9 +91,13 @@ const ALLOWED_ICON_PROXY_HOSTS = new Set(["lh3.googleusercontent.com"]);
 
 const VALID_PAYMENT_METHODS = new Set([
   "InfinitePay (Pix ou Cartão online)",
+  "InfinitePay (Link PDV)",
   "Pix",
+  "Pix presencial (PDV)",
   "Cartão de crédito",
+  "Cartão na maquininha (PDV)",
   "Dinheiro na entrega",
+  "Dinheiro (PDV)",
 ]);
 
 // Hosts allowed to build public redirect/webhook URLs when APP_URL is unset.
@@ -1408,8 +1413,14 @@ export function createApiRouter(): Router {
   });
 
   // Public bootstrap: returns live catalog + brand/store settings from Neon Postgres
-  router.get("/bootstrap", async (_req: Request, res: Response) => {
-    res.setHeader("Cache-Control", "no-store, max-age=0");
+  router.get("/bootstrap", async (req: Request, res: Response) => {
+    const forceFresh = req.query.fresh === "1";
+    res.setHeader(
+      "Cache-Control",
+      forceFresh
+        ? "no-store, max-age=0"
+        : "public, max-age=10, s-maxage=30, stale-while-revalidate=300"
+    );
 
     const envHandle = sanitizeInfinitePayHandle(process.env.INFINITEPAY_HANDLE);
 
@@ -1745,6 +1756,8 @@ export function createApiRouter(): Router {
       const totalLength = meta.byteSize;
       res.setHeader("Content-Type", meta.mimeType);
       res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      res.setHeader("CDN-Cache-Control", "public, max-age=31536000, immutable");
+      res.setHeader("Vercel-CDN-Cache-Control", "public, max-age=31536000, immutable");
       res.setHeader("X-Content-Type-Options", "nosniff");
       res.setHeader("Content-Security-Policy", "default-src 'none'");
       res.setHeader("Accept-Ranges", "bytes");
@@ -1769,11 +1782,16 @@ export function createApiRouter(): Router {
           return;
         }
 
-        // Cap each 206 window to <= 2.5 MB so heavy 4K videos stream safely on Vercel serverless
-        const clampedEnd = Math.min(
-          requestedEnd,
-          start + MAX_STREAM_WINDOW_BYTES - 1
-        );
+        // Fast first-frame startup: when the browser probes bytes=0- without an explicit end,
+        // send a crisp 768 KB first window so the hero video starts playing ~3x faster on mobile;
+        // subsequent windows stream up to 2.2 MB smoothly.
+        const isInitialOpenVideoProbe =
+          meta.mimeType.startsWith("video/") && start === 0 && !endStr;
+        const windowSize = isInitialOpenVideoProbe
+          ? INITIAL_STREAM_WINDOW_BYTES
+          : MAX_STREAM_WINDOW_BYTES;
+
+        const clampedEnd = Math.min(requestedEnd, start + windowSize - 1);
         const chunk = await readMediaByteRange(meta, start, clampedEnd);
         if (!chunk || chunk.length === 0) {
           res.status(404).end();
@@ -3856,6 +3874,437 @@ export function createApiRouter(): Router {
       } catch (err) {
         console.error("GET /api/admin/analytics-summary failed:", err);
         res.status(500).json({ error: "Falha ao carregar visualizações." });
+      }
+    }
+  );
+
+  // Admin: Live InfinitePay Checkout Integrado connection & link generation test (no fake order saved)
+  router.post(
+    "/admin/payments/infinitepay/test",
+    requireAdmin,
+    express.json({ limit: "16kb" }),
+    async (req: Request, res: Response) => {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const overrideHandle = sanitizeInfinitePayHandle(body.handle);
+      const handle = overrideHandle || (await resolveActiveInfinitePayHandle());
+      const webhookConfigured = Boolean(getInfinitePayWebhookSecret());
+
+      if (!handle) {
+        res.status(200).json({
+          ok: false,
+          configured: false,
+          webhookConfigured,
+          error:
+            "Nenhuma InfiniteTag cadastrada. Digite sua InfiniteTag (sem $) e salve antes de testar.",
+        });
+        return;
+      }
+
+      const origin = resolvePublicOrigin(req);
+      const testCode = `TESTE-${Date.now().toString(36).toUpperCase().slice(-5)}`;
+      const payload = {
+        handle,
+        order_nsu: testCode,
+        redirect_url: `${origin}/?pagamento=infinitepay&order_nsu=${encodeURIComponent(testCode)}`,
+        items: [
+          {
+            quantity: 1,
+            price: 100, // R$ 1,00 live test link
+            description: "Teste de cobrança PDV Neubas (R$ 1,00)",
+          },
+        ],
+      };
+
+      const endpoints = [
+        "https://api.infinitepay.io/invoices/public/checkout/links",
+        "https://api.checkout.infinitepay.io/links",
+      ];
+
+      const startedAt = Date.now();
+      let lastStatus = 502;
+      let lastDetail = "";
+
+      for (const endpoint of endpoints) {
+        try {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 10_000);
+          const apiRes = await fetch(endpoint, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Accept: "application/json",
+            },
+            body: JSON.stringify(payload),
+            signal: controller.signal,
+          });
+          clearTimeout(timer);
+          lastStatus = apiRes.status;
+
+          const text = await apiRes.text().catch(() => "");
+          let parsed: {
+            url?: string;
+            checkout_url?: string;
+            link?: string;
+            message?: string;
+            error?: string;
+          } = {};
+          try {
+            parsed = JSON.parse(text) as typeof parsed;
+          } catch {
+            // Non-JSON response
+          }
+
+          if (!apiRes.ok) {
+            lastDetail = cleanString(
+              parsed.message || parsed.error || text,
+              180
+            );
+            continue;
+          }
+
+          const candidate = parsed.url || parsed.checkout_url || parsed.link;
+          if (typeof candidate === "string" && candidate.startsWith("https://")) {
+            res.status(200).json({
+              ok: true,
+              configured: true,
+              handle,
+              webhookConfigured,
+              latencyMs: Date.now() - startedAt,
+              testUrl: candidate,
+              testCode,
+            });
+            return;
+          }
+        } catch (err) {
+          lastDetail =
+            err instanceof Error ? cleanString(err.message, 120) : "timeout";
+        }
+      }
+
+      res.status(200).json({
+        ok: false,
+        configured: true,
+        handle,
+        webhookConfigured,
+        httpStatus: lastStatus,
+        latencyMs: Date.now() - startedAt,
+        error:
+          lastStatus === 404 || lastStatus === 400 || lastStatus === 422
+            ? `A InfinitePay recusou a InfiniteTag "$${handle}" (HTTP ${lastStatus})${
+                lastDetail ? `: ${lastDetail}` : ""
+              }. Confira se a tag está exatamente igual à do seu app InfinitePay.`
+            : `Não foi possível conectar à InfinitePay agora (HTTP ${lastStatus}). Tente novamente em instantes.`,
+      });
+    }
+  );
+
+  // Admin: Register an in-person PDV (Ponto de Venda) sale in Neon Postgres
+  router.post(
+    "/admin/pdv/sale",
+    requireAdmin,
+    express.json({ limit: "64kb" }),
+    async (req: Request, res: Response) => {
+      if (!isDatabaseConfigured()) {
+        res.status(503).json({ ok: false, error: "Banco Neon não configurado." });
+        return;
+      }
+
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const rawItems = Array.isArray(body.items) ? body.items.slice(0, 60) : [];
+      if (rawItems.length === 0) {
+        res.status(400).json({ ok: false, error: "Adicione ao menos 1 item à venda." });
+        return;
+      }
+
+      const items: {
+        id: string;
+        type: "single";
+        title: string;
+        subtitle: string;
+        unitPrice: number;
+        quantity: number;
+      }[] = [];
+
+      let grossSubtotal = 0;
+      for (let i = 0; i < rawItems.length; i++) {
+        const raw = rawItems[i];
+        if (!raw || typeof raw !== "object") continue;
+        const entry = raw as Record<string, unknown>;
+        const title = cleanString(entry.title, 140);
+        const quantity = Math.floor(Number(entry.quantity));
+        const unitPrice = Number(entry.unitPrice);
+        if (
+          !title ||
+          !Number.isInteger(quantity) ||
+          quantity < 1 ||
+          quantity > 99 ||
+          !Number.isFinite(unitPrice) ||
+          unitPrice <= 0 ||
+          unitPrice > 50_000
+        ) {
+          res.status(400).json({ ok: false, error: "Item do PDV com quantidade ou valor inválido." });
+          return;
+        }
+        const safeUnit = Math.round(unitPrice * 100) / 100;
+        const idRaw = cleanString(entry.id, 80);
+        const safeId = SAFE_ID_RE.test(idRaw) ? idRaw : `pdv-item-${i + 1}`;
+        grossSubtotal += safeUnit * quantity;
+        items.push({
+          id: safeId,
+          type: "single",
+          title,
+          subtitle: cleanString(entry.subtitle, 100) || "Venda presencial PDV",
+          unitPrice: safeUnit,
+          quantity,
+        });
+      }
+
+      grossSubtotal = Math.round(grossSubtotal * 100) / 100;
+      const discountRaw = Number(body.discount ?? 0);
+      const discount =
+        Number.isFinite(discountRaw) && discountRaw > 0
+          ? Math.min(grossSubtotal, Math.round(discountRaw * 100) / 100)
+          : 0;
+      const netTotal = Math.max(0.01, Math.round((grossSubtotal - discount) * 100) / 100);
+
+      const rawPayment = cleanString(body.payment, 60);
+      const payment = VALID_PAYMENT_METHODS.has(rawPayment)
+        ? rawPayment
+        : "Pix presencial (PDV)";
+      const isInfinitePayLink = payment === "InfinitePay (Link PDV)";
+
+      const customerName = cleanString(body.customerName, 100) || "Venda Presencial (PDV)";
+      const customerWhatsapp = cleanString(body.customerWhatsapp, 24);
+      const customerEmail = cleanString(body.customerEmail, 140);
+      const notes = cleanString(body.notes, 200);
+      const amountReceivedRaw = Number(body.amountReceived ?? 0);
+      const changeAmount =
+        payment === "Dinheiro (PDV)" &&
+        Number.isFinite(amountReceivedRaw) &&
+        amountReceivedRaw >= netTotal
+          ? Math.round((amountReceivedRaw - netTotal) * 100) / 100
+          : 0;
+
+      const code = `PDV-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+      const todaySp = new Date().toLocaleDateString("en-CA", {
+        timeZone: "America/Sao_Paulo",
+      });
+
+      const summaryLines = [
+        `Comprovante Neubas (${code})`,
+        ...items.map(
+          (it) => `• ${it.quantity}x ${it.title} — R$ ${(it.unitPrice * it.quantity).toFixed(2).replace(".", ",")}`
+        ),
+        ...(discount > 0 ? [`Desconto: -R$ ${discount.toFixed(2).replace(".", ",")}`] : []),
+        `Total: R$ ${netTotal.toFixed(2).replace(".", ",")}`,
+        `Pagamento: ${payment}`,
+        ...(changeAmount > 0 ? [`Troco: R$ ${changeAmount.toFixed(2).replace(".", ",")}`] : []),
+        ...(notes ? [`Obs.: ${notes}`] : []),
+      ];
+      const whatsappSummary = summaryLines.join("\n").slice(0, 1800);
+
+      try {
+        await ensureSchema();
+        const pool = getPool();
+        const paymentStatus = isInfinitePayLink ? "awaiting_payment" : "paid";
+        const orderStatus = isInfinitePayLink ? "novo" : "entregue";
+
+        await pool.query(
+          `
+          INSERT INTO orders (
+            code, customer_name, customer_email, customer_whatsapp,
+            customer_cep, customer_number, customer_address,
+            payment, subtotal, shipping, total,
+            delivery_zone, delivery_method, scheduled_date, scheduled_window,
+            payment_status, order_status, whatsapp_summary, items_json
+          )
+          VALUES ($1,$2,$3,$4,'','',$5,$6,$7,0,$8,'pdv','presencial_pdv',$9,'Presencial PDV',$10,$11,$12,$13::jsonb)
+          `,
+          [
+            code,
+            customerName,
+            customerEmail,
+            customerWhatsapp,
+            notes ? `PDV Presencial · ${notes}` : "PDV Presencial · Balcão/Feira",
+            payment,
+            netTotal,
+            netTotal,
+            todaySp,
+            paymentStatus,
+            orderStatus,
+            whatsappSummary,
+            JSON.stringify(items),
+          ]
+        );
+
+        let paymentUrl: string | undefined;
+        let infinitePayWarning: string | undefined;
+
+        if (isInfinitePayLink) {
+          const handle = await resolveActiveInfinitePayHandle();
+          if (!handle) {
+            infinitePayWarning =
+              "Venda registrada! Cadastre sua InfiniteTag em Paleta & Alertas para gerar link automático.";
+          } else {
+            const origin = resolvePublicOrigin(req);
+            const redirectUrl = `${origin}/?pagamento=infinitepay&order_nsu=${encodeURIComponent(code)}`;
+            const webhookSecret = getInfinitePayWebhookSecret();
+            const webhookUrl =
+              origin.startsWith("https://") && webhookSecret
+                ? `${origin}/api/webhooks/infinitepay?key=${encodeURIComponent(webhookSecret)}`
+                : undefined;
+
+            // If discount applied, charge single consolidated line with exact net total so InfinitePay matches 100%
+            const checkoutItems =
+              discount > 0
+                ? [
+                    {
+                      quantity: 1,
+                      price: Math.round(netTotal * 100),
+                      description: `Pedido PDV ${code} (${items.reduce((s, it) => s + it.quantity, 0)} itens c/ desconto)`,
+                    },
+                  ]
+                : items.map((it) => ({
+                    quantity: it.quantity,
+                    price: Math.round(it.unitPrice * 100),
+                    description: it.title.slice(0, 120),
+                  }));
+
+            const ipPayload: Record<string, unknown> = {
+              handle,
+              order_nsu: code,
+              redirect_url: redirectUrl,
+              items: checkoutItems,
+            };
+            if (webhookUrl) ipPayload.webhook_url = webhookUrl;
+
+            const endpoints = [
+              "https://api.infinitepay.io/invoices/public/checkout/links",
+              "https://api.checkout.infinitepay.io/links",
+            ];
+            for (const endpoint of endpoints) {
+              try {
+                const controller = new AbortController();
+                const timer = setTimeout(() => controller.abort(), 10_000);
+                const apiRes = await fetch(endpoint, {
+                  method: "POST",
+                  headers: {
+                    "Content-Type": "application/json",
+                    Accept: "application/json",
+                  },
+                  body: JSON.stringify(ipPayload),
+                  signal: controller.signal,
+                });
+                clearTimeout(timer);
+                if (!apiRes.ok) continue;
+                const data = (await apiRes.json().catch(() => ({}))) as {
+                  url?: string;
+                  checkout_url?: string;
+                  link?: string;
+                };
+                const candidate = data.url || data.checkout_url || data.link;
+                if (typeof candidate === "string" && candidate.startsWith("https://")) {
+                  paymentUrl = candidate;
+                  break;
+                }
+              } catch {
+                // try next endpoint
+              }
+            }
+
+            if (paymentUrl) {
+              await pool.query(
+                `UPDATE orders SET payment_url = $1 WHERE code = $2`,
+                [paymentUrl, code]
+              );
+            } else {
+              infinitePayWarning =
+                "Venda registrada no PDV, mas a InfinitePay não respondeu agora. Confira sua InfiniteTag ou cobre pela maquininha.";
+            }
+          }
+        }
+
+        const inserted = await pool.query<OrderDbRow>(
+          `SELECT * FROM orders WHERE code = $1 LIMIT 1`,
+          [code]
+        );
+        const mapped = inserted.rows[0] ? mapOrderDbRow(inserted.rows[0]) : undefined;
+
+        res.status(201).json({
+          ok: true,
+          code,
+          total: netTotal,
+          discount,
+          changeAmount,
+          paymentUrl,
+          infinitePayWarning,
+          order: mapped,
+        });
+      } catch (err) {
+        console.error("POST /api/admin/pdv/sale failed:", err);
+        res.status(500).json({ ok: false, error: "Não foi possível registrar a venda no banco Neon." });
+      }
+    }
+  );
+
+  // Admin: Today's PDV cash register summary & recent sales
+  router.get(
+    "/admin/pdv/today",
+    requireAdmin,
+    async (_req: Request, res: Response) => {
+      if (!isDatabaseConfigured()) {
+        res.status(503).json({ error: "Banco Neon não configurado." });
+        return;
+      }
+      try {
+        await ensureSchema();
+        const pool = getPool();
+        const [recentRes, summaryRes] = await Promise.all([
+          pool.query<OrderDbRow>(
+            `
+            SELECT *
+            FROM orders
+            WHERE delivery_method = 'presencial_pdv'
+            ORDER BY created_at DESC
+            LIMIT 30
+            `
+          ),
+          pool.query<{
+            payment: string;
+            cnt: string;
+            sum_total: string;
+          }>(
+            `
+            SELECT payment, COUNT(*)::text AS cnt, COALESCE(SUM(total), 0)::text AS sum_total
+            FROM orders
+            WHERE delivery_method = 'presencial_pdv'
+              AND order_status <> 'cancelado'
+              AND created_at >= date_trunc('day', now() AT TIME ZONE 'America/Sao_Paulo') AT TIME ZONE 'America/Sao_Paulo'
+            GROUP BY payment
+            `
+          ),
+        ]);
+
+        const byPayment: Record<string, { count: number; total: number }> = {};
+        let todayTotal = 0;
+        let todayCount = 0;
+        for (const row of summaryRes.rows) {
+          const count = Number(row.cnt) || 0;
+          const total = Number(row.sum_total) || 0;
+          byPayment[row.payment] = { count, total };
+          todayTotal += total;
+          todayCount += count;
+        }
+
+        res.json({
+          todayTotal: Math.round(todayTotal * 100) / 100,
+          todayCount,
+          byPayment,
+          sales: recentRes.rows.map(mapOrderDbRow),
+        });
+      } catch (err) {
+        console.error("GET /api/admin/pdv/today failed:", err);
+        res.status(500).json({ error: "Falha ao carregar resumo do PDV." });
       }
     }
   );

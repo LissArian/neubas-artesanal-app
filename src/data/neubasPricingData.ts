@@ -8,6 +8,8 @@ import type {
 
 export const UM_SUPERATACADO_FLYER_ID = "um-superatacado-2026-12-14";
 export const NEUBAS_BASE_2026_12_21_ID = "neubas-base-2026-12-21";
+export const NEUBAS_PACKAGING_STICKER_MIGRATION_ID =
+  "neubas-packaging-sticker-2026-12-21";
 
 export const UM_SUPERATACADO_OFFERS: IngredientItem[] = [
   {
@@ -973,6 +975,45 @@ export const DEFAULT_NEUBAS_INGREDIENTS: IngredientItem[] = [
     status: "cotacao",
     supplier: "Atacadão embalagens",
   },
+  {
+    id: "ing-pote-plastico-250",
+    name: "Pote plástico transparente c/ tampa (p/ 12 mini cookies)",
+    category: "Embalagens & Festa",
+    packageSize: 1,
+    unit: "unid",
+    packagePrice: 1.35,
+    stockQty: 0,
+    minStockQty: 10,
+    status: "cotacao",
+    supplier: "Possível compra (cotação embalagens)",
+    notes: "Embalagem para simular pote presente de 12 mini cookies.",
+  },
+  {
+    id: "ing-copo-500-tampa",
+    name: "Copo 500 ml c/ tampa (bolha ou lisa · salada / trifle)",
+    category: "Embalagens & Festa",
+    packageSize: 1,
+    unit: "unid",
+    packagePrice: 0.9,
+    stockQty: 0,
+    minStockQty: 15,
+    status: "cotacao",
+    supplier: "Possível compra (cotação embalagens)",
+    notes: "Ideal para salada de frutas, manga temperada e copo da felicidade.",
+  },
+  {
+    id: "ing-caixa-box-club",
+    name: "Caixa papelão kraft p/ envio Club Neubas",
+    category: "Embalagens & Festa",
+    packageSize: 1,
+    unit: "unid",
+    packagePrice: 4.5,
+    stockQty: 0,
+    minStockQty: 5,
+    status: "cotacao",
+    supplier: "Possível compra (cotação embalagens)",
+    notes: "Caixa estruturada para assinatura mensal ou envio pelos Correios.",
+  },
 
   // [C] LOJINHA DA RUA DA FEIRA & CONFEITARIA
   {
@@ -1163,9 +1204,12 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
       { ingredientId: "ing-ovos", qty: 2 },
       { ingredientId: "ing-gotas-kikakau", qty: 150 },
       { ingredientId: "ing-fermento", qty: 5 },
-      { ingredientId: "ing-saco-p3", qty: 8 },
       { ingredientId: "ing-juta", qty: 2 },
     ],
+    packagingIngredientId: "ing-saco-p3",
+    packagingQtyPerUnit: 1,
+    stickerUnitCost: 0.3,
+    stickerQtyPerUnit: 1,
     extraPackagingCost: 0,
     indirectPercent: 12,
     currentPrice: 4.99,
@@ -1187,11 +1231,15 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
       { ingredientId: "ing-gotas-kikakau", qty: 150 },
       { ingredientId: "ing-juta", qty: 1.2 },
     ],
-    extraPackagingCost: 1.35,
+    packagingIngredientId: "ing-pote-plastico-250",
+    packagingQtyPerUnit: 1,
+    stickerUnitCost: 0.3,
+    stickerQtyPerUnit: 1,
+    extraPackagingCost: 0,
     indirectPercent: 12,
     currentPrice: 18.0,
     recommendedTier: "padrao",
-    notes: "Inclui pote + laço de juta.",
+    notes: "Inclui pote c/ tampa + laço de juta + adesivo.",
   },
   {
     id: "rec-cookie-grande",
@@ -1206,13 +1254,16 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
       { ingredientId: "ing-margarina", qty: 150 },
       { ingredientId: "ing-ovos", qty: 2 },
       { ingredientId: "ing-gotas-kikakau", qty: 180 },
-      { ingredientId: "ing-saco-p3", qty: 12 },
     ],
+    packagingIngredientId: "ing-saco-p3",
+    packagingQtyPerUnit: 1,
+    stickerUnitCost: 0.3,
+    stickerQtyPerUnit: 1,
     extraPackagingCost: 0,
     indirectPercent: 12,
     currentPrice: 6.5,
     recommendedTier: "padrao",
-    notes: "Cookie de 55g embalado individualmente.",
+    notes: "Cookie de 55g embalado individualmente com adesivo.",
   },
   {
     id: "rec-cookie-caixa-4",
@@ -1227,9 +1278,12 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
       { ingredientId: "ing-margarina", qty: 150 },
       { ingredientId: "ing-ovos", qty: 2 },
       { ingredientId: "ing-gotas-kikakau", qty: 180 },
-      { ingredientId: "ing-caixa-brieg-9", qty: 3 },
       { ingredientId: "ing-juta", qty: 1.5 },
     ],
+    packagingIngredientId: "ing-caixa-brieg-9",
+    packagingQtyPerUnit: 1,
+    stickerUnitCost: 0.3,
+    stickerQtyPerUnit: 1,
     extraPackagingCost: 0,
     indirectPercent: 12,
     currentPrice: 25.0,
@@ -1249,9 +1303,12 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
       { ingredientId: "ing-ovos", qty: 2 },
       { ingredientId: "ing-frutas-roca", qty: 150 },
       { ingredientId: "ing-fermento", qty: 5 },
-      { ingredientId: "ing-saco-p3", qty: 8 },
       { ingredientId: "ing-juta", qty: 2 },
     ],
+    packagingIngredientId: "ing-saco-p3",
+    packagingQtyPerUnit: 1,
+    stickerUnitCost: 0.3,
+    stickerQtyPerUnit: 1,
     extraPackagingCost: 0,
     indirectPercent: 12,
     currentPrice: 5.5,
@@ -1271,9 +1328,12 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
       { ingredientId: "ing-ovos", qty: 2 },
       { ingredientId: "ing-gotas-kikakau", qty: 170 },
       { ingredientId: "ing-corante", qty: 2 },
-      { ingredientId: "ing-saco-p3", qty: 8 },
       { ingredientId: "ing-juta", qty: 2 },
     ],
+    packagingIngredientId: "ing-saco-p3",
+    packagingQtyPerUnit: 1,
+    stickerUnitCost: 0.3,
+    stickerQtyPerUnit: 1,
     extraPackagingCost: 0.15,
     indirectPercent: 12,
     currentPrice: 5.5,
@@ -1291,9 +1351,12 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
       { ingredientId: "ing-acucar", qty: 120 },
       { ingredientId: "ing-margarina", qty: 200 },
       { ingredientId: "ing-ovos", qty: 1 },
-      { ingredientId: "ing-saco-p3", qty: 10 },
       { ingredientId: "ing-juta", qty: 2.5 },
     ],
+    packagingIngredientId: "ing-saco-p3",
+    packagingQtyPerUnit: 1,
+    stickerUnitCost: 0.3,
+    stickerQtyPerUnit: 1,
     extraPackagingCost: 0.35,
     indirectPercent: 12,
     currentPrice: 5.5,
@@ -1312,9 +1375,12 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
       { ingredientId: "ing-margarina", qty: 180 },
       { ingredientId: "ing-ovos", qty: 1 },
       { ingredientId: "ing-cobertura-chocomais", qty: 80 },
-      { ingredientId: "ing-saco-p3", qty: 9 },
       { ingredientId: "ing-juta", qty: 2.2 },
     ],
+    packagingIngredientId: "ing-saco-p3",
+    packagingQtyPerUnit: 1,
+    stickerUnitCost: 0.3,
+    stickerQtyPerUnit: 1,
     extraPackagingCost: 0.25,
     indirectPercent: 12,
     currentPrice: 6.0,
@@ -1332,9 +1398,12 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
       { ingredientId: "ing-ovos", qty: 2 },
       { ingredientId: "ing-mel", qty: 100 },
       { ingredientId: "ing-fermento", qty: 10 },
-      { ingredientId: "ing-saco-p3", qty: 6 },
       { ingredientId: "ing-juta", qty: 1.5 },
     ],
+    packagingIngredientId: "ing-saco-p3",
+    packagingQtyPerUnit: 1,
+    stickerUnitCost: 0.3,
+    stickerQtyPerUnit: 1,
     extraPackagingCost: 0,
     indirectPercent: 12,
     currentPrice: 6.5,
@@ -1351,8 +1420,11 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
       { ingredientId: "ing-amido", qty: 500 },
       { ingredientId: "ing-leite-cond", qty: 395 },
       { ingredientId: "ing-margarina", qty: 120 },
-      { ingredientId: "ing-saco-p3", qty: 11 },
     ],
+    packagingIngredientId: "ing-saco-p3",
+    packagingQtyPerUnit: 1,
+    stickerUnitCost: 0.3,
+    stickerQtyPerUnit: 1,
     extraPackagingCost: 0,
     indirectPercent: 12,
     currentPrice: 5.0,
@@ -1371,9 +1443,12 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
       { ingredientId: "ing-acucar", qty: 100 },
       { ingredientId: "ing-margarina", qty: 180 },
       { ingredientId: "ing-um-goiabada-predilecta", qty: 200 },
-      { ingredientId: "ing-saco-p3", qty: 6 },
       { ingredientId: "ing-juta", qty: 1.5 },
     ],
+    packagingIngredientId: "ing-saco-p3",
+    packagingQtyPerUnit: 1,
+    stickerUnitCost: 0.3,
+    stickerQtyPerUnit: 1,
     extraPackagingCost: 0,
     indirectPercent: 12,
     currentPrice: 7.0,
@@ -1394,13 +1469,16 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
       { ingredientId: "ing-leite-vaca", qty: 250 },
       { ingredientId: "ing-margarina", qty: 100 },
       { ingredientId: "ing-fermento", qty: 15 },
-      { ingredientId: "ing-ecoplastic-e50", qty: 1 },
     ],
+    packagingIngredientId: "ing-ecoplastic-e50",
+    packagingQtyPerUnit: 1,
+    stickerUnitCost: 0.35,
+    stickerQtyPerUnit: 1,
     extraPackagingCost: 0,
     indirectPercent: 12,
     currentPrice: 35.0,
     recommendedTier: "padrao",
-    notes: "Inclui boleira Ecoplastic E50 (R$ 3,49). Fatia/pote sugerido: R$ 7 a R$ 8,50.",
+    notes: "Inclui boleira Ecoplastic E50 (R$ 3,49) + adesivo. Fatia/pote sugerido: R$ 7 a R$ 8,50.",
   },
   {
     id: "rec-bolo-abacaxi",
@@ -1417,13 +1495,16 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
       { ingredientId: "ing-frutas-roca", qty: 400 },
       { ingredientId: "ing-leite-cond", qty: 200 },
       { ingredientId: "ing-fermento", qty: 15 },
-      { ingredientId: "ing-ecoplastic-e50", qty: 1 },
     ],
+    packagingIngredientId: "ing-ecoplastic-e50",
+    packagingQtyPerUnit: 1,
+    stickerUnitCost: 0.35,
+    stickerQtyPerUnit: 1,
     extraPackagingCost: 0,
     indirectPercent: 12,
     currentPrice: 42.0,
     recommendedTier: "padrao",
-    notes: "Com frutas frescas + recheio + boleira Ecoplastic E50. Fatia: R$ 8,50–10.",
+    notes: "Com frutas frescas + recheio + boleira Ecoplastic E50 + adesivo. Fatia: R$ 8,50–10.",
   },
   {
     id: "rec-trifle-pote",
@@ -1437,15 +1518,18 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
       { ingredientId: "ing-frutas-roca", qty: 500 },
       { ingredientId: "ing-farinha", qty: 150 },
       { ingredientId: "ing-ovos", qty: 2 },
-      { ingredientId: "ing-marmita-220", qty: 6 },
       { ingredientId: "ing-colher-desc", qty: 6 },
       { ingredientId: "ing-guardanapo-loja", qty: 6 },
     ],
+    packagingIngredientId: "ing-marmita-220",
+    packagingQtyPerUnit: 1,
+    stickerUnitCost: 0.3,
+    stickerQtyPerUnit: 1,
     extraPackagingCost: 0,
     indirectPercent: 12,
     currentPrice: 12.0,
     recommendedTier: "padrao",
-    notes: "Inclui marmita 220 ml (R$ 0,60) + colher (R$ 0,08) + guardanapo (R$ 0,10).",
+    notes: "Inclui marmita 220 ml (R$ 0,60) + colher (R$ 0,08) + guardanapo (R$ 0,10) + adesivo.",
   },
   {
     id: "rec-pudim-curau",
@@ -1458,15 +1542,18 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
       { ingredientId: "ing-leite-vaca", qty: 600 },
       { ingredientId: "ing-ovos", qty: 3 },
       { ingredientId: "ing-acucar", qty: 150 },
-      { ingredientId: "ing-marmita-220", qty: 7 },
       { ingredientId: "ing-colher-desc", qty: 7 },
       { ingredientId: "ing-guardanapo-loja", qty: 7 },
     ],
+    packagingIngredientId: "ing-marmita-220",
+    packagingQtyPerUnit: 1,
+    stickerUnitCost: 0.3,
+    stickerQtyPerUnit: 1,
     extraPackagingCost: 0,
     indirectPercent: 12,
     currentPrice: 10.0,
     recommendedTier: "padrao",
-    notes: "Leite fresco da roça + marmita 220ml + colher + guardanapo.",
+    notes: "Leite fresco da roça + marmita 220ml + colher + guardanapo + adesivo.",
   },
   {
     id: "rec-torta-limao",
@@ -1480,9 +1567,12 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
       { ingredientId: "ing-leite-cond", qty: 395 },
       { ingredientId: "ing-creme-leite", qty: 200 },
       { ingredientId: "ing-frutas-roca", qty: 300 },
-      { ingredientId: "ing-marmita-220", qty: 9 },
       { ingredientId: "ing-colher-desc", qty: 9 },
     ],
+    packagingIngredientId: "ing-marmita-220",
+    packagingQtyPerUnit: 1,
+    stickerUnitCost: 0.3,
+    stickerQtyPerUnit: 1,
     extraPackagingCost: 0,
     indirectPercent: 12,
     currentPrice: 11.0,
@@ -1501,7 +1591,11 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
       { ingredientId: "ing-colher-desc", qty: 4 },
       { ingredientId: "ing-guardanapo-loja", qty: 4 },
     ],
-    extraPackagingCost: 0.75,
+    packagingIngredientId: "ing-copo-500-tampa",
+    packagingQtyPerUnit: 1,
+    stickerUnitCost: 0.3,
+    stickerQtyPerUnit: 1,
+    extraPackagingCost: 0,
     indirectPercent: 10,
     currentPrice: 9.0,
     recommendedTier: "entrada",
@@ -1516,13 +1610,16 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
     ingredients: [
       { ingredientId: "ing-frutas-roca", qty: 1000 },
       { ingredientId: "ing-acucar", qty: 500 },
-      { ingredientId: "ing-pote-vidro", qty: 2.5 },
     ],
-    extraPackagingCost: 0.4,
+    packagingIngredientId: "ing-pote-vidro",
+    packagingQtyPerUnit: 1,
+    stickerUnitCost: 0.35,
+    stickerQtyPerUnit: 2,
+    extraPackagingCost: 0.2,
     indirectPercent: 12,
     currentPrice: 19.0,
     recommendedTier: "premium",
-    notes: "1 kg de fruta rende ~2 a 3 potes de 240g após apurar.",
+    notes: "1 kg de fruta rende ~2 a 3 potes de 240g (2 adesivos: rótulo + lacre tampa).",
   },
   {
     id: "rec-doce-abobora",
@@ -1533,9 +1630,12 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
     ingredients: [
       { ingredientId: "ing-frutas-roca", qty: 1000 },
       { ingredientId: "ing-acucar", qty: 500 },
-      { ingredientId: "ing-pote-vidro", qty: 3 },
     ],
-    extraPackagingCost: 0.3,
+    packagingIngredientId: "ing-pote-vidro",
+    packagingQtyPerUnit: 1,
+    stickerUnitCost: 0.35,
+    stickerQtyPerUnit: 1,
+    extraPackagingCost: 0.2,
     indirectPercent: 12,
     currentPrice: 16.0,
     recommendedTier: "padrao",
@@ -1547,15 +1647,16 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
     line: "Kits & Cestas",
     yieldUnits: 1,
     yieldLabel: "kit trio",
-    ingredients: [
-      { ingredientId: "ing-saco-p3", qty: 3 },
-      { ingredientId: "ing-juta", qty: 1 },
-    ],
+    ingredients: [{ ingredientId: "ing-juta", qty: 1 }],
+    packagingIngredientId: "ing-saco-p3",
+    packagingQtyPerUnit: 3,
+    stickerUnitCost: 0.3,
+    stickerQtyPerUnit: 3,
     extraPackagingCost: 4.5,
     indirectPercent: 12,
     currentPrice: 15.0,
     recommendedTier: "padrao",
-    notes: "3 pacotinhos sortidos de mini cookies + amarração rústica em juta.",
+    notes: "3 pacotinhos sortidos de mini cookies + amarração rústica em juta + 3 adesivos.",
   },
   {
     id: "rec-cesta-natal",
@@ -1564,16 +1665,19 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
     yieldUnits: 1,
     yieldLabel: "cesta montada",
     ingredients: [
-      { ingredientId: "ing-cestinha-natal", qty: 1 },
       { ingredientId: "ing-juta", qty: 1 },
       { ingredientId: "ing-pote-vidro", qty: 1 },
       { ingredientId: "ing-saco-p3", qty: 3 },
     ],
+    packagingIngredientId: "ing-cestinha-natal",
+    packagingQtyPerUnit: 1,
+    stickerUnitCost: 0.3,
+    stickerQtyPerUnit: 3,
     extraPackagingCost: 5.0,
     indirectPercent: 12,
     currentPrice: 62.0,
     recommendedTier: "premium",
-    notes: "2 pac. mini cookies + 1 amanteigado + 1 geleia 240g + cestinha.",
+    notes: "2 pac. mini cookies + 1 amanteigado + 1 geleia 240g + cestinha + adesivos.",
   },
   {
     id: "rec-club-neubas",
@@ -1586,7 +1690,11 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
       { ingredientId: "ing-saco-p3", qty: 2 },
       { ingredientId: "ing-juta", qty: 1 },
     ],
-    extraPackagingCost: 16.0,
+    packagingIngredientId: "ing-caixa-box-club",
+    packagingQtyPerUnit: 1,
+    stickerUnitCost: 0.35,
+    stickerQtyPerUnit: 3,
+    extraPackagingCost: 11.5,
     indirectPercent: 10,
     currentPrice: 64.9,
     recommendedTier: "premium",
@@ -1599,14 +1707,18 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
     yieldUnits: 1,
     yieldLabel: "peça artesanal",
     ingredients: [],
-    extraPackagingCost: 22.0,
+    packagingIngredientId: "ing-sacola-kraft",
+    packagingQtyPerUnit: 1,
+    stickerUnitCost: 0.3,
+    stickerQtyPerUnit: 1,
+    extraPackagingCost: 18.0,
     indirectPercent: 5,
     isCraftHourly: true,
     laborHours: 5,
     hourlyRate: 20,
     currentPrice: 130.0,
     recommendedTier: "premium",
-    notes: "Regra exclusiva: (Barbante + embalagem) + (Horas trabalhadas × valor/hora).",
+    notes: "Regra exclusiva: (Barbante + embalagem + adesivo) + (Horas trabalhadas × valor/hora).",
   },
 ];
 
@@ -1661,13 +1773,17 @@ export const DEFAULT_FINANCE_STATE: FinanceState = {
   tripTargetSales: 300,
   initialToolsInvestment: 60,
   tripPlanner: DEFAULT_TRIP_PLANNER,
-  importedFlyerIds: [UM_SUPERATACADO_FLYER_ID, NEUBAS_BASE_2026_12_21_ID],
+  importedFlyerIds: [
+    UM_SUPERATACADO_FLYER_ID,
+    NEUBAS_BASE_2026_12_21_ID,
+    NEUBAS_PACKAGING_STICKER_MIGRATION_ID,
+  ],
 };
 
 /**
  * Ensures any saved FinanceState receives the latest default Um Superatacado flyer offers,
- * the 21/12/2026 purchases/quotes/recipes update (once per ID), and default tripPlanner
- * without overwriting user edits.
+ * the 21/12/2026 purchases/quotes/recipes update, and the packaging+sticker calculator fields
+ * (once per ID) without overwriting user edits.
  */
 export function ensureFinanceStateUpToDate(raw: FinanceState): {
   state: FinanceState;
@@ -1698,7 +1814,6 @@ export function ensureFinanceStateUpToDate(raw: FinanceState): {
   }
 
   if (!importedFlyerIds.includes(NEUBAS_BASE_2026_12_21_ID)) {
-    // 1) Update Margarina default if it still had the old R$ 13,50 placeholder
     ingredients = ingredients.map((ing) => {
       if (ing.id === "ing-margarina" && ing.packagePrice === 13.5) {
         return {
@@ -1721,7 +1836,6 @@ export function ensureFinanceStateUpToDate(raw: FinanceState): {
       return ing;
     });
 
-    // 2) Add any newly introduced 21/12/2026 ingredients without touching existing items
     const existingIngIds = new Set(ingredients.map((i) => i.id));
     const missingIngredients = DEFAULT_NEUBAS_INGREDIENTS.filter(
       (item) => !existingIngIds.has(item.id)
@@ -1730,7 +1844,6 @@ export function ensureFinanceStateUpToDate(raw: FinanceState): {
       ingredients = [...ingredients, ...missingIngredients];
     }
 
-    // 3) Add newly introduced recipes without overwriting existing ones
     const existingRecIds = new Set(recipes.map((r) => r.id));
     const missingRecipes = DEFAULT_NEUBAS_RECIPES.filter(
       (rec) => !existingRecIds.has(rec.id)
@@ -1739,7 +1852,6 @@ export function ensureFinanceStateUpToDate(raw: FinanceState): {
       recipes = [...recipes, ...missingRecipes];
     }
 
-    // 4) Add the 2 new confirmed 21/12/2026 purchase transactions if not present
     const existingTxIds = new Set(transactions.map((t) => t.id));
     const newConfirmedTxs = DEFAULT_FINANCE_STATE.transactions.filter(
       (t) =>
@@ -1751,6 +1863,52 @@ export function ensureFinanceStateUpToDate(raw: FinanceState): {
     }
 
     importedFlyerIds.push(NEUBAS_BASE_2026_12_21_ID);
+    changed = true;
+  }
+
+  if (!importedFlyerIds.includes(NEUBAS_PACKAGING_STICKER_MIGRATION_ID)) {
+    // 1) Add any new candidate packaging options without touching existing items
+    const existingIngIds = new Set(ingredients.map((i) => i.id));
+    const missingPackagings = DEFAULT_NEUBAS_INGREDIENTS.filter(
+      (item) => !existingIngIds.has(item.id)
+    );
+    if (missingPackagings.length > 0) {
+      ingredients = [...ingredients, ...missingPackagings];
+    }
+
+    // 2) Populate packagingIngredientId & sticker fields on existing recipes without double-counting
+    const defaultRecipeById = new Map(
+      DEFAULT_NEUBAS_RECIPES.map((r) => [r.id, r])
+    );
+    recipes = recipes.map((rec) => {
+      if (rec.packagingIngredientId !== undefined && rec.stickerUnitCost !== undefined) {
+        return rec;
+      }
+      const def = defaultRecipeById.get(rec.id);
+      const chosenPkgId =
+        rec.packagingIngredientId ?? def?.packagingIngredientId;
+      const chosenPkgQty =
+        rec.packagingQtyPerUnit ?? def?.packagingQtyPerUnit ?? 1;
+      const cleanedIngredients = chosenPkgId
+        ? rec.ingredients.filter((u) => u.ingredientId !== chosenPkgId)
+        : rec.ingredients;
+      const nextExtraPkg =
+        def && rec.packagingIngredientId === undefined
+          ? Math.min(rec.extraPackagingCost, def.extraPackagingCost)
+          : rec.extraPackagingCost;
+
+      return {
+        ...rec,
+        ingredients: cleanedIngredients,
+        packagingIngredientId: chosenPkgId,
+        packagingQtyPerUnit: chosenPkgId ? chosenPkgQty : rec.packagingQtyPerUnit,
+        stickerUnitCost: rec.stickerUnitCost ?? def?.stickerUnitCost ?? 0.3,
+        stickerQtyPerUnit: rec.stickerQtyPerUnit ?? def?.stickerQtyPerUnit ?? 1,
+        extraPackagingCost: nextExtraPkg,
+      };
+    });
+
+    importedFlyerIds.push(NEUBAS_PACKAGING_STICKER_MIGRATION_ID);
     changed = true;
   }
 
@@ -1786,6 +1944,11 @@ export function getIngredientUnitCost(item: IngredientItem): number {
 export interface RecipeCalculation {
   batchIngredientsCost: number;
   unitIngredientsCost: number;
+  unitPackagingItemCost: number;
+  unitExtraPackagingCost: number;
+  unitTotalPackagingCost: number;
+  unitStickerCost: number;
+  unitIndirectCost: number;
   unitBaseCost: number;
   unitTotalCost: number; // CTU
   marginPercent: number;
@@ -1797,7 +1960,21 @@ export interface RecipeCalculation {
   safetyMessage: string;
   possibleBatches: number | null; // null if no ingredients tracked
   possibleUnits: number | null;
-  limitingIngredient: { name: string; stockQty: number; neededPerBatch: number; unit: string } | null;
+  limitingIngredient: {
+    name: string;
+    stockQty: number;
+    neededPerBatch: number;
+    unit: string;
+  } | null;
+  selectedPackaging: {
+    id: string;
+    name: string;
+    unitCost: number;
+    qtyPerUnit: number;
+    status: IngredientItem["status"];
+    stockQty: number;
+    unit: IngredientItem["unit"];
+  } | null;
 }
 
 export function calculateRecipeMetrics(
@@ -1810,12 +1987,20 @@ export function calculateRecipeMetrics(
   let minBatches: number | null = null;
   let limitingIngredient: RecipeCalculation["limitingIngredient"] = null;
 
+  const pkgIng = recipe.packagingIngredientId
+    ? ingredientMap.get(recipe.packagingIngredientId)
+    : undefined;
+  const pkgQtyPerUnit = Math.max(0, recipe.packagingQtyPerUnit ?? 1);
+
   for (const use of recipe.ingredients) {
+    // Prevent double-counting if user selected the same item as dedicated packaging
+    if (pkgIng && use.ingredientId === pkgIng.id) continue;
     const ing = ingredientMap.get(use.ingredientId);
     if (!ing || use.qty <= 0) continue;
 
     batchIngredientsCost += getIngredientUnitCost(ing) * use.qty;
 
+    // Only count purchased / farm items for stock bottleneck; quote-only items don't block simulation
     const batchesFromThis = Math.floor(Math.max(0, ing.stockQty) / use.qty);
     if (minBatches === null || batchesFromThis < minBatches) {
       minBatches = batchesFromThis;
@@ -1828,20 +2013,54 @@ export function calculateRecipeMetrics(
     }
   }
 
-  let unitBaseCost: number;
-  let unitTotalCost: number;
+  const unitPackagingItemCost = pkgIng
+    ? getIngredientUnitCost(pkgIng) * pkgQtyPerUnit
+    : 0;
+  const unitExtraPackagingCost = Math.max(0, recipe.extraPackagingCost || 0);
+  const unitTotalPackagingCost = unitPackagingItemCost + unitExtraPackagingCost;
 
-  if (recipe.isCraftHourly) {
-    const laborCost = (recipe.laborHours ?? 0) * (recipe.hourlyRate ?? 20);
-    unitBaseCost = batchIngredientsCost / safeYield + (recipe.extraPackagingCost || 0) + laborCost / safeYield;
-    unitTotalCost = unitBaseCost * (1 + (recipe.indirectPercent || 0) / 100);
-  } else {
-    const unitIngredientsCost = batchIngredientsCost / safeYield;
-    unitBaseCost = unitIngredientsCost + (recipe.extraPackagingCost || 0);
-    unitTotalCost = unitBaseCost * (1 + (recipe.indirectPercent || 12) / 100);
+  const stickerUnitCost = Math.max(0, recipe.stickerUnitCost ?? 0);
+  const stickerQtyPerUnit = Math.max(0, recipe.stickerQtyPerUnit ?? 0);
+  const unitStickerCost = stickerUnitCost * stickerQtyPerUnit;
+
+  // If the chosen packaging is already purchased (in stock tracking), check packaging stock bottleneck too
+  if (pkgIng && pkgIng.status === "comprado" && pkgQtyPerUnit > 0) {
+    const neededPerBatch = pkgQtyPerUnit * safeYield;
+    if (neededPerBatch > 0) {
+      const batchesFromPkg = Math.floor(
+        Math.max(0, pkgIng.stockQty) / neededPerBatch
+      );
+      if (minBatches === null || batchesFromPkg < minBatches) {
+        minBatches = batchesFromPkg;
+        limitingIngredient = {
+          name: pkgIng.name,
+          stockQty: pkgIng.stockQty,
+          neededPerBatch: Number(neededPerBatch.toFixed(2)),
+          unit: pkgIng.unit,
+        };
+      }
+    }
   }
 
   const unitIngredientsCost = batchIngredientsCost / safeYield;
+  const indirectRate = (recipe.indirectPercent ?? (recipe.isCraftHourly ? 5 : 12)) / 100;
+
+  let unitBaseCost: number;
+  if (recipe.isCraftHourly) {
+    const laborCost = (recipe.laborHours ?? 0) * (recipe.hourlyRate ?? 20);
+    unitBaseCost =
+      unitIngredientsCost +
+      unitTotalPackagingCost +
+      unitStickerCost +
+      laborCost / safeYield;
+  } else {
+    unitBaseCost =
+      unitIngredientsCost + unitTotalPackagingCost + unitStickerCost;
+  }
+
+  const unitIndirectCost = unitBaseCost * Math.max(0, indirectRate);
+  const unitTotalCost = unitBaseCost + unitIndirectCost;
+
   const price = Math.max(0, recipe.currentPrice || 0);
   const unitProfit = price - unitTotalCost;
   const marginPercent = price > 0 ? (unitProfit / price) * 100 : 0;
@@ -1860,12 +2079,13 @@ export function calculateRecipeMetrics(
   };
 
   let safetyStatus: RecipeCalculation["safetyStatus"] = "verde";
-  let safetyMessage = "Margem saudável (≥ 68%): cobre viagem e remunera a cozinha.";
+  let safetyMessage =
+    "Margem saudável (≥ 68%): cobre viagem e remunera a cozinha.";
 
   if (marginPercent < 55) {
     safetyStatus = "vermelho";
     safetyMessage =
-      "Alerta vermelho (< 55%): risco de não cobrir os R$ 50 de combustível por viagem.";
+      "Alerta vermelho (< 55%): preço abaixo do ideal — risco de não cobrir embalagem, adesivo e os R$ 50 da viagem.";
   } else if (marginPercent < 68) {
     safetyStatus = "amarelo";
     safetyMessage =
@@ -1877,6 +2097,11 @@ export function calculateRecipeMetrics(
   return {
     batchIngredientsCost,
     unitIngredientsCost,
+    unitPackagingItemCost,
+    unitExtraPackagingCost,
+    unitTotalPackagingCost,
+    unitStickerCost,
+    unitIndirectCost,
     unitBaseCost,
     unitTotalCost,
     marginPercent,
@@ -1890,5 +2115,16 @@ export function calculateRecipeMetrics(
     possibleUnits:
       minBatches !== null ? Math.floor(minBatches * safeYield) : null,
     limitingIngredient,
+    selectedPackaging: pkgIng
+      ? {
+          id: pkgIng.id,
+          name: pkgIng.name,
+          unitCost: getIngredientUnitCost(pkgIng),
+          qtyPerUnit: pkgQtyPerUnit,
+          status: pkgIng.status,
+          stockQty: pkgIng.stockQty,
+          unit: pkgIng.unit,
+        }
+      : null,
   };
 }

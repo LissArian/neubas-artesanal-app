@@ -1,9 +1,13 @@
 import { initializeApp } from "firebase/app";
 import {
+  browserLocalPersistence,
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
+  setPersistence,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from "firebase/auth";
@@ -18,6 +22,21 @@ export const GOOGLE_CALENDAR_SCOPES = [
 // All store products, settings, customer profiles, orders, photos & 4K videos live in Neon Postgres.
 export const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
+
+// Keep the user signed in persistently across reloads, tabs and reopening the installed PWA.
+const persistenceReadyPromise = setPersistence(
+  auth,
+  browserLocalPersistence
+).catch(() => {
+  // Fallback safely if browser blocks localStorage/IndexedDB (e.g., strict private mode)
+});
+
+export async function waitForAuthReady(): Promise<void> {
+  await persistenceReadyPromise;
+  if (typeof auth.authStateReady === "function") {
+    await auth.authStateReady();
+  }
+}
 
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: "select_account" });
@@ -37,9 +56,119 @@ onAuthStateChanged(auth, (user) => {
   }
 });
 
-export async function signInWithGoogle(): Promise<User> {
-  const result = await signInWithPopup(auth, googleProvider);
-  return result.user;
+function isRunningInIframe(): boolean {
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+export function describeFirebaseAuthError(err: unknown): {
+  code: string;
+  message: string;
+  cancelled: boolean;
+} {
+  const code =
+    typeof err === "object" && err !== null && "code" in err
+      ? String((err as { code?: unknown }).code || "")
+      : "";
+  const rawMessage = err instanceof Error ? err.message : "";
+  const host =
+    typeof window !== "undefined" ? window.location.hostname : "este domínio";
+
+  if (
+    code === "auth/popup-closed-by-user" ||
+    code === "auth/cancelled-popup-request" ||
+    rawMessage.includes("popup-closed-by-user")
+  ) {
+    return {
+      code: code || "auth/popup-closed-by-user",
+      message: "A janela de login do Google foi fechada antes de concluir.",
+      cancelled: true,
+    };
+  }
+
+  if (code === "auth/unauthorized-domain") {
+    return {
+      code,
+      message: `O domínio "${host}" ainda não está autorizado no Firebase Authentication. Adicione "${host}" em Firebase Console → Authentication → Settings → Domínios autorizados (ou use o código da equipe abaixo).`,
+      cancelled: false,
+    };
+  }
+
+  if (code === "auth/popup-blocked") {
+    return {
+      code,
+      message:
+        "O navegador bloqueou o pop-up do Google. Libere pop-ups para este site ou toque novamente para continuar.",
+      cancelled: false,
+    };
+  }
+
+  if (code === "auth/network-request-failed") {
+    return {
+      code,
+      message:
+        "Sem conexão com o Google agora. Confira sua internet e tente novamente.",
+      cancelled: false,
+    };
+  }
+
+  if (code === "auth/operation-not-allowed") {
+    return {
+      code,
+      message:
+        "O login com Google precisa estar ativado no Firebase Authentication do projeto.",
+      cancelled: false,
+    };
+  }
+
+  return {
+    code: code || "auth/unknown",
+    message:
+      "Não foi possível concluir o login com Google agora. Você também pode entrar usando o código da equipe abaixo.",
+    cancelled: false,
+  };
+}
+
+export async function consumeGoogleRedirectResult(): Promise<User | null> {
+  try {
+    await persistenceReadyPromise;
+    const result = await getRedirectResult(auth);
+    return result?.user ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function signInWithGoogle(
+  options: { forceAccountPicker?: boolean } = {}
+): Promise<User> {
+  await persistenceReadyPromise;
+
+  const provider = new GoogleAuthProvider();
+  if (options.forceAccountPicker) {
+    provider.setCustomParameters({ prompt: "select_account" });
+  }
+
+  try {
+    const result = await signInWithPopup(auth, provider);
+    return result.user;
+  } catch (err) {
+    const code =
+      typeof err === "object" && err !== null && "code" in err
+        ? String((err as { code?: unknown }).code || "")
+        : "";
+    // On standalone mobile browsers/PWAs outside iframes, fall back to redirect if popup is blocked
+    if (code === "auth/popup-blocked" && !isRunningInIframe()) {
+      await signInWithRedirect(auth, provider);
+      throw Object.assign(new Error("Redirecionando para o login do Google..."), {
+        code: "auth/redirect-started",
+      });
+    }
+    throw err;
+  }
 }
 
 export async function signOutFirebase(): Promise<void> {

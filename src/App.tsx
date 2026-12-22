@@ -10,6 +10,7 @@ import {
   MapPin,
   Minus,
   Plus,
+  ShieldCheck,
   ShoppingBag,
   ShoppingBasket,
   User,
@@ -58,6 +59,8 @@ import { onAuthStateChanged, type User as FirebaseUser } from "firebase/auth";
 import {
   auth,
   checkIsFirebaseAdmin,
+  consumeGoogleRedirectResult,
+  describeFirebaseAuthError,
   signInWithGoogle,
   signOutFirebase,
 } from "./firebase";
@@ -79,8 +82,6 @@ import {
   loadCachedProductsOnly,
   saveBrandSettings,
   saveLocalProducts,
-  syncBrandSettingsToSheets,
-  syncProductMutation,
 } from "./services/sheetsApi";
 import type {
   ActiveBasketState,
@@ -148,14 +149,15 @@ export default function App() {
   const [isAdminRoute, setIsAdminRoute] = useState(
     () => window.location.hash === "#/admin"
   );
-  // Keep staff auth strictly in React memory (never persisted to web storage)
+  // Keep staff auth strictly in React memory; Firebase Google Admin stays persistently signed in via browserLocalPersistence
   const [isStaffAuthenticated, setIsStaffAuthenticated] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [isFirebaseAdmin, setIsFirebaseAdmin] = useState(false);
+  const [isAuthChecking, setIsAuthChecking] = useState(true);
 
   const [brand, setBrand] = useState<BrandSettings>(() => loadBrandSettings());
   const [sheetsStatus, setSheetsStatus] = useState<{
-    source: "neon" | "sheets" | "local";
+    source: "neon" | "local";
     count: number;
   }>({ source: "local", count: 0 });
   const [logoImgFailed, setLogoImgFailed] = useState(false);
@@ -445,8 +447,10 @@ export default function App() {
     }
   }, [resolvedAppIconUrl]);
 
-  // Subscribe to Firebase Authentication (strictly Google Sign-In; data lives in Neon Postgres)
+  // Subscribe to Firebase Authentication (strictly Google Sign-In; persistent across reloads & PWA restarts)
   useEffect(() => {
+    void consumeGoogleRedirectResult();
+
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
       if (user && user.emailVerified) {
@@ -455,6 +459,7 @@ export default function App() {
         if (admin) {
           setIsStaffAuthenticated(true);
         }
+        setIsAuthChecking(false);
 
         // Hydrate saved customer profile & order history from Neon Postgres
         try {
@@ -498,6 +503,7 @@ export default function App() {
         }
       } else {
         setIsFirebaseAdmin(false);
+        setIsAuthChecking(false);
       }
     });
     return unsubscribe;
@@ -512,12 +518,12 @@ export default function App() {
   }, []);
 
   // Load live visible products & brand identity from Neon Postgres
-  const refreshProducts = useCallback(async () => {
+  const refreshProducts = useCallback(async (forceFresh = false) => {
     const {
       products: loaded,
       brand: remoteBrand,
       source,
-    } = await fetchProductsCatalog();
+    } = await fetchProductsCatalog(forceFresh);
     setProducts(loaded);
     setCatalogLoaded(true);
     if (remoteBrand) {
@@ -1136,9 +1142,12 @@ export default function App() {
     }
   };
 
-  const handleGoogleSignIn = async (openAdminIfAuthorized = false) => {
+  const handleGoogleSignIn = async (
+    openAdminIfAuthorized = false,
+    forceAccountPicker = false
+  ): Promise<{ ok: boolean; error?: string }> => {
     try {
-      const user = await signInWithGoogle();
+      const user = await signInWithGoogle({ forceAccountPicker });
       const admin = checkIsFirebaseAdmin(user);
       setIsFirebaseAdmin(admin);
       if (admin) {
@@ -1147,22 +1156,28 @@ export default function App() {
           handleOpenAdmin();
         }
         showToast(
-          `Bem-vinda, ${user.displayName?.split(" ")[0] || "equipe Neubas"}! Painel Admin liberado.`
+          `Bem-vinda, ${user.displayName?.split(" ")[0] || "equipe Neubas"}! Você continuará conectada neste aparelho.`
         );
+        return { ok: true };
       } else if (openAdminIfAuthorized) {
-        showToast(
-          `A conta ${user.email || ""} não tem permissão de administradora. Use alissaarian@gmail.com ou a senha da equipe.`
-        );
+        const msg = `A conta ${user.email || ""} não tem permissão de administradora. Entre com alissaarian@gmail.com ou use o código da equipe.`;
+        showToast(msg);
+        return { ok: false, error: msg };
       } else {
         showToast(
           `Conectado com Google como ${user.displayName?.split(" ")[0] || user.email}!`
         );
+        return { ok: true };
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "";
-      if (!msg.includes("popup-closed-by-user")) {
-        showToast("Não foi possível entrar com Google agora. Tente novamente.");
+      const info = describeFirebaseAuthError(err);
+      if (info.code === "auth/redirect-started") {
+        return { ok: true };
       }
+      if (!info.cancelled) {
+        showToast(info.message);
+      }
+      return { ok: false, error: info.cancelled ? undefined : info.message };
     }
   };
 
@@ -1253,8 +1268,7 @@ export default function App() {
       showToast(neonRes.error);
       return;
     }
-    await syncBrandSettingsToSheets(next);
-    showToast("Configurações atualizadas!");
+    showToast("Configurações atualizadas localmente!");
   };
 
   const handleCreateProduct = async (product: Product) => {
@@ -1274,8 +1288,7 @@ export default function App() {
       showToast(neonRes.error);
       return;
     }
-    await syncProductMutation("create", product);
-    showToast(`${product.name} criado!`);
+    showToast(`${product.name} criado localmente!`);
   };
 
   const handleUpdateProduct = async (product: Product) => {
@@ -1302,8 +1315,7 @@ export default function App() {
       showToast(neonRes.error);
       return;
     }
-    await syncProductMutation("update", product);
-    showToast(`${product.name} atualizado!`);
+    showToast(`${product.name} atualizado localmente!`);
   };
 
   const handleToggleProductVisibility = async (product: Product) => {
@@ -1335,7 +1347,6 @@ export default function App() {
       showToast(neonRes.error);
       return;
     }
-    await syncProductMutation("toggle", updated);
     showToast(
       updated.visible
         ? `${updated.name} visível na loja.`
@@ -1365,8 +1376,7 @@ export default function App() {
       showToast(neonRes.error);
       return;
     }
-    await syncProductMutation("delete", product);
-    showToast(`${product.name} excluído.`);
+    showToast(`${product.name} excluído localmente.`);
   };
 
   const bagPlanIds = bag.filter((i) => i.type === "club").map((i) => i.id);
@@ -1477,8 +1487,19 @@ export default function App() {
             })}
           </nav>
 
-          {/* Right Actions: Install App + Sacola with Festive Burst */}
+          {/* Right Actions: Quick Admin Shortcut (when logged in) + Install App + Sacola */}
           <div className="flex items-center gap-2 shrink-0">
+            {(isFirebaseAdmin || isStaffAuthenticated) && !isAdminRoute && (
+              <button
+                type="button"
+                onClick={handleOpenAdmin}
+                aria-label="Abrir Painel Admin"
+                className="min-h-[42px] px-3 rounded-xl bg-[#1E5631] hover:bg-[#174627] text-white shadow-neubas-sm active-press text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+                <span>Admin</span>
+              </button>
+            )}
             <PWAInstallButton compact />
 
             <div className="relative shrink-0">
@@ -1663,13 +1684,14 @@ export default function App() {
         {isAdminRoute ? (
           <AdminPanel
             isAuthenticated={isStaffAuthenticated}
+            isAuthChecking={isAuthChecking}
             isFirebaseAdmin={isFirebaseAdmin}
             firebaseUserEmail={firebaseUser?.email ?? undefined}
             products={adminProducts ?? products}
             brand={brand}
             sheetsStatus={sheetsStatus}
             onAuthenticated={handleStaffAuthenticated}
-            onGoogleSignIn={() => handleGoogleSignIn(true)}
+            onGoogleSignIn={(forcePicker) => handleGoogleSignIn(true, forcePicker)}
             onExitAdmin={handleExitAdmin}
             onCreateProduct={handleCreateProduct}
             onUpdateProduct={handleUpdateProduct}
@@ -1677,7 +1699,7 @@ export default function App() {
             onDeleteProduct={handleDeleteProduct}
             onUpdateBrand={handleUpdateBrand}
             onRefreshFromSheets={async () => {
-              await Promise.all([refreshProducts(), refreshAdminCatalog()]);
+              await Promise.all([refreshProducts(true), refreshAdminCatalog()]);
               showToast("Cardápio sincronizado com o Neon!");
             }}
           />
@@ -2001,8 +2023,12 @@ export default function App() {
             isStaffAuthenticated={isStaffAuthenticated}
             firebaseUser={firebaseUser}
             isFirebaseAdmin={isFirebaseAdmin}
-            onGoogleSignIn={() => handleGoogleSignIn(false)}
-            onGoogleAdminSignIn={() => handleGoogleSignIn(true)}
+            onGoogleSignIn={async () => {
+              await handleGoogleSignIn(false);
+            }}
+            onGoogleAdminSignIn={async () => {
+              await handleGoogleSignIn(true);
+            }}
             onGoogleSignOut={handleGoogleSignOut}
             onSaveCustomer={handleSaveCustomer}
             onLogoutCustomer={handleLogoutCustomer}

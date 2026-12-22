@@ -29,6 +29,8 @@ interface ReelsCarouselProps {
 
 interface ReelCardProps {
   product: Product;
+  isPrimary: boolean;
+  isNearby: boolean;
   inBasketQty: number;
   availableInLocation: boolean;
   onAdd: () => void;
@@ -37,6 +39,8 @@ interface ReelCardProps {
 
 function ReelCard({
   product,
+  isPrimary,
+  isNearby,
   inBasketQty,
   availableInLocation,
   onAdd,
@@ -47,7 +51,8 @@ function ReelCard({
 
   const [isPlaying, setIsPlaying] = useState(true);
   const [isMuted, setIsMuted] = useState(true);
-  const [isInView, setIsInView] = useState(true);
+  const [isInView, setIsInView] = useState(isPrimary);
+  const [videoReady, setVideoReady] = useState(false);
   const [progress, setProgress] = useState(0);
   const [videoError, setVideoError] = useState(false);
   const [imageError, setImageError] = useState(false);
@@ -58,6 +63,7 @@ function ReelCard({
 
   useEffect(() => {
     setVideoError(false);
+    setVideoReady(false);
   }, [resolvedVideo]);
 
   useEffect(() => {
@@ -151,20 +157,35 @@ function ReelCard({
         }}
         className="absolute inset-0 overflow-hidden bg-white cursor-pointer"
       >
-        {hasVideo ? (
-          <video
-            ref={videoRef}
-            src={resolvedVideo}
-            poster={resolvedImage}
-            autoPlay
-            loop
-            muted={isMuted}
-            playsInline
-            preload="auto"
-            onTimeUpdate={handleVideoTimeUpdate}
-            onError={() => setVideoError(true)}
-            className="w-full h-full object-cover"
-          />
+        {hasVideo && (isInView || isPrimary || isNearby) ? (
+          <>
+            {resolvedImage && !imageError && !videoReady && (
+              <img
+                src={resolvedImage}
+                alt={product.name}
+                referrerPolicy="no-referrer"
+                onError={() => setImageError(true)}
+                className="absolute inset-0 w-full h-full object-cover"
+              />
+            )}
+            <video
+              ref={videoRef}
+              src={resolvedVideo}
+              poster={resolvedImage}
+              autoPlay={isPrimary || isInView}
+              loop
+              muted={isMuted}
+              playsInline
+              preload={isPrimary || isInView ? "auto" : "metadata"}
+              onLoadedData={() => setVideoReady(true)}
+              onCanPlay={() => setVideoReady(true)}
+              onTimeUpdate={handleVideoTimeUpdate}
+              onError={() => setVideoError(true)}
+              className={`w-full h-full object-cover transition-opacity duration-300 ${
+                videoReady || !resolvedImage ? "opacity-100" : "opacity-0"
+              }`}
+            />
+          </>
         ) : resolvedImage && !imageError ? (
           <img
             src={resolvedImage}
@@ -434,10 +455,12 @@ export function ReelsCarousel({
         onScroll={handleScroll}
         className="flex gap-4 overflow-x-auto snap-x snap-mandatory pb-3 -mx-4 px-4 sm:mx-0 sm:px-0 no-scrollbar swipe-scroll-x"
       >
-        {list.map((product) => (
+        {list.map((product, idx) => (
           <ReelCard
             key={product.id}
             product={product}
+            isPrimary={idx === activeIndex}
+            isNearby={Math.abs(idx - activeIndex) <= 1}
             inBasketQty={basketQuantities[product.id] ?? 0}
             availableInLocation={isProductAvailableForLocation(
               product,

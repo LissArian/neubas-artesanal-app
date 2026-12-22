@@ -13,13 +13,17 @@
       content="Neubas, Neubas Confeitaria, Neubas Confeitaria Artesanal, Neubas Pinheiros ES, cookies Pinheiros ES, confeitaria artesanal Pinheiros Espírito Santo, cestas de presente Pinheiros, doces artesanais Pinheiros, linha fitness sem açúcar"
     />
     <meta name="author" content="Neubas Confeitaria Artesanal" />
-    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+    <meta name="geo.region" content="BR-ES" />
+    <meta name="geo.placename" content="Pinheiros, Espírito Santo" />
+    <meta name="geo.position" content="-18.4095;-40.2194" />
+    <meta name="ICBM" content="-18.4095, -40.2194" />
     <link rel="canonical" href="https://www.neubas.com.br/" />
 
     <!-- OpenGraph -->
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="pt_BR" />
-    <meta property="og:site_name" content="Neubas" />
+    <meta property="og:site_name" content="Neubas Confeitaria Artesanal" />
     <meta property="og:url" content="https://www.neubas.com.br/" />
     <meta
       property="og:title"
@@ -30,6 +34,9 @@
       content="Site oficial da Neubas em Pinheiros - ES: cookies artesanais, bolos caseiros, geleias de tacho, Linha Fitness e cestas. Retirada grátis ou entrega em Pinheiros."
     />
     <meta property="og:image" content="https://www.neubas.com.br/api/app-icon" />
+    <meta property="og:image:width" content="512" />
+    <meta property="og:image:height" content="512" />
+    <meta property="og:image:alt" content="Neubas Confeitaria Artesanal em Pinheiros - ES" />
 
     <!-- Twitter / X Cards -->
     <meta name="twitter:card" content="summary_large_image" />
@@ -42,6 +49,7 @@
       content="Site oficial da Neubas Confeitaria Artesanal em Pinheiros - ES. Cookies, bolos caseiros, geleias de tacho, Linha Fitness e cestas artesanais."
     />
     <meta name="twitter:image" content="https://www.neubas.com.br/api/app-icon" />
+    <meta name="twitter:image:alt" content="Neubas Confeitaria Artesanal em Pinheiros - ES" />
 
     <!-- Brand Authority + Local Bakery + FAQ Structured Data (Schema.org) -->
     <script type="application/ld+json">
@@ -72,6 +80,13 @@
               "@type": "ImageObject",
               "url": "https://www.neubas.com.br/api/app-icon"
             },
+            "contactPoint": {
+              "@type": "ContactPoint",
+              "telephone": "+55-27-99640-5338",
+              "contactType": "customer service",
+              "areaServed": "BR",
+              "availableLanguage": "Portuguese"
+            },
             "brand": {
               "@type": "Brand",
               "name": "Neubas"
@@ -83,10 +98,12 @@
             "name": "Neubas Confeitaria Artesanal",
             "alternateName": "Neubas",
             "url": "https://www.neubas.com.br/",
+            "telephone": "+55-27-99640-5338",
             "image": "https://www.neubas.com.br/api/app-icon",
             "description": "Loja oficial da Neubas Confeitaria Artesanal em Pinheiros - ES. Cookies artesanais recheados, bolos caseiros, geleias de tacho, Linha Fitness e cestas para presente com retirada grátis e entregas na cidade.",
             "priceRange": "$$",
-            "servesCuisine": ["Confeitaria Artesanal", "Cookies", "Bolos Caseiros", "Geleias", "Doces"],
+            "acceptsReservations": true,
+            "servesCuisine": ["Confeitaria Artesanal", "Cookies", "Bolos Caseiros", "Geleias", "Doces", "Linha Fitness"],
             "address": {
               "@type": "PostalAddress",
               "addressLocality": "Pinheiros",
@@ -94,10 +111,27 @@
               "postalCode": "29980-000",
               "addressCountry": "BR"
             },
+            "geo": {
+              "@type": "GeoCoordinates",
+              "latitude": -18.4095,
+              "longitude": -40.2194
+            },
             "areaServed": [
               { "@type": "City", "name": "Pinheiros - ES" },
+              { "@type": "City", "name": "Montanha - ES" },
               { "@type": "State", "name": "Espírito Santo" }
             ],
+            "potentialAction": {
+              "@type": "OrderAction",
+              "target": {
+                "@type": "EntryPoint",
+                "urlTemplate": "https://www.neubas.com.br/",
+                "actionPlatform": [
+                  "https://schema.org/DesktopWebPlatform",
+                  "https://schema.org/MobileWebPlatform"
+                ]
+              }
+            },
             "openingHoursSpecification": [
               {
                 "@type": "OpeningHoursSpecification",
@@ -137,6 +171,14 @@
                 "acceptedAnswer": {
                   "@type": "Answer",
                   "text": "A retirada na loja em Pinheiros - ES é sempre grátis (segunda a sexta à noite após 18h, sábado após 13h30 e domingo o dia inteiro; em dezembro há retirada no almoço para pedidos a partir de R$ 50). A entrega em Pinheiros custa R$ 5,00, liberada apenas para pedidos a partir de R$ 50,00, com prazo estimado de 40 minutos a 1 hora nos fins de semana ou à noite."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Quais doces artesanais a Neubas vende em Pinheiros - ES?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "A Neubas produz cookies recheados artesanais, bolos caseiros, brownies, geleias de tacho, Linha Fitness sem açúcar e sem glúten, cestas presenteáveis personalizadas e o Club Neubas de assinatura mensal."
                 }
               }
             ]

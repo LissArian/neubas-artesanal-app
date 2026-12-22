@@ -1,4 +1,4 @@
-import { auth } from "../firebase";
+import { auth, waitForAuthReady } from "../firebase";
 import type {
   AbandonedCartItemSummary,
   AbandonedCartRecord,
@@ -39,6 +39,9 @@ export function clearAdminBearerToken(): void {
 }
 
 async function getFirebaseIdToken(): Promise<string | null> {
+  if (!auth.currentUser) {
+    await waitForAuthReady();
+  }
   if (!auth.currentUser?.emailVerified) return null;
   try {
     return await auth.currentUser.getIdToken();
@@ -96,14 +99,17 @@ export interface NeonBootstrapResult {
   infinitePayConfigured?: boolean;
 }
 
-export async function fetchNeonBootstrap(): Promise<NeonBootstrapResult | null> {
+export async function fetchNeonBootstrap(
+  forceFresh = false
+): Promise<NeonBootstrapResult | null> {
+  const url = forceFresh ? `/api/bootstrap?fresh=1&t=${Date.now()}` : "/api/bootstrap";
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const controller = new AbortController();
       const timer = window.setTimeout(() => controller.abort(), 12_000);
-      const res = await fetch(`/api/bootstrap?t=${Date.now()}`, {
+      const res = await fetch(url, {
         method: "GET",
-        cache: "no-store",
+        cache: forceFresh ? "no-store" : "default",
         signal: controller.signal,
       });
       window.clearTimeout(timer);
@@ -1146,5 +1152,170 @@ export async function fetchAdminAnalyticsSummary(): Promise<{
     return { ok: res.ok, stats: data.stats ?? null };
   } catch {
     return { ok: false, stats: null };
+  }
+}
+
+export interface InfinitePayTestResult {
+  ok: boolean;
+  configured?: boolean;
+  handle?: string;
+  webhookConfigured?: boolean;
+  latencyMs?: number;
+  httpStatus?: number;
+  testUrl?: string;
+  testCode?: string;
+  error?: string;
+}
+
+export async function testInfinitePayConnection(
+  handleOverride?: string
+): Promise<InfinitePayTestResult> {
+  const token = await resolveAdminBearerToken();
+  if (!token) {
+    return { ok: false, error: "Sessão da equipe expirada. Entre novamente." };
+  }
+  try {
+    const res = await fetch("/api/admin/payments/infinitepay/test", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(
+        handleOverride ? { handle: handleOverride.trim().replace(/^\$+/, "") } : {}
+      ),
+    });
+    const data = (await res.json().catch(() => ({}))) as InfinitePayTestResult;
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: data.error || "Não foi possível testar a InfinitePay agora.",
+      };
+    }
+    return data;
+  } catch {
+    return { ok: false, error: "Sem conexão com o servidor para testar a InfinitePay." };
+  }
+}
+
+export interface PdvSaleItemInput {
+  id: string;
+  title: string;
+  subtitle?: string;
+  unitPrice: number;
+  quantity: number;
+}
+
+export interface PdvSaleResponse {
+  ok: boolean;
+  code?: string;
+  total?: number;
+  discount?: number;
+  changeAmount?: number;
+  paymentUrl?: string;
+  infinitePayWarning?: string;
+  order?: OrderRecord;
+  error?: string;
+}
+
+export async function createAdminPdvSale(payload: {
+  items: PdvSaleItemInput[];
+  payment: string;
+  discount?: number;
+  amountReceived?: number;
+  customerName?: string;
+  customerWhatsapp?: string;
+  customerEmail?: string;
+  notes?: string;
+}): Promise<PdvSaleResponse> {
+  const token = await resolveAdminBearerToken();
+  if (!token) {
+    return { ok: false, error: "Sessão da equipe expirada. Entre novamente." };
+  }
+  try {
+    const res = await fetch("/api/admin/pdv/sale", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json().catch(() => ({}))) as PdvSaleResponse;
+    if (!res.ok) {
+      return { ok: false, error: data.error || "Não foi possível registrar a venda." };
+    }
+    return data;
+  } catch {
+    return { ok: false, error: "Sem conexão com o banco Neon para salvar a venda." };
+  }
+}
+
+export interface AdminPdvTodaySummary {
+  ok: boolean;
+  unconfigured?: boolean;
+  todayTotal: number;
+  todayCount: number;
+  byPayment: Record<string, { count: number; total: number }>;
+  sales: OrderRecord[];
+  error?: string;
+}
+
+export async function fetchAdminPdvToday(): Promise<AdminPdvTodaySummary> {
+  const token = await resolveAdminBearerToken();
+  if (!token) {
+    return {
+      ok: false,
+      todayTotal: 0,
+      todayCount: 0,
+      byPayment: {},
+      sales: [],
+      error: "Sessão expirada.",
+    };
+  }
+  try {
+    const res = await fetch("/api/admin/pdv/today", {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+    if (res.status === 503) {
+      return {
+        ok: false,
+        unconfigured: true,
+        todayTotal: 0,
+        todayCount: 0,
+        byPayment: {},
+        sales: [],
+      };
+    }
+    const data = (await res.json().catch(() => ({}))) as Partial<AdminPdvTodaySummary> & {
+      error?: string;
+    };
+    if (!res.ok) {
+      return {
+        ok: false,
+        todayTotal: 0,
+        todayCount: 0,
+        byPayment: {},
+        sales: [],
+        error: data.error || "Falha ao carregar caixa de hoje.",
+      };
+    }
+    return {
+      ok: true,
+      todayTotal: Number(data.todayTotal ?? 0),
+      todayCount: Number(data.todayCount ?? 0),
+      byPayment: data.byPayment ?? {},
+      sales: Array.isArray(data.sales) ? data.sales : [],
+    };
+  } catch {
+    return {
+      ok: false,
+      todayTotal: 0,
+      todayCount: 0,
+      byPayment: {},
+      sales: [],
+      error: "Sem conexão com o servidor.",
+    };
   }
 }

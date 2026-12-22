@@ -11,6 +11,22 @@ async function startServer() {
   const app = express();
   app.disable("x-powered-by");
 
+  app.use((_req, res, next) => {
+    res.setHeader(
+      "Strict-Transport-Security",
+      "max-age=31536000; includeSubDomains; preload"
+    );
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader(
+      "Permissions-Policy",
+      "camera=(), microphone=(), geolocation=(self), payment=(self)"
+    );
+    // Allow Firebase Google Sign-In popups while isolating cross-origin windows
+    res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+    next();
+  });
+
   // Mount shared Neon Postgres + Object Storage API routes
   const apiRouter = createApiRouter();
   app.use("/api", apiRouter);

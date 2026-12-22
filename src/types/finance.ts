@@ -71,6 +71,10 @@ export interface RecipeItem {
   yieldUnits: number;
   yieldLabel: string;
   ingredients: RecipeIngredientUse[];
+  packagingIngredientId?: string;
+  packagingQtyPerUnit?: number;
+  stickerUnitCost?: number;
+  stickerQtyPerUnit?: number;
   extraPackagingCost: number;
   indirectPercent: number;
   isCraftHourly?: boolean;

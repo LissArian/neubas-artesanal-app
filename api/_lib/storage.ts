@@ -21,10 +21,14 @@ export const ALLOWED_MEDIA_MIMES = new Set([
 // Per-request chunk ceiling safely below Vercel's 4.5 MB serverless body limit.
 // Total file size has NO arbitrary limit — large 4K videos are uploaded in chunks!
 export const MAX_SINGLE_REQUEST_BYTES = 3 * 1024 * 1024;
-export const MAX_STREAM_WINDOW_BYTES = 2.5 * 1024 * 1024;
+// Initial video range window (768 KB) starts playback ~3x faster on mobile; subsequent chunks stream 2.2 MB smoothly.
+export const INITIAL_STREAM_WINDOW_BYTES = 768 * 1024;
+export const MAX_STREAM_WINDOW_BYTES = 2.2 * 1024 * 1024;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BUCKET_NAME = process.env.NEON_STORAGE_BUCKET?.trim() || "uploads";
+const MEDIA_META_CACHE_CAP = 500;
+const mediaMetaCache = new Map<string, MediaMetadata>();
 
 let cachedS3: S3Client | null = null;
 
@@ -269,6 +273,9 @@ export interface MediaMetadata {
 export async function readMediaMetadata(id: string): Promise<MediaMetadata | null> {
   if (!isValidMediaId(id)) return null;
 
+  const cached = mediaMetaCache.get(id);
+  if (cached) return cached;
+
   await ensureSchema();
   const pool = getPool();
   const result = await pool.query<{
@@ -295,7 +302,7 @@ export async function readMediaMetadata(id: string): Promise<MediaMetadata | nul
   const byteSize = Number(row.byte_size);
   if (!Number.isFinite(byteSize) || byteSize <= 0) return null;
 
-  return {
+  const meta: MediaMetadata = {
     id,
     storageKind: row.storage_kind,
     objectKey: row.object_key,
@@ -304,6 +311,14 @@ export async function readMediaMetadata(id: string): Promise<MediaMetadata | nul
     chunkSize: row.chunk_size,
     totalChunks: row.total_chunks,
   };
+
+  if (mediaMetaCache.size >= MEDIA_META_CACHE_CAP) {
+    const firstKey = mediaMetaCache.keys().next().value;
+    if (firstKey) mediaMetaCache.delete(firstKey);
+  }
+  mediaMetaCache.set(id, meta);
+
+  return meta;
 }
 
 export async function readMediaByteRange(

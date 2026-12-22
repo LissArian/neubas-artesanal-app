@@ -6,9 +6,11 @@ import {
   ClipboardList,
   Compass,
   Crown,
+  ExternalLink,
   Eye,
   EyeOff,
   Film,
+  Globe,
   Image as ImageIcon,
   KeyRound,
   LayoutGrid,
@@ -17,9 +19,12 @@ import {
   Plus,
   RefreshCw,
   Search,
+  ShieldCheck,
   ShoppingBag,
   ShoppingCart,
   Smartphone,
+  Sparkles,
+  Store,
   Trash2,
   Upload,
   WifiOff,
@@ -38,8 +43,10 @@ import {
   useResolvedMedia,
 } from "../services/mediaStore";
 import {
+  type InfinitePayTestResult,
   loginAdminSession,
   resolveExternalMediaLink,
+  testInfinitePayConnection,
   uploadMediaAsset,
 } from "../services/neonApi";
 import type {
@@ -56,6 +63,7 @@ import {
 } from "./AdminAbandonedCartsAndAlerts";
 import { AdminHomeShowcase } from "./AdminHomeShowcase";
 import { AdminOrdersManager } from "./AdminOrdersManager";
+import { AdminPdvPanel } from "./AdminPdvPanel";
 import { AdminPricingFinance } from "./AdminPricingFinance";
 import { AdminTripPlanner } from "./AdminTripPlanner";
 import { ClubsAndBasketsManager, ShippingAndThemeManager } from "./AdminStoreConfig";
@@ -83,13 +91,14 @@ const ACCENT_OPTIONS = [
 
 interface AdminPanelProps {
   isAuthenticated: boolean;
+  isAuthChecking?: boolean;
   isFirebaseAdmin?: boolean;
   firebaseUserEmail?: string;
   products: Product[];
   brand: BrandSettings;
-  sheetsStatus: { source: "neon" | "sheets" | "local"; count: number };
+  sheetsStatus: { source: "neon" | "local"; count: number };
   onAuthenticated: () => void;
-  onGoogleSignIn?: () => Promise<void>;
+  onGoogleSignIn?: (forceAccountPicker?: boolean) => Promise<{ ok: boolean; error?: string }>;
   onExitAdmin: () => void;
   onCreateProduct: (product: Product) => Promise<void>;
   onUpdateProduct: (product: Product) => Promise<void>;
@@ -758,12 +767,12 @@ function ReelVideoAdminCard({
 
 interface BrandIdentityManagerProps {
   brand: BrandSettings;
-  sheetsStatus: { source: "neon" | "sheets" | "local"; count: number };
+  sheetsStatus: { source: "neon" | "local"; count: number };
   isFirebaseAdmin?: boolean;
   firebaseUserEmail?: string;
   refreshing: boolean;
   onUpdateBrand: (next: BrandSettings) => Promise<void>;
-  onGoogleSignIn?: () => Promise<void>;
+  onGoogleSignIn?: (forceAccountPicker?: boolean) => Promise<{ ok: boolean; error?: string }>;
   onRefreshFromSheets: () => Promise<void>;
 }
 
@@ -790,6 +799,9 @@ function BrandIdentityManager({
     brand.infinitePayHandle ?? ""
   );
   const [savingHandle, setSavingHandle] = useState(false);
+  const [testingInfinitePay, setTestingInfinitePay] = useState(false);
+  const [infinitePayTest, setInfinitePayTest] =
+    useState<InfinitePayTestResult | null>(null);
   const [uploading, setUploading] = useState<"logo" | "icon" | null>(null);
   const [brandError, setBrandError] = useState("");
 
@@ -1130,11 +1142,100 @@ function BrandIdentityManager({
         </form>
 
         {brand.infinitePayHandle && (
-          <p className="text-xs font-bold text-[#5b7514] inline-flex items-center gap-1.5">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>InfinitePay ativa para: ${brand.infinitePayHandle}</span>
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <p className="text-xs font-bold text-[#5b7514] inline-flex items-center gap-1.5">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>InfinitePay ativa para: ${brand.infinitePayHandle}</span>
+            </p>
+            <button
+              type="button"
+              disabled={testingInfinitePay}
+              onClick={async () => {
+                setTestingInfinitePay(true);
+                const result = await testInfinitePayConnection(
+                  infinitePayInput.trim() || brand.infinitePayHandle
+                );
+                setTestingInfinitePay(false);
+                setInfinitePayTest(result);
+              }}
+              className="min-h-[38px] px-3 rounded-xl bg-[#1E5631] hover:bg-[#174627] disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 active-press"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>
+                {testingInfinitePay ? "Testando..." : "Testar cobrança agora"}
+              </span>
+            </button>
+          </div>
         )}
+
+        {infinitePayTest && (
+          <div
+            className={`rounded-xl border p-3 text-xs space-y-1.5 ${
+              infinitePayTest.ok
+                ? "bg-[#F2F8F4] border-[#1E5631]/35 text-[#1E5631]"
+                : "bg-[#FFF5F5] border-[#B81D38]/35 text-[#B81D38]"
+            }`}
+          >
+            <p className="font-bold">
+              {infinitePayTest.ok
+                ? `Conexão confirmada! Link de R$ 1,00 gerado em ${infinitePayTest.latencyMs ?? 0}ms para $${infinitePayTest.handle}.`
+                : infinitePayTest.error}
+            </p>
+            {infinitePayTest.ok && infinitePayTest.testUrl && (
+              <a
+                href={infinitePayTest.testUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-extrabold underline text-[#1E5631]"
+              >
+                <span>Abrir página de cobrança teste</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* 3.2. SEO no Google & Proteção do Site */}
+      <section className="rounded-2xl border-[2.5px] border-[#1E5631]/45 bg-[#F2F8F4] p-4 sm:p-5 shadow-neubas-sm space-y-3">
+        <div className="flex items-start gap-2.5">
+          <ShieldCheck className="w-5 h-5 text-[#1E5631] shrink-0 mt-0.5" />
+          <div>
+            <p className="text-[11px] font-bold text-[#1E5631]">
+              Presença no Google &amp; Site protegido
+            </p>
+            <h3 className="font-display font-extrabold text-lg text-[#432724]">
+              SEO local (Pinheiros - ES) e segurança ativos
+            </h3>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-[#432724]/90">
+          <div className="rounded-xl bg-white border border-[#1E5631]/20 p-3 space-y-1">
+            <p className="font-bold text-[#1E5631] inline-flex items-center gap-1.5">
+              <Globe className="w-3.5 h-3.5" />
+              <span>Já configurado no site para o Google</span>
+            </p>
+            <ul className="space-y-0.5 text-[11px] leading-relaxed">
+              <li>• Dados estruturados de Confeitaria local, Produtos e FAQ</li>
+              <li>• Localização geográfica de Pinheiros - ES + horários</li>
+              <li>• Sitemap XML e Robots.txt prontos para indexação</li>
+              <li>• Cartões de compartilhamento (WhatsApp, Instagram, Google)</li>
+            </ul>
+          </div>
+
+          <div className="rounded-xl bg-white border border-[#1E5631]/20 p-3 space-y-1">
+            <p className="font-bold text-[#1E5631] inline-flex items-center gap-1.5">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>Proteção e próximos passos p/ 1º lugar</span>
+            </p>
+            <ul className="space-y-0.5 text-[11px] leading-relaxed">
+              <li>• Cabeçalhos HTTPS/HSTS, anti-sniff e rotas protegidas ativos</li>
+              <li>• <strong>Passo 1:</strong> Cadastre/atualize o <strong>Google Perfil da Empresa</strong> (Pinheiros - ES) apontando para neubas.com.br</li>
+              <li>• <strong>Passo 2:</strong> Envie <code>sitemap.xml</code> no Google Search Console</li>
+            </ul>
+          </div>
+        </div>
       </section>
 
       {/* 3.5. Paleta Oficial & Sazonal + Google Analytics 4 */}
@@ -1150,7 +1251,7 @@ function BrandIdentityManager({
       <section className="rounded-2xl border-2 border-[#3b1f1c] bg-white p-4 space-y-3">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
           <div className="flex items-start gap-2.5">
-            {sheetsStatus.source === "neon" || sheetsStatus.source === "sheets" ? (
+            {sheetsStatus.source === "neon" ? (
               <CheckCircle2 className="w-5 h-5 text-[#1E5631] shrink-0 mt-0.5" />
             ) : (
               <WifiOff className="w-5 h-5 text-[#B3243F] shrink-0 mt-0.5" />
@@ -1159,8 +1260,6 @@ function BrandIdentityManager({
               <p className="font-bold text-sm text-[#3b1f1c]">
                 {sheetsStatus.source === "neon"
                   ? `Banco Neon conectado (${sheetsStatus.count} produtos)`
-                  : sheetsStatus.source === "sheets"
-                  ? `Planilha Google conectada (${sheetsStatus.count} produtos)`
                   : `Modo local ativo (${sheetsStatus.count} produtos)`}
               </p>
               <p>
@@ -1188,7 +1287,7 @@ function BrandIdentityManager({
           <div className="flex flex-wrap gap-2 pt-1 border-t border-[#3b1f1c]/15">
             <button
               type="button"
-              onClick={onGoogleSignIn}
+              onClick={() => void onGoogleSignIn(false)}
               className="min-h-[42px] px-4 rounded-xl bg-[#1E5631] hover:bg-[#174627] text-white font-display font-extrabold text-xs shadow-neubas-sm active-press"
             >
               Entrar com conta Google de administradora
@@ -1202,6 +1301,7 @@ function BrandIdentityManager({
 
 export function AdminPanel({
   isAuthenticated,
+  isAuthChecking,
   isFirebaseAdmin,
   firebaseUserEmail,
   products,
@@ -1219,10 +1319,13 @@ export function AdminPanel({
 }: AdminPanelProps) {
   const [code, setCode] = useState("");
   const [authError, setAuthError] = useState("");
+  const [googleAuthError, setGoogleAuthError] = useState("");
+  const [googleSigningIn, setGoogleSigningIn] = useState(false);
   const [checking, setChecking] = useState(false);
 
   const [adminSection, setAdminSection] = useState<
     | "pedidos"
+    | "pdv"
     | "financeiro"
     | "viagens"
     | "vitrine"
@@ -1300,6 +1403,31 @@ export function AdminPanel({
     }
   };
 
+  const handleTriggerGoogleLogin = async (forcePicker = false) => {
+    if (!onGoogleSignIn) return;
+    setGoogleAuthError("");
+    setGoogleSigningIn(true);
+    const res = await onGoogleSignIn(forcePicker);
+    setGoogleSigningIn(false);
+    if (!res.ok && res.error) {
+      setGoogleAuthError(res.error);
+    }
+  };
+
+  if (!isAuthenticated && isAuthChecking) {
+    return (
+      <div className="max-w-lg mx-auto py-12 text-center space-y-3">
+        <div className="w-10 h-10 mx-auto rounded-full border-4 border-[#E7DCD6] border-t-[#1E5631] animate-spin" />
+        <p className="font-display font-extrabold text-base text-[#432724]">
+          Restaurando sua sessão Google...
+        </p>
+        <p className="text-xs text-[#432724]/70">
+          Verificando seu login salvo neste aparelho.
+        </p>
+      </div>
+    );
+  }
+
   if (!isAuthenticated) {
     return (
       <div className="max-w-lg mx-auto py-4 space-y-5">
@@ -1319,19 +1447,69 @@ export function AdminPanel({
               Acesso da equipe Neubas
             </h2>
             <p className="text-xs text-[#3b1f1c]/75 mt-1 leading-relaxed">
-              Digite o código da equipe para editar vídeos dos destaques, criar, editar, ocultar ou excluir itens do cardápio.
+              Ao entrar com sua conta Google de administradora, você continua conectada neste aparelho sempre que abrir o aplicativo.
             </p>
           </div>
 
           {onGoogleSignIn && (
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               <button
                 type="button"
-                onClick={onGoogleSignIn}
-                className="w-full min-h-[48px] rounded-xl bg-[#1E5631] hover:bg-[#174627] text-white shadow-neubas-sm active-press font-display font-extrabold text-sm"
+                disabled={googleSigningIn}
+                onClick={() => void handleTriggerGoogleLogin(false)}
+                className="w-full min-h-[50px] px-4 rounded-xl bg-white hover:bg-[#FAF7F7] disabled:opacity-60 text-[#3b1f1c] border-2 border-[#3b1f1c] shadow-neubas-sm active-press font-display font-extrabold text-sm inline-flex items-center justify-center gap-2.5"
               >
-                Entrar com conta Google (Admin)
+                <svg
+                  viewBox="0 0 48 48"
+                  className="w-5 h-5 shrink-0"
+                  aria-hidden="true"
+                >
+                  <path
+                    fill="#EA4335"
+                    d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                  />
+                  <path
+                    fill="#4285F4"
+                    d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                  />
+                </svg>
+                <span>
+                  {googleSigningIn
+                    ? "Conectando conta Google..."
+                    : "Continuar com Google (Admin)"}
+                </span>
               </button>
+
+              {firebaseUserEmail && !isFirebaseAdmin && (
+                <div className="rounded-xl border border-[#C89B3C]/50 bg-[#FFFBEB] p-3 text-xs text-[#432724] space-y-2">
+                  <p>
+                    Você está conectada como <strong>{firebaseUserEmail}</strong>, mas o acesso de administradora está vinculado a{" "}
+                    <strong>alissaarian@gmail.com</strong>.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void handleTriggerGoogleLogin(true)}
+                    className="min-h-[36px] px-3 rounded-lg bg-[#432724] text-white font-bold text-xs"
+                  >
+                    Trocar para outra conta Google
+                  </button>
+                </div>
+              )}
+
+              {googleAuthError && (
+                <div className="rounded-xl border border-[#B81D38]/40 bg-[#FFF5F5] p-3 text-xs font-medium text-[#B81D38] leading-relaxed">
+                  {googleAuthError}
+                </div>
+              )}
+
               <p className="text-[11px] text-center text-[#3b1f1c]/65">
                 ou acesse com o código da equipe abaixo
               </p>
@@ -1583,6 +1761,24 @@ export function AdminPanel({
         <button
           type="button"
           role="tab"
+          aria-selected={adminSection === "pdv"}
+          onClick={() => {
+            setAdminSection("pdv");
+            closeEditor();
+          }}
+          className={`min-h-[44px] px-2 sm:px-3 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+            adminSection === "pdv"
+              ? "bg-[#1E5631] text-white shadow-neubas-sm"
+              : "text-[#432724] hover:bg-white"
+          }`}
+        >
+          <Store className="w-4 h-4 shrink-0" />
+          <span className="truncate">PDV Caixa</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
           aria-selected={adminSection === "financeiro"}
           onClick={() => {
             setAdminSection("financeiro");
@@ -1765,6 +1961,8 @@ export function AdminPanel({
             <AbandonedCartsPanel onActiveCountChange={setAbandonedCartsCount} />
           )}
         </div>
+      ) : adminSection === "pdv" ? (
+        <AdminPdvPanel products={products} brand={brand} />
       ) : adminSection === "financeiro" ? (
         <AdminPricingFinance />
       ) : adminSection === "viagens" ? (

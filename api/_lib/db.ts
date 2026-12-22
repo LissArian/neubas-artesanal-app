@@ -43,8 +43,10 @@ export function getPool(): Pool {
     const pool = new Pool({
       connectionString,
       max: 10,
-      idleTimeoutMillis: 10_000,
-      connectionTimeoutMillis: 15_000,
+      idleTimeoutMillis: 30_000,
+      connectionTimeoutMillis: 12_000,
+      keepAlive: true,
+      keepAliveInitialDelayMillis: 10_000,
     });
 
     pool.on("error", (err) => {
@@ -63,8 +65,23 @@ export function getPool(): Pool {
   return globalThis.__neubasPgPool;
 }
 
+const SCHEMA_READY_MIGRATION_ID = "2026_12_schema_fast_v3";
+
 async function runSchemaAndSeed(): Promise<void> {
   const pool = getPool();
+
+  // Fast-path: 1 lightweight query (~20ms) skips ~20 sequential DDL round-trips on every serverless cold start!
+  try {
+    const fastCheck = await pool.query<{ id: string }>(
+      `SELECT id FROM schema_migrations WHERE id = $1 LIMIT 1`,
+      [SCHEMA_READY_MIGRATION_ID]
+    );
+    if (fastCheck.rows.length > 0) {
+      return;
+    }
+  } catch {
+    // Table does not exist yet on fresh database — proceed with full bootstrap below.
+  }
 
   await pool.query(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -310,6 +327,11 @@ async function runSchemaAndSeed(): Promise<void> {
       [migKey]
     );
   }
+
+  await pool.query(
+    `INSERT INTO schema_migrations (id) VALUES ($1) ON CONFLICT (id) DO NOTHING`,
+    [SCHEMA_READY_MIGRATION_ID]
+  );
 }
 
 export async function ensureSchema(): Promise<void> {

@@ -1,6 +1,3 @@
-export const SHEETS_URL =
-  "https://script.google.com/macros/s/AKfycbwaHovjh1cLU4Pjy9H9twsiNehZLEcExbVMu0sPV3ytgrbpSJVORLn67qfT9AIQT-ca/exec";
-
 export const WHATSAPP_NUM = "5527997682682";
 
 export const FREE_SHIPPING_THRESHOLD = 120;

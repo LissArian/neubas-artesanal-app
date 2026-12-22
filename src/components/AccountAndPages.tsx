@@ -444,7 +444,7 @@ export function AccountAndPages({
               Mensagem recebida!
             </h3>
             <p className="text-xs text-[#3b1f1c]/80 leading-relaxed">
-              Registramos seu recado na nossa planilha de atendimento e responderemos rapidinho.
+              Registramos seu recado no nosso atendimento e responderemos rapidinho.
             </p>
             <button
               type="button"
@@ -1006,7 +1006,7 @@ export function AccountAndPages({
                 Acesso da equipe
               </h3>
               <p className="text-[11px] text-[#3b1f1c]/70">
-                Gerenciar cardápio e planilha Neubas
+                Gerenciar cardápio, estoque e pedidos Neubas
               </p>
             </div>
           </div>

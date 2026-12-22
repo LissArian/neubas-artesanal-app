@@ -13,6 +13,7 @@ import {
   Save,
   Search,
   ShoppingCart,
+  Tag,
   Target,
   Trash2,
   TrendingUp,
@@ -116,6 +117,10 @@ interface RecipeDraft {
   line: string;
   yieldUnits: string;
   yieldLabel: string;
+  packagingIngredientId: string;
+  packagingQtyPerUnit: string;
+  stickerUnitCost: string;
+  stickerQtyPerUnit: string;
   extraPackagingCost: string;
   indirectPercent: string;
   currentPrice: string;
@@ -143,15 +148,21 @@ export function AdminPricingFinance() {
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Recipe search & editing
+  // Recipe search, global sticker tool & editing
   const [recipeSearch, setRecipeSearch] = useState("");
+  const [globalStickerPrice, setGlobalStickerPrice] = useState("0.30");
   const [editingRecipeId, setEditingRecipeId] = useState<string | null>(null);
   const [recipeDraft, setRecipeDraft] = useState<RecipeDraft | null>(null);
 
   // Stock filters, search, new ingredient form & inline editing
   const [stockSearch, setStockSearch] = useState("");
   const [stockFilter, setStockFilter] = useState<
-    "todos" | "comprados" | "um_superatacado" | IngredientCategory | "baixo"
+    | "todos"
+    | "comprados"
+    | "possiveis_compras"
+    | "um_superatacado"
+    | IngredientCategory
+    | "baixo"
   >("todos");
   const [editingIngId, setEditingIngId] = useState<string | null>(null);
   const [ingDraft, setIngDraft] = useState<IngredientDraft | null>(null);
@@ -191,7 +202,11 @@ export function AdminPricingFinance() {
     line: "Cookies Artesanais",
     yieldUnits: "8",
     yieldLabel: "pacotinhos",
-    extraPackagingCost: "0.50",
+    packagingIngredientId: "ing-saco-p3",
+    packagingQtyPerUnit: "1",
+    stickerUnitCost: "0.30",
+    stickerQtyPerUnit: "1",
+    extraPackagingCost: "0.00",
     indirectPercent: "12",
     currentPrice: "12.00",
     notes: "",
@@ -273,6 +288,17 @@ export function AdminPricingFinance() {
     [state.ingredients]
   );
 
+  const packagingOptions = useMemo(() => {
+    const allPkg = state.ingredients
+      .filter((i) => i.category === "Embalagens & Festa")
+      .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+    return {
+      bought: allPkg.filter((i) => i.status === "comprado"),
+      quotes: allPkg.filter((i) => i.status !== "comprado"),
+      all: allPkg,
+    };
+  }, [state.ingredients]);
+
   const lowStockCount = useMemo(
     () =>
       state.ingredients.filter(
@@ -283,6 +309,11 @@ export function AdminPricingFinance() {
 
   const purchasedCount = useMemo(
     () => state.ingredients.filter((i) => i.status === "comprado").length,
+    [state.ingredients]
+  );
+
+  const quoteCount = useMemo(
+    () => state.ingredients.filter((i) => i.status === "cotacao").length,
     [state.ingredients]
   );
 
@@ -298,6 +329,8 @@ export function AdminPricingFinance() {
     const q = stockSearch.trim().toLowerCase();
     return state.ingredients.filter((i) => {
       if (stockFilter === "comprados" && i.status !== "comprado") return false;
+      if (stockFilter === "possiveis_compras" && i.status !== "cotacao")
+        return false;
       if (
         stockFilter === "um_superatacado" &&
         !(i.supplier || "").toLowerCase().includes("um superatacado")
@@ -308,6 +341,7 @@ export function AdminPricingFinance() {
       if (
         stockFilter !== "todos" &&
         stockFilter !== "comprados" &&
+        stockFilter !== "possiveis_compras" &&
         stockFilter !== "um_superatacado" &&
         stockFilter !== "baixo" &&
         i.category !== stockFilter
@@ -576,10 +610,24 @@ export function AdminPricingFinance() {
 
   // --- RECIPE ACTIONS ---
   const handleProduceBatch = async (recipe: RecipeItem) => {
-    if (recipe.ingredients.length === 0) return;
+    if (recipe.ingredients.length === 0 && !recipe.packagingIngredientId) return;
     const usageMap = new Map(
       recipe.ingredients.map((u) => [u.ingredientId, u.qty])
     );
+    if (recipe.packagingIngredientId) {
+      const pkgIng = ingredientMap.get(recipe.packagingIngredientId);
+      if (pkgIng && pkgIng.status === "comprado") {
+        const neededPkg =
+          Math.max(0, recipe.packagingQtyPerUnit ?? 1) *
+          Math.max(0.1, recipe.yieldUnits || 1);
+        if (neededPkg > 0) {
+          usageMap.set(
+            pkgIng.id,
+            (usageMap.get(pkgIng.id) ?? 0) + neededPkg
+          );
+        }
+      }
+    }
     const updatedIngredients = state.ingredients.map((ing) => {
       const used = usageMap.get(ing.id);
       if (!used) return ing;
@@ -605,6 +653,44 @@ export function AdminPricingFinance() {
     );
   };
 
+  const handleQuickPatchRecipe = async (
+    id: string,
+    patch: Partial<RecipeItem>,
+    msg?: string
+  ) => {
+    const nextRecipes = state.recipes.map((r) => {
+      if (r.id !== id) return r;
+      const nextPkgId =
+        patch.packagingIngredientId !== undefined
+          ? patch.packagingIngredientId || undefined
+          : r.packagingIngredientId;
+      // Avoid double-counting if the chosen packaging was also listed inside ingredients
+      const cleanedIngredients = nextPkgId
+        ? r.ingredients.filter((u) => u.ingredientId !== nextPkgId)
+        : r.ingredients;
+      return {
+        ...r,
+        ...patch,
+        packagingIngredientId: nextPkgId,
+        ingredients: cleanedIngredients,
+      };
+    });
+    await persist({ ...state, recipes: nextRecipes }, msg);
+  };
+
+  const handleApplyGlobalStickerPrice = async () => {
+    const unitCost = Math.max(0, Number(parseNum(globalStickerPrice, 0).toFixed(2)));
+    const nextRecipes = state.recipes.map((r) => ({
+      ...r,
+      stickerUnitCost: unitCost,
+      stickerQtyPerUnit: r.stickerQtyPerUnit ?? 1,
+    }));
+    await persist(
+      { ...state, recipes: nextRecipes },
+      `Adesivo de ${formatBRL(unitCost)}/unid. aplicado em todas as ${nextRecipes.length} receitas!`
+    );
+  };
+
   const startEditRecipe = (recipe: RecipeItem) => {
     setEditingRecipeId(recipe.id);
     setRecipeDraft({
@@ -613,6 +699,10 @@ export function AdminPricingFinance() {
       line: recipe.line,
       yieldUnits: String(recipe.yieldUnits),
       yieldLabel: recipe.yieldLabel,
+      packagingIngredientId: recipe.packagingIngredientId ?? "",
+      packagingQtyPerUnit: String(recipe.packagingQtyPerUnit ?? 1),
+      stickerUnitCost: String(recipe.stickerUnitCost ?? 0.3),
+      stickerQtyPerUnit: String(recipe.stickerQtyPerUnit ?? 1),
       extraPackagingCost: String(recipe.extraPackagingCost),
       indirectPercent: String(recipe.indirectPercent),
       currentPrice: String(recipe.currentPrice),
@@ -630,34 +720,48 @@ export function AdminPricingFinance() {
   const buildRecipeFromDraft = (
     draft: RecipeDraft,
     base?: RecipeItem
-  ): RecipeItem => ({
-    id: draft.id,
-    name: draft.name.trim() || base?.name || "Receita",
-    line: draft.line.trim() || "Confeitaria",
-    yieldUnits: Math.max(0.1, parseNum(draft.yieldUnits, 1)),
-    yieldLabel: draft.yieldLabel.trim() || "unidades",
-    ingredients: draft.ingredients
-      .map((row) => ({
-        ingredientId: row.ingredientId,
-        qty: Math.max(0, parseNum(row.qty, 0)),
-      }))
-      .filter((row) => row.ingredientId && row.qty > 0),
-    extraPackagingCost: Math.max(0, parseNum(draft.extraPackagingCost, 0)),
-    indirectPercent: Math.max(0, parseNum(draft.indirectPercent, 12)),
-    isCraftHourly: draft.isCraftHourly,
-    laborHours: draft.isCraftHourly
-      ? Math.max(0, parseNum(draft.laborHours, 0))
-      : undefined,
-    hourlyRate: draft.isCraftHourly
-      ? Math.max(0, parseNum(draft.hourlyRate, 20))
-      : undefined,
-    currentPrice: Math.max(
-      0,
-      Number(parseNum(draft.currentPrice, 0).toFixed(2))
-    ),
-    recommendedTier: base?.recommendedTier ?? "padrao",
-    notes: draft.notes.trim() || undefined,
-  });
+  ): RecipeItem => {
+    const pkgId = draft.packagingIngredientId || undefined;
+    return {
+      id: draft.id,
+      name: draft.name.trim() || base?.name || "Receita",
+      line: draft.line.trim() || "Confeitaria",
+      yieldUnits: Math.max(0.1, parseNum(draft.yieldUnits, 1)),
+      yieldLabel: draft.yieldLabel.trim() || "unidades",
+      packagingIngredientId: pkgId,
+      packagingQtyPerUnit: pkgId
+        ? Math.max(0, parseNum(draft.packagingQtyPerUnit, 1))
+        : undefined,
+      stickerUnitCost: Math.max(
+        0,
+        Number(parseNum(draft.stickerUnitCost, 0).toFixed(2))
+      ),
+      stickerQtyPerUnit: Math.max(0, parseNum(draft.stickerQtyPerUnit, 0)),
+      ingredients: draft.ingredients
+        .map((row) => ({
+          ingredientId: row.ingredientId,
+          qty: Math.max(0, parseNum(row.qty, 0)),
+        }))
+        .filter(
+          (row) => row.ingredientId && row.qty > 0 && row.ingredientId !== pkgId
+        ),
+      extraPackagingCost: Math.max(0, parseNum(draft.extraPackagingCost, 0)),
+      indirectPercent: Math.max(0, parseNum(draft.indirectPercent, 12)),
+      isCraftHourly: draft.isCraftHourly,
+      laborHours: draft.isCraftHourly
+        ? Math.max(0, parseNum(draft.laborHours, 0))
+        : undefined,
+      hourlyRate: draft.isCraftHourly
+        ? Math.max(0, parseNum(draft.hourlyRate, 20))
+        : undefined,
+      currentPrice: Math.max(
+        0,
+        Number(parseNum(draft.currentPrice, 0).toFixed(2))
+      ),
+      recommendedTier: base?.recommendedTier ?? "padrao",
+      notes: draft.notes.trim() || undefined,
+    };
+  };
 
   const handleSaveRecipeDraft = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -676,18 +780,30 @@ export function AdminPricingFinance() {
   const handleCreateRecipe = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newRec.name.trim()) return;
+    const pkgId = newRec.packagingIngredientId || undefined;
     const created: RecipeItem = {
       id: `rec-${Date.now().toString(36)}`,
       name: newRec.name.trim(),
       line: newRec.line.trim() || "Confeitaria",
       yieldUnits: Math.max(0.5, parseNum(newRec.yieldUnits, 1)),
       yieldLabel: newRec.yieldLabel.trim() || "unidades",
+      packagingIngredientId: pkgId,
+      packagingQtyPerUnit: pkgId
+        ? Math.max(0, parseNum(newRec.packagingQtyPerUnit, 1))
+        : undefined,
+      stickerUnitCost: Math.max(
+        0,
+        Number(parseNum(newRec.stickerUnitCost, 0).toFixed(2))
+      ),
+      stickerQtyPerUnit: Math.max(0, parseNum(newRec.stickerQtyPerUnit, 1)),
       ingredients: newRecIngs
         .map((row) => ({
           ingredientId: row.ingredientId,
           qty: parseNum(row.qty, 0),
         }))
-        .filter((row) => row.ingredientId && row.qty > 0),
+        .filter(
+          (row) => row.ingredientId && row.qty > 0 && row.ingredientId !== pkgId
+        ),
       extraPackagingCost: Math.max(0, parseNum(newRec.extraPackagingCost, 0)),
       indirectPercent: Math.max(0, parseNum(newRec.indirectPercent, 12)),
       isCraftHourly: newRec.isCraftHourly,
@@ -712,7 +828,11 @@ export function AdminPricingFinance() {
       line: "Cookies Artesanais",
       yieldUnits: "8",
       yieldLabel: "pacotinhos",
-      extraPackagingCost: "0.50",
+      packagingIngredientId: "ing-saco-p3",
+      packagingQtyPerUnit: "1",
+      stickerUnitCost: globalStickerPrice || "0.30",
+      stickerQtyPerUnit: "1",
+      extraPackagingCost: "0.00",
       indirectPercent: "12",
       currentPrice: "12.00",
       notes: "",
@@ -844,23 +964,59 @@ export function AdminPricingFinance() {
       {/* TAB 1: PRECIFICAÇÃO & CAPACIDADE DE PRODUÇÃO */}
       {subTab === "receitas" && (
         <div className="space-y-4">
-          <div className="rounded-2xl border border-[#E7DCD6] bg-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="text-xs text-[#432724]/85 space-y-1">
-              <p className="font-display font-extrabold text-sm text-[#432724]">
-                Fórmula Neubas + Edição Completa de Receitas e Ingredientes
-              </p>
-              <p>
-                Clique em <strong>Editar receita</strong> em qualquer cartão para trocar ingredientes, ajustar gramagens, rendimento ou embalagem — o <strong>CTU</strong> e as <strong>3 faixas de preço</strong> recalculam na hora.
-              </p>
+          <div className="rounded-2xl border border-[#E7DCD6] bg-white p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-xs text-[#432724]/85 space-y-1">
+                <p className="font-display font-extrabold text-sm text-[#432724]">
+                  Calculadora Real: Ingredientes + Embalagem + Adesivo + 12% Gás/Luz
+                </p>
+                <p>
+                  Escolha em cada receita qualquer <strong>embalagem já comprada ou possível compra (cotação)</strong> e o custo do <strong>adesivo/etiqueta</strong> para descobrir o preço real antes mesmo de comprar!
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowNewRecipe((v) => !v)}
+                className="min-h-[42px] px-4 rounded-xl bg-[#B81D38] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 active-press"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{showNewRecipe ? "Fechar" : "Nova receita"}</span>
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setShowNewRecipe((v) => !v)}
-              className="min-h-[42px] px-4 rounded-xl bg-[#B81D38] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 active-press"
-            >
-              <Plus className="w-4 h-4" />
-              <span>{showNewRecipe ? "Fechar" : "Nova receita"}</span>
-            </button>
+
+            {/* Global Sticker Cost Quick Bar */}
+            <div className="pt-2.5 border-t border-[#E7DCD6] flex flex-wrap items-center justify-between gap-2.5 text-xs">
+              <div className="flex items-center gap-2 text-[#432724]">
+                <Tag className="w-4 h-4 text-[#B81D38] shrink-0" />
+                <span>
+                  <strong>Adesivo / Etiqueta padrão:</strong> informe quanto sai cada adesivo (mesmo antes de mandar imprimir) para simular em todas as receitas:
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="relative">
+                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-[#432724]/60">
+                    R$
+                  </span>
+                  <input
+                    type="number"
+                    step="0.05"
+                    min="0"
+                    value={globalStickerPrice}
+                    onChange={(e) => setGlobalStickerPrice(e.target.value)}
+                    aria-label="Valor padrão do adesivo por unidade"
+                    className="w-24 min-h-[36px] rounded-lg border border-[#D8C9C1] bg-[#FAF7F5] pl-8 pr-2 text-right font-bold tabular-nums"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void handleApplyGlobalStickerPrice()}
+                  className="min-h-[36px] px-3 rounded-lg bg-[#432724] text-white text-xs font-bold whitespace-nowrap active-press"
+                >
+                  Aplicar em todas
+                </button>
+              </div>
+            </div>
           </div>
 
           {/* Recipe Search Bar */}
@@ -919,6 +1075,54 @@ export function AdminPricingFinance() {
                   placeholder="Ex.: pacotinhos c/ 6 unid."
                   className="min-h-[42px] rounded-xl border border-[#D8C9C1] bg-[#FAF7F5] px-3 text-sm"
                 />
+                <select
+                  value={newRec.packagingIngredientId}
+                  onChange={(e) =>
+                    setNewRec({
+                      ...newRec,
+                      packagingIngredientId: e.target.value,
+                    })
+                  }
+                  className="sm:col-span-2 min-h-[42px] rounded-xl border border-[#D8C9C1] bg-white px-3 text-xs font-bold text-[#432724]"
+                >
+                  <option value="">Sem embalagem cadastrada (usar só extra)</option>
+                  <optgroup label="Embalagens já compradas (em estoque)">
+                    {packagingOptions.bought.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} — {formatBRL(getIngredientUnitCost(p))}/unid.
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Possíveis compras (cotação — simular preço)">
+                    {packagingOptions.quotes.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        [Cotação] {p.name} — {formatBRL(getIngredientUnitCost(p))}/unid.
+                      </option>
+                    ))}
+                  </optgroup>
+                </select>
+                <input
+                  type="number"
+                  step="0.05"
+                  min="0"
+                  value={newRec.stickerUnitCost}
+                  onChange={(e) =>
+                    setNewRec({ ...newRec, stickerUnitCost: e.target.value })
+                  }
+                  placeholder="Custo do adesivo por unid. (R$)"
+                  className="min-h-[42px] rounded-xl border border-[#D8C9C1] bg-[#FAF7F5] px-3 text-sm"
+                />
+                <input
+                  type="number"
+                  step="1"
+                  min="0"
+                  value={newRec.stickerQtyPerUnit}
+                  onChange={(e) =>
+                    setNewRec({ ...newRec, stickerQtyPerUnit: e.target.value })
+                  }
+                  placeholder="Qtd. de adesivos por unidade"
+                  className="min-h-[42px] rounded-xl border border-[#D8C9C1] bg-[#FAF7F5] px-3 text-sm"
+                />
                 <input
                   type="number"
                   step="0.05"
@@ -927,7 +1131,7 @@ export function AdminPricingFinance() {
                   onChange={(e) =>
                     setNewRec({ ...newRec, extraPackagingCost: e.target.value })
                   }
-                  placeholder="Embalagem extra por unidade (R$)"
+                  placeholder="Outros extras de embalagem/unid. (R$)"
                   className="min-h-[42px] rounded-xl border border-[#D8C9C1] bg-[#FAF7F5] px-3 text-sm"
                 />
                 <input
@@ -1273,9 +1477,94 @@ export function AdminPricingFinance() {
                             className="w-full min-h-[38px] rounded-lg border border-[#D8C9C1] bg-white px-2.5 text-sm font-extrabold text-[#B81D38] tabular-nums"
                           />
                         </label>
+                        <label className="sm:col-span-2 space-y-1">
+                          <span className="font-bold text-[#432724]">
+                            Embalagem por unidade (compradas &amp; possíveis compras)
+                          </span>
+                          <select
+                            value={recipeDraft.packagingIngredientId}
+                            onChange={(e) =>
+                              setRecipeDraft({
+                                ...recipeDraft,
+                                packagingIngredientId: e.target.value,
+                              })
+                            }
+                            className="w-full min-h-[38px] rounded-lg border border-[#D8C9C1] bg-white px-2 text-xs font-bold text-[#432724]"
+                          >
+                            <option value="">Sem embalagem cadastrada (só extra)</option>
+                            <optgroup label="Já compradas (no estoque)">
+                              {packagingOptions.bought.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.name} — {formatBRL(getIngredientUnitCost(p))}/unid.
+                                </option>
+                              ))}
+                            </optgroup>
+                            <optgroup label="Possíveis compras (cotação)">
+                              {packagingOptions.quotes.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  [Cotação] {p.name} — {formatBRL(getIngredientUnitCost(p))}/unid.
+                                </option>
+                              ))}
+                            </optgroup>
+                          </select>
+                        </label>
                         <label className="space-y-1">
                           <span className="font-bold text-[#432724]">
-                            Embalagem extra / unid. (R$)
+                            Qtd. embalagem / unid.
+                          </span>
+                          <input
+                            type="number"
+                            step="1"
+                            min="0"
+                            value={recipeDraft.packagingQtyPerUnit}
+                            onChange={(e) =>
+                              setRecipeDraft({
+                                ...recipeDraft,
+                                packagingQtyPerUnit: e.target.value,
+                              })
+                            }
+                            className="w-full min-h-[38px] rounded-lg border border-[#D8C9C1] bg-white px-2.5 text-sm tabular-nums"
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <span className="font-bold text-[#432724]">
+                            Custo do adesivo (R$/un.)
+                          </span>
+                          <input
+                            type="number"
+                            step="0.05"
+                            min="0"
+                            value={recipeDraft.stickerUnitCost}
+                            onChange={(e) =>
+                              setRecipeDraft({
+                                ...recipeDraft,
+                                stickerUnitCost: e.target.value,
+                              })
+                            }
+                            className="w-full min-h-[38px] rounded-lg border border-[#D8C9C1] bg-white px-2.5 text-sm tabular-nums"
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <span className="font-bold text-[#432724]">
+                            Qtd. adesivos / unid.
+                          </span>
+                          <input
+                            type="number"
+                            step="1"
+                            min="0"
+                            value={recipeDraft.stickerQtyPerUnit}
+                            onChange={(e) =>
+                              setRecipeDraft({
+                                ...recipeDraft,
+                                stickerQtyPerUnit: e.target.value,
+                              })
+                            }
+                            className="w-full min-h-[38px] rounded-lg border border-[#D8C9C1] bg-white px-2.5 text-sm tabular-nums"
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <span className="font-bold text-[#432724]">
+                            Extras embalagem / unid. (R$)
                           </span>
                           <input
                             type="number"
@@ -1309,7 +1598,7 @@ export function AdminPricingFinance() {
                             className="w-full min-h-[38px] rounded-lg border border-[#D8C9C1] bg-white px-2.5 text-sm tabular-nums"
                           />
                         </label>
-                        <label className="space-y-1">
+                        <label className="sm:col-span-2 space-y-1">
                           <span className="font-bold text-[#432724]">
                             Observações
                           </span>
@@ -1538,11 +1827,142 @@ export function AdminPricingFinance() {
                     </form>
                   )}
 
+                  {/* Direct Packaging & Sticker Simulator Bar (when not in full edit mode) */}
+                  {!isEditingThis && (
+                    <div className="rounded-xl border border-[#E7DCD6] bg-[#FAF7F5]/90 p-3 space-y-2 text-xs">
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                        <label className="sm:col-span-6 space-y-1">
+                          <span className="text-[11px] font-bold text-[#432724] inline-flex items-center gap-1">
+                            <Package className="w-3.5 h-3.5 text-[#1E5631]" />
+                            <span>Embalagem escolhida (simule compradas ou cotações)</span>
+                          </span>
+                          <select
+                            value={recipe.packagingIngredientId ?? ""}
+                            onChange={(e) =>
+                              void handleQuickPatchRecipe(
+                                recipe.id,
+                                {
+                                  packagingIngredientId: e.target.value || undefined,
+                                  packagingQtyPerUnit:
+                                    recipe.packagingQtyPerUnit ?? 1,
+                                },
+                                "Embalagem da receita atualizada!"
+                              )
+                            }
+                            className="w-full min-h-[36px] rounded-lg border border-[#D8C9C1] bg-white px-2 text-xs font-bold text-[#432724]"
+                          >
+                            <option value="">Sem embalagem cadastrada</option>
+                            <optgroup label="Já compradas (em estoque)">
+                              {packagingOptions.bought.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.name} ({formatBRL(getIngredientUnitCost(p))}/un. · est: {p.stockQty})
+                                </option>
+                              ))}
+                            </optgroup>
+                            <optgroup label="Possíveis compras (cotação — simular preço)">
+                              {packagingOptions.quotes.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  [Cotação] {p.name} ({formatBRL(getIngredientUnitCost(p))}/un.)
+                                </option>
+                              ))}
+                            </optgroup>
+                          </select>
+                        </label>
+
+                        <label className="sm:col-span-2 space-y-1">
+                          <span className="text-[11px] font-bold text-[#432724]">
+                            Qtd. emb.
+                          </span>
+                          <input
+                            type="number"
+                            step="1"
+                            min="0"
+                            key={`${recipe.id}-pkgqty-${recipe.packagingQtyPerUnit ?? 1}`}
+                            defaultValue={recipe.packagingQtyPerUnit ?? 1}
+                            onBlur={(e) => {
+                              const val = Math.max(0, parseNum(e.target.value, 1));
+                              if (val !== (recipe.packagingQtyPerUnit ?? 1)) {
+                                void handleQuickPatchRecipe(recipe.id, {
+                                  packagingQtyPerUnit: val,
+                                });
+                              }
+                            }}
+                            className="w-full min-h-[36px] rounded-lg border border-[#D8C9C1] bg-white px-2 text-center font-bold tabular-nums"
+                          />
+                        </label>
+
+                        <label className="sm:col-span-2 space-y-1">
+                          <span className="text-[11px] font-bold text-[#432724] inline-flex items-center gap-1">
+                            <Tag className="w-3 h-3 text-[#B81D38]" />
+                            <span>Adesivos</span>
+                          </span>
+                          <input
+                            type="number"
+                            step="1"
+                            min="0"
+                            key={`${recipe.id}-stqty-${recipe.stickerQtyPerUnit ?? 1}`}
+                            defaultValue={recipe.stickerQtyPerUnit ?? 1}
+                            onBlur={(e) => {
+                              const val = Math.max(0, parseNum(e.target.value, 0));
+                              if (val !== (recipe.stickerQtyPerUnit ?? 1)) {
+                                void handleQuickPatchRecipe(recipe.id, {
+                                  stickerQtyPerUnit: val,
+                                });
+                              }
+                            }}
+                            className="w-full min-h-[36px] rounded-lg border border-[#D8C9C1] bg-white px-2 text-center font-bold tabular-nums"
+                          />
+                        </label>
+
+                        <label className="sm:col-span-2 space-y-1">
+                          <span className="text-[11px] font-bold text-[#432724]">
+                            R$ / adesivo
+                          </span>
+                          <input
+                            type="number"
+                            step="0.05"
+                            min="0"
+                            key={`${recipe.id}-stcost-${recipe.stickerUnitCost ?? 0.3}`}
+                            defaultValue={recipe.stickerUnitCost ?? 0.3}
+                            onBlur={(e) => {
+                              const val = Math.max(
+                                0,
+                                Number(parseNum(e.target.value, 0).toFixed(2))
+                              );
+                              if (val !== (recipe.stickerUnitCost ?? 0.3)) {
+                                void handleQuickPatchRecipe(recipe.id, {
+                                  stickerUnitCost: val,
+                                });
+                              }
+                            }}
+                            className="w-full min-h-[36px] rounded-lg border border-[#D8C9C1] bg-white px-2 text-right font-bold tabular-nums"
+                          />
+                        </label>
+                      </div>
+
+                      {calc.selectedPackaging && (
+                        <p
+                          className={`text-[11px] font-bold ${
+                            calc.selectedPackaging.status === "comprado" &&
+                            calc.selectedPackaging.stockQty > 0
+                              ? "text-[#1E5631]"
+                              : "text-[#9A6B16]"
+                          }`}
+                        >
+                          {calc.selectedPackaging.status === "comprado" &&
+                          calc.selectedPackaging.stockQty > 0
+                            ? `Embalagem em estoque (${calc.selectedPackaging.stockQty} ${calc.selectedPackaging.unit}) · soma ${formatBRL(calc.unitPackagingItemCost)}/unid.`
+                            : `Simulação com possível compra (cotação) · soma ${formatBRL(calc.unitPackagingItemCost)}/unid. ao preço real`}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
                   {/* Cost, Profit & Margin Row */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
                     <div className="rounded-xl bg-[#FAF7F5] border border-[#E7DCD6] p-2.5">
                       <span className="text-[11px] text-[#432724]/70 block">
-                        CTU (c/ {liveRecipeForCalc.indirectPercent}% gás/luz)
+                        CTU Real (c/ emb. + adesivo)
                       </span>
                       <strong className="font-display text-base text-[#432724] tabular-nums">
                         {formatBRL(calc.unitTotalCost)}
@@ -1553,7 +1973,11 @@ export function AdminPricingFinance() {
                       <span className="text-[11px] text-[#432724]/70 block">
                         Lucro / unidade
                       </span>
-                      <strong className="font-display text-base text-[#1E5631] tabular-nums">
+                      <strong
+                        className={`font-display text-base tabular-nums ${
+                          calc.unitProfit >= 0 ? "text-[#1E5631]" : "text-[#B81D38]"
+                        }`}
+                      >
                         {formatBRL(calc.unitProfit)}
                       </strong>
                     </div>
@@ -1591,11 +2015,35 @@ export function AdminPricingFinance() {
                     </div>
                   </div>
 
+                  {/* Transparent CTU Anatomy Strip */}
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#432724]/85 bg-[#FAF7F5] rounded-xl px-3 py-2 border border-[#E7DCD6] tabular-nums">
+                    <span>
+                      <strong>Ingredientes:</strong> {formatBRL(calc.unitIngredientsCost)}
+                    </span>
+                    <span>+</span>
+                    <span>
+                      <strong>Embalagem:</strong> {formatBRL(calc.unitTotalPackagingCost)}
+                    </span>
+                    <span>+</span>
+                    <span>
+                      <strong>Adesivo:</strong> {formatBRL(calc.unitStickerCost)}
+                    </span>
+                    <span>+</span>
+                    <span>
+                      <strong>Gás/luz ({liveRecipeForCalc.indirectPercent}%):</strong>{" "}
+                      {formatBRL(calc.unitIndirectCost)}
+                    </span>
+                    <span>=</span>
+                    <strong className="text-[#432724]">
+                      CTU {formatBRL(calc.unitTotalCost)}
+                    </strong>
+                  </div>
+
                   {/* Compact ingredient summary when not editing */}
                   {!isEditingThis && recipe.ingredients.length > 0 && (
-                    <div className="text-[11px] text-[#432724]/75 bg-[#FAF7F5]/70 rounded-xl px-3 py-2 border border-[#E7DCD6]/70">
+                    <div className="text-[11px] text-[#432724]/75 bg-white rounded-xl px-3 py-1.5 border border-[#E7DCD6]/70">
                       <span className="font-bold text-[#432724]">
-                        Insumos da fornada ({formatBRL(calc.batchIngredientsCost)}):{" "}
+                        Massa/Recheio da fornada ({formatBRL(calc.batchIngredientsCost)}):{" "}
                       </span>
                       {recipe.ingredients
                         .map((u) => {
@@ -1689,17 +2137,35 @@ export function AdminPricingFinance() {
                       )}
                     </div>
 
-                    {recipe.ingredients.length > 0 && (
-                      <button
-                        type="button"
-                        disabled={saving || (calc.possibleBatches ?? 0) <= 0}
-                        onClick={() => void handleProduceBatch(recipe)}
-                        className="min-h-[38px] px-3.5 rounded-xl bg-[#1E5631] disabled:opacity-40 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap active-press"
-                      >
-                        <ChefHat className="w-3.5 h-3.5" />
-                        <span>Produzi 1 fornada (-estoque)</span>
-                      </button>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {calc.safetyStatus !== "verde" && (
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() =>
+                            void handleUpdateRecipePrice(
+                              recipe.id,
+                              calc.tierPadrao.min
+                            )
+                          }
+                          className="min-h-[38px] px-3 rounded-xl bg-[#B81D38] text-white text-xs font-bold whitespace-nowrap active-press"
+                        >
+                          Reajustar p/ {formatBRL(calc.tierPadrao.min)}
+                        </button>
+                      )}
+
+                      {recipe.ingredients.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={saving || (calc.possibleBatches ?? 0) <= 0}
+                          onClick={() => void handleProduceBatch(recipe)}
+                          className="min-h-[38px] px-3.5 rounded-xl bg-[#1E5631] disabled:opacity-40 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap active-press"
+                        >
+                          <ChefHat className="w-3.5 h-3.5" />
+                          <span>Produzi 1 fornada (-estoque)</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </article>
               );
@@ -1753,6 +2219,7 @@ export function AdminPricingFinance() {
               [
                 "todos",
                 "comprados",
+                "possiveis_compras",
                 "um_superatacado",
                 "Fazenda & Base",
                 "Laticínios & Gorduras",
@@ -1769,7 +2236,9 @@ export function AdminPricingFinance() {
                   stockFilter === cat
                     ? cat === "um_superatacado"
                       ? "bg-[#B81D38] text-white"
-                      : "bg-[#1E5631] text-white"
+                      : cat === "possiveis_compras"
+                        ? "bg-[#9A6B16] text-white"
+                        : "bg-[#1E5631] text-white"
                     : "bg-white border border-[#D8C9C1] text-[#432724]"
                 }`}
               >
@@ -1777,11 +2246,13 @@ export function AdminPricingFinance() {
                   ? `Todos (${state.ingredients.length})`
                   : cat === "comprados"
                     ? `Comprados (${purchasedCount})`
-                    : cat === "um_superatacado"
-                      ? `Um Superatacado (${umOffersCount} · até 26/12)`
-                      : cat === "baixo"
-                        ? `Baixo / Zerado (${lowStockCount})`
-                        : cat}
+                    : cat === "possiveis_compras"
+                      ? `Possíveis compras (${quoteCount})`
+                      : cat === "um_superatacado"
+                        ? `Um Superatacado (${umOffersCount} · até 26/12)`
+                        : cat === "baixo"
+                          ? `Baixo / Zerado (${lowStockCount})`
+                          : cat}
               </button>
             ))}
           </div>
