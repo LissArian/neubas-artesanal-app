@@ -2,6 +2,7 @@ export type IngredientUnit = "g" | "ml" | "unid" | "m";
 
 export type IngredientCategory =
   | "Fazenda & Base"
+  | "Laticínios & Gorduras"
   | "Confeitaria & Atacadão"
   | "Embalagens & Festa";
 

@@ -7,6 +7,7 @@ import type {
 } from "../types/finance";
 
 export const UM_SUPERATACADO_FLYER_ID = "um-superatacado-2026-12-14";
+export const NEUBAS_BASE_2026_12_21_ID = "neubas-base-2026-12-21";
 
 export const UM_SUPERATACADO_OFFERS: IngredientItem[] = [
   {
@@ -541,21 +542,49 @@ export const DEFAULT_NEUBAS_INGREDIENTS: IngredientItem[] = [
     supplier: "Mercado local",
   },
   {
-    id: "ing-margarina",
-    name: "Margarina 80% lipídios",
+    id: "ing-acucar-mascavo",
+    name: "Açúcar mascavo União (1 kg)",
     category: "Fazenda & Base",
     packageSize: 1000,
     unit: "g",
-    packagePrice: 13.5,
+    packagePrice: 8.99,
     stockQty: 1000,
     minStockQty: 300,
     status: "comprado",
-    supplier: "Mercado local",
+    supplier: "Compra confirmada 21/12/2026",
+    notes: "Comprado em 21/12/2026 (R$ 0,90 / 100g). Base para cookies artesanais.",
+  },
+  {
+    id: "ing-gelatina",
+    name: "Gelatina em pó saborizada (pacote)",
+    category: "Fazenda & Base",
+    packageSize: 1,
+    unit: "unid",
+    packagePrice: 1.5,
+    stockQty: 0,
+    minStockQty: 2,
+    status: "cotacao",
+    supplier: "Mercado local (média R$ 1,50 a R$ 2,50)",
+  },
+
+  // [B] MARGARINAS, MANTEIGAS & LATICÍNIOS
+  {
+    id: "ing-margarina",
+    name: "Margarina Qualy Tradicional c/ sal (1 kg, 80% gordura)",
+    category: "Laticínios & Gorduras",
+    packageSize: 1000,
+    unit: "g",
+    packagePrice: 22.99,
+    stockQty: 1000,
+    minStockQty: 300,
+    status: "comprado",
+    supplier: "Compra confirmada 21/12/2026",
+    notes: "Comprada em 21/12/2026 (R$ 2,30 / 100g · 80% lipídios).",
   },
   {
     id: "ing-manteiga",
-    name: "Manteiga",
-    category: "Fazenda & Base",
+    name: "Manteiga (pote 500 g)",
+    category: "Laticínios & Gorduras",
     packageSize: 500,
     unit: "g",
     packagePrice: 25.0,
@@ -566,14 +595,26 @@ export const DEFAULT_NEUBAS_INGREDIENTS: IngredientItem[] = [
   },
   {
     id: "ing-leite-cond",
-    name: "Leite condensado Piracanjuba",
-    category: "Fazenda & Base",
+    name: "Leite condensado Piracanjuba (395 g)",
+    category: "Laticínios & Gorduras",
     packageSize: 395,
     unit: "g",
     packagePrice: 6.99,
     stockQty: 790,
     minStockQty: 395,
     status: "comprado",
+    supplier: "Mercado local (promo R$ 5,50–6,00)",
+  },
+  {
+    id: "ing-creme-leite",
+    name: "Creme de leite (caixinha 200 g)",
+    category: "Laticínios & Gorduras",
+    packageSize: 200,
+    unit: "g",
+    packagePrice: 3.99,
+    stockQty: 0,
+    minStockQty: 200,
+    status: "cotacao",
     supplier: "Mercado local",
   },
   {
@@ -637,7 +678,7 @@ export const DEFAULT_NEUBAS_INGREDIENTS: IngredientItem[] = [
     supplier: "Roça / feira local",
   },
 
-  // [B] LOJA 1 — ARTIGOS DE FESTA E EMBALAGENS
+  // [D] EMBALAGENS, CESTOS, CAIXAS & DESCARTÁVEIS
   {
     id: "ing-corante",
     name: "Corante líquido 10 ml (verde/vermelho)",
@@ -648,6 +689,18 @@ export const DEFAULT_NEUBAS_INGREDIENTS: IngredientItem[] = [
     stockQty: 20,
     minStockQty: 4,
     status: "comprado",
+    supplier: "Loja 1 (Artigos de Festa)",
+  },
+  {
+    id: "ing-corante-softgel",
+    name: "Corante soft gel (unid. 25 g)",
+    category: "Confeitaria & Atacadão",
+    packageSize: 25,
+    unit: "g",
+    packagePrice: 4.99,
+    stockQty: 0,
+    minStockQty: 10,
+    status: "cotacao",
     supplier: "Loja 1 (Artigos de Festa)",
   },
   {
@@ -663,6 +716,71 @@ export const DEFAULT_NEUBAS_INGREDIENTS: IngredientItem[] = [
     supplier: "Loja 1 (Artigos de Festa)",
   },
   {
+    id: "ing-ecoplastic-e50",
+    name: "Embalagem boleira Ecoplastic E50 (bolo inteiro)",
+    category: "Embalagens & Festa",
+    packageSize: 1,
+    unit: "unid",
+    packagePrice: 3.49,
+    stockQty: 0,
+    minStockQty: 5,
+    status: "cotacao",
+    supplier: "Lojinha da Rua da Feira (21/12/2026)",
+    notes: "Boleira com tampa transparente para bolos caseiros inteiros.",
+  },
+  {
+    id: "ing-caixa-brieg-9",
+    name: "Caixa Brieg nº 9 (p/ 4 cookies grandes)",
+    category: "Embalagens & Festa",
+    packageSize: 1,
+    unit: "unid",
+    packagePrice: 3.99,
+    stockQty: 0,
+    minStockQty: 5,
+    status: "cotacao",
+    supplier: "Lojinha da Rua da Feira (21/12/2026)",
+    notes: "Caixa presenteável ideal para combo de 4 cookies grandes.",
+  },
+  {
+    id: "ing-marmita-220",
+    name: "Marmita alumínio / pote 220 ml c/ tampa",
+    category: "Embalagens & Festa",
+    packageSize: 1,
+    unit: "unid",
+    packagePrice: 0.6,
+    stockQty: 0,
+    minStockQty: 20,
+    status: "cotacao",
+    supplier: "Lojinha da Rua da Feira (21/12/2026)",
+    notes: "Ideal para pudim, curau, ambrosia, manjar e sobremesas de colher.",
+  },
+  {
+    id: "ing-colher-desc",
+    name: "Colher descartável sobremesa (pct 50 unid.)",
+    category: "Embalagens & Festa",
+    packageSize: 50,
+    unit: "unid",
+    packagePrice: 4.0,
+    stockQty: 0,
+    minStockQty: 20,
+    status: "cotacao",
+    supplier: "Lojinha da Rua da Feira (21/12/2026)",
+    notes: "R$ 0,08 por colher para acompanhar marmitinhas 220 ml.",
+  },
+  {
+    id: "ing-guardanapo-loja",
+    name: "Guardanapo descartável sobremesa (pct 50 unid.)",
+    category: "Embalagens & Festa",
+    packageSize: 50,
+    unit: "unid",
+    packagePrice: 5.0,
+    stockQty: 0,
+    minStockQty: 20,
+    status: "cotacao",
+    supplier: "Lojinha da Rua da Feira (21/12/2026)",
+    notes: "R$ 0,10 por guardanapo (no Um Superatacado está R$ 1,69 o pct c/ 50).",
+  },
+  {
     id: "ing-juta",
     name: "Barbante / fio de juta (rolo 5m)",
     category: "Embalagens & Festa",
@@ -675,6 +793,18 @@ export const DEFAULT_NEUBAS_INGREDIENTS: IngredientItem[] = [
     supplier: "Loja 1",
   },
   {
+    id: "ing-touquinha",
+    name: "Touquinhas de culinária (pct 9 unid.)",
+    category: "Embalagens & Festa",
+    packageSize: 9,
+    unit: "unid",
+    packagePrice: 2.7,
+    stockQty: 0,
+    minStockQty: 3,
+    status: "cotacao",
+    supplier: "Loja 1 (R$ 0,30 / unid.)",
+  },
+  {
     id: "ing-lacre",
     name: "Lacre de segurança (pct 10)",
     category: "Embalagens & Festa",
@@ -685,6 +815,19 @@ export const DEFAULT_NEUBAS_INGREDIENTS: IngredientItem[] = [
     minStockQty: 10,
     status: "cotacao",
     supplier: "Loja 1",
+  },
+  {
+    id: "ing-tag-natal",
+    name: 'Tag para presente "Feliz Natal" (pct 2 unid.)',
+    category: "Embalagens & Festa",
+    packageSize: 2,
+    unit: "unid",
+    packagePrice: 6.5,
+    stockQty: 0,
+    minStockQty: 2,
+    status: "cotacao",
+    supplier: "Loja 1",
+    notes: "EVITAR — R$ 3,25/unid., custo alto para lembrancinha.",
   },
   {
     id: "ing-cestinha-natal",
@@ -711,6 +854,18 @@ export const DEFAULT_NEUBAS_INGREDIENTS: IngredientItem[] = [
     supplier: "Loja 1",
   },
   {
+    id: "ing-maleta-cromus",
+    name: "Caixa maleta Natal Cromus c/ alça vermelha/verde",
+    category: "Embalagens & Festa",
+    packageSize: 1,
+    unit: "unid",
+    packagePrice: 4.49,
+    stockQty: 0,
+    minStockQty: 4,
+    status: "cotacao",
+    supplier: "Loja 1",
+  },
+  {
     id: "ing-sacola-kraft",
     name: "Sacola papel kraft verde Cromus",
     category: "Embalagens & Festa",
@@ -721,6 +876,66 @@ export const DEFAULT_NEUBAS_INGREDIENTS: IngredientItem[] = [
     minStockQty: 4,
     status: "cotacao",
     supplier: "Loja 1",
+  },
+  {
+    id: "ing-sacola-cromus-m",
+    name: "Sacola Natal Cromus xadrez Papai Noel (21,5x15x8 cm)",
+    category: "Embalagens & Festa",
+    packageSize: 1,
+    unit: "unid",
+    packagePrice: 5.29,
+    stockQty: 0,
+    minStockQty: 2,
+    status: "cotacao",
+    supplier: "Loja 1",
+  },
+  {
+    id: "ing-sacola-cromus-g",
+    name: 'Sacola Natal Cromus xadrez "Magia Nunca Acabe" (23x19x10 cm)',
+    category: "Embalagens & Festa",
+    packageSize: 1,
+    unit: "unid",
+    packagePrice: 7.99,
+    stockQty: 0,
+    minStockQty: 2,
+    status: "cotacao",
+    supplier: "Loja 1",
+  },
+  {
+    id: "ing-sacola-preta-scrity",
+    name: "Sacola papel preto Scrity 14,5x8x16 cm (pct 10 unid.)",
+    category: "Embalagens & Festa",
+    packageSize: 10,
+    unit: "unid",
+    packagePrice: 24.9,
+    stockQty: 0,
+    minStockQty: 5,
+    status: "cotacao",
+    supplier: "Loja 1 (R$ 2,49 / unid.)",
+  },
+  {
+    id: "ing-caixa-grande",
+    name: "Caixa grande de presente (unid.)",
+    category: "Embalagens & Festa",
+    packageSize: 1,
+    unit: "unid",
+    packagePrice: 10.99,
+    stockQty: 0,
+    minStockQty: 2,
+    status: "cotacao",
+    supplier: "Loja 1",
+  },
+  {
+    id: "ing-palitos-natal",
+    name: "Palitos decorativos Papai Noel (pct 12 unid.)",
+    category: "Embalagens & Festa",
+    packageSize: 12,
+    unit: "unid",
+    packagePrice: 7.99,
+    stockQty: 0,
+    minStockQty: 4,
+    status: "cotacao",
+    supplier: "Loja 1 (R$ 0,67 / unid.)",
   },
   {
     id: "ing-papel-manteiga",
@@ -735,6 +950,18 @@ export const DEFAULT_NEUBAS_INGREDIENTS: IngredientItem[] = [
     supplier: "Loja 1 (~R$ 0,25/assadeira)",
   },
   {
+    id: "ing-plastico-filme",
+    name: "Plástico filme (rolo ~30 porções)",
+    category: "Embalagens & Festa",
+    packageSize: 30,
+    unit: "unid",
+    packagePrice: 5.0,
+    stockQty: 0,
+    minStockQty: 10,
+    status: "cotacao",
+    supplier: "Mercado local (~R$ 0,15 / porção)",
+  },
+  {
     id: "ing-pote-vidro",
     name: "Pote vidro 240g c/ tampa e rótulo",
     category: "Embalagens & Festa",
@@ -747,7 +974,7 @@ export const DEFAULT_NEUBAS_INGREDIENTS: IngredientItem[] = [
     supplier: "Atacadão embalagens",
   },
 
-  // [C] LOJA 2 — ATACADÃO DE CONFEITARIA
+  // [C] LOJINHA DA RUA DA FEIRA & CONFEITARIA
   {
     id: "ing-gotas-kikakau",
     name: "Gotas Confeiteiro Ki-Kakau (1,01 kg)",
@@ -762,7 +989,7 @@ export const DEFAULT_NEUBAS_INGREDIENTS: IngredientItem[] = [
   },
   {
     id: "ing-cobertura-chocomais",
-    name: "Cobertura fracionada Chocomais (1,01 kg)",
+    name: "Cobertura fracionada Chocomais meio amargo (1,01 kg)",
     category: "Confeitaria & Atacadão",
     packageSize: 1010,
     unit: "g",
@@ -770,7 +997,44 @@ export const DEFAULT_NEUBAS_INGREDIENTS: IngredientItem[] = [
     stockQty: 0,
     minStockQty: 250,
     status: "cotacao",
-    supplier: "Atacadão de Confeitaria",
+    supplier: "Lojinha da Rua da Feira / Atacadão",
+  },
+  {
+    id: "ing-cobertura-chocomais-leite",
+    name: "Cobertura fracionada Chocomais ao leite (1,01 kg)",
+    category: "Confeitaria & Atacadão",
+    packageSize: 1010,
+    unit: "g",
+    packagePrice: 33.9,
+    stockQty: 0,
+    minStockQty: 250,
+    status: "cotacao",
+    supplier: "Lojinha da Rua da Feira / Atacadão",
+  },
+  {
+    id: "ing-cobertura-harald-500",
+    name: "Cobertura fracionada Harald Confeiteiro ao leite (500 g)",
+    category: "Confeitaria & Atacadão",
+    packageSize: 500,
+    unit: "g",
+    packagePrice: 21.49,
+    stockQty: 0,
+    minStockQty: 200,
+    status: "cotacao",
+    supplier: "Lojinha da Rua da Feira / Atacadão",
+  },
+  {
+    id: "ing-granule-melken",
+    name: "Granulé Melken Harald meio amargo (1,01 kg)",
+    category: "Confeitaria & Atacadão",
+    packageSize: 1010,
+    unit: "g",
+    packagePrice: 48.49,
+    stockQty: 0,
+    minStockQty: 200,
+    status: "cotacao",
+    supplier: "Lojinha da Rua da Feira / Atacadão",
+    notes: "Chocolate nobre para linha premium.",
   },
   {
     id: "ing-granulado",
@@ -779,6 +1043,18 @@ export const DEFAULT_NEUBAS_INGREDIENTS: IngredientItem[] = [
     packageSize: 500,
     unit: "g",
     packagePrice: 11.99,
+    stockQty: 0,
+    minStockQty: 100,
+    status: "cotacao",
+    supplier: "Atacadão de Confeitaria",
+  },
+  {
+    id: "ing-granulado-dori",
+    name: "Granulado tradicional Dori zero lactose (400 g)",
+    category: "Confeitaria & Atacadão",
+    packageSize: 400,
+    unit: "g",
+    packagePrice: 12.2,
     stockQty: 0,
     minStockQty: 100,
     status: "cotacao",
@@ -833,6 +1109,18 @@ export const DEFAULT_NEUBAS_INGREDIENTS: IngredientItem[] = [
     supplier: "Atacadão de Confeitaria",
   },
   {
+    id: "ing-aroma-selecta",
+    name: "Pó / aroma Selecta sabor e cor (morango ou coco, 100 g)",
+    category: "Confeitaria & Atacadão",
+    packageSize: 100,
+    unit: "g",
+    packagePrice: 8.99,
+    stockQty: 0,
+    minStockQty: 30,
+    status: "cotacao",
+    supplier: "Loja 1",
+  },
+  {
     id: "ing-amendoim",
     name: "Amendoim granulado torrado Mindy (500 g)",
     category: "Confeitaria & Atacadão",
@@ -844,7 +1132,19 @@ export const DEFAULT_NEUBAS_INGREDIENTS: IngredientItem[] = [
     status: "cotacao",
     supplier: "Atacadão de Confeitaria",
   },
-  // [D] ENCARTE UM SUPERATACADO (14/12/2026 até 26/12/2026)
+  {
+    id: "ing-farofa-amendoim",
+    name: "Farofa de amendoim c/ açúcar Mindy (500 g)",
+    category: "Confeitaria & Atacadão",
+    packageSize: 500,
+    unit: "g",
+    packagePrice: 11.99,
+    stockQty: 0,
+    minStockQty: 100,
+    status: "cotacao",
+    supplier: "Atacadão de Confeitaria",
+  },
+  // [E] ENCARTE UM SUPERATACADO (14/12/2026 até 26/12/2026)
   ...UM_SUPERATACADO_OFFERS,
 ];
 
@@ -857,7 +1157,8 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
     yieldLabel: "pacotinhos c/ 6 unid.",
     ingredients: [
       { ingredientId: "ing-farinha", qty: 300 },
-      { ingredientId: "ing-acucar", qty: 180 },
+      { ingredientId: "ing-acucar-mascavo", qty: 90 },
+      { ingredientId: "ing-acucar", qty: 90 },
       { ingredientId: "ing-margarina", qty: 150 },
       { ingredientId: "ing-ovos", qty: 2 },
       { ingredientId: "ing-gotas-kikakau", qty: 150 },
@@ -869,7 +1170,7 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
     indirectPercent: 12,
     currentPrice: 4.99,
     recommendedTier: "entrada",
-    notes: "Produto isca de giro rápido no Balneário e feiras.",
+    notes: "Massa atualizada com Qualy 1kg + Açúcar Mascavo União. Produto isca de giro rápido.",
   },
   {
     id: "rec-cookie-pote-12",
@@ -879,7 +1180,8 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
     yieldLabel: "potes c/ 12 unid.",
     ingredients: [
       { ingredientId: "ing-farinha", qty: 300 },
-      { ingredientId: "ing-acucar", qty: 180 },
+      { ingredientId: "ing-acucar-mascavo", qty: 90 },
+      { ingredientId: "ing-acucar", qty: 90 },
       { ingredientId: "ing-margarina", qty: 150 },
       { ingredientId: "ing-ovos", qty: 2 },
       { ingredientId: "ing-gotas-kikakau", qty: 150 },
@@ -899,7 +1201,8 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
     yieldLabel: "cookies grandes (55g)",
     ingredients: [
       { ingredientId: "ing-farinha", qty: 300 },
-      { ingredientId: "ing-acucar", qty: 180 },
+      { ingredientId: "ing-acucar-mascavo", qty: 90 },
+      { ingredientId: "ing-acucar", qty: 90 },
       { ingredientId: "ing-margarina", qty: 150 },
       { ingredientId: "ing-ovos", qty: 2 },
       { ingredientId: "ing-gotas-kikakau", qty: 180 },
@@ -909,7 +1212,51 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
     indirectPercent: 12,
     currentPrice: 6.5,
     recommendedTier: "padrao",
-    notes: "Caixa c/ 4 grandes sugerida de R$ 22 a R$ 25.",
+    notes: "Cookie de 55g embalado individualmente.",
+  },
+  {
+    id: "rec-cookie-caixa-4",
+    name: "Caixa 4 Cookies Grandes (Caixa Brieg nº 9)",
+    line: "Cookies Artesanais",
+    yieldUnits: 3,
+    yieldLabel: "caixas c/ 4 cookies",
+    ingredients: [
+      { ingredientId: "ing-farinha", qty: 300 },
+      { ingredientId: "ing-acucar-mascavo", qty: 90 },
+      { ingredientId: "ing-acucar", qty: 90 },
+      { ingredientId: "ing-margarina", qty: 150 },
+      { ingredientId: "ing-ovos", qty: 2 },
+      { ingredientId: "ing-gotas-kikakau", qty: 180 },
+      { ingredientId: "ing-caixa-brieg-9", qty: 3 },
+      { ingredientId: "ing-juta", qty: 1.5 },
+    ],
+    extraPackagingCost: 0,
+    indirectPercent: 12,
+    currentPrice: 25.0,
+    recommendedTier: "premium",
+    notes: "Combo presenteável na Caixa Brieg nº 9 (R$ 3,99/unid.).",
+  },
+  {
+    id: "rec-cookie-limao",
+    name: "Cookie de Limão / Maracujá da Roça (Pacote 6 mini)",
+    line: "Cookies Artesanais",
+    yieldUnits: 8,
+    yieldLabel: "pacotinhos c/ 6 unid.",
+    ingredients: [
+      { ingredientId: "ing-farinha", qty: 300 },
+      { ingredientId: "ing-acucar", qty: 180 },
+      { ingredientId: "ing-margarina", qty: 150 },
+      { ingredientId: "ing-ovos", qty: 2 },
+      { ingredientId: "ing-frutas-roca", qty: 150 },
+      { ingredientId: "ing-fermento", qty: 5 },
+      { ingredientId: "ing-saco-p3", qty: 8 },
+      { ingredientId: "ing-juta", qty: 2 },
+    ],
+    extraPackagingCost: 0,
+    indirectPercent: 12,
+    currentPrice: 5.5,
+    recommendedTier: "entrada",
+    notes: "Massa base cítrica com raspas e suco de fruta fresca da roça.",
   },
   {
     id: "rec-cookie-red-velvet",
@@ -954,6 +1301,27 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
     notes: "Pote 150g sugerido: R$ 16,00.",
   },
   {
+    id: "rec-biscoito-cafe",
+    name: "Biscoito Grão de Café c/ Chocolate (Saquinho ~60g)",
+    line: "Biscoiteria Retrô",
+    yieldUnits: 9,
+    yieldLabel: "saquinhos P3 (~60g)",
+    ingredients: [
+      { ingredientId: "ing-farinha", qty: 300 },
+      { ingredientId: "ing-acucar", qty: 120 },
+      { ingredientId: "ing-margarina", qty: 180 },
+      { ingredientId: "ing-ovos", qty: 1 },
+      { ingredientId: "ing-cobertura-chocomais", qty: 80 },
+      { ingredientId: "ing-saco-p3", qty: 9 },
+      { ingredientId: "ing-juta", qty: 2.2 },
+    ],
+    extraPackagingCost: 0.25,
+    indirectPercent: 12,
+    currentPrice: 6.0,
+    recommendedTier: "padrao",
+    notes: "Rende ~50 biscoitos (8 a 9 saquinhos).",
+  },
+  {
     id: "rec-broinha-fitness",
     name: "Broinha Fitness Fubá c/ Mel (Pacote 6 unid.)",
     line: "Linha Fitness",
@@ -992,6 +1360,27 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
     notes: "Rende 70 a 80 sequilhos por receita de 500g de amido.",
   },
   {
+    id: "rec-casadinho",
+    name: "Casadinhos Goiabada / Doce de Leite (Saquinho 5 pares)",
+    line: "Biscoiteria Retrô",
+    yieldUnits: 6,
+    yieldLabel: "saquinhos c/ 5 pares",
+    ingredients: [
+      { ingredientId: "ing-farinha", qty: 300 },
+      { ingredientId: "ing-amido", qty: 100 },
+      { ingredientId: "ing-acucar", qty: 100 },
+      { ingredientId: "ing-margarina", qty: 180 },
+      { ingredientId: "ing-um-goiabada-predilecta", qty: 200 },
+      { ingredientId: "ing-saco-p3", qty: 6 },
+      { ingredientId: "ing-juta", qty: 1.5 },
+    ],
+    extraPackagingCost: 0,
+    indirectPercent: 12,
+    currentPrice: 7.0,
+    recommendedTier: "padrao",
+    notes: "Rende ~30 pares unidos (6 saquinhos de 5 pares).",
+  },
+  {
     id: "rec-bolo-fuba",
     name: "Bolo Caseiro Fubá c/ Coco e Doce de Leite (Inteiro)",
     line: "Bolos Caseiros",
@@ -1005,12 +1394,36 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
       { ingredientId: "ing-leite-vaca", qty: 250 },
       { ingredientId: "ing-margarina", qty: 100 },
       { ingredientId: "ing-fermento", qty: 15 },
+      { ingredientId: "ing-ecoplastic-e50", qty: 1 },
     ],
-    extraPackagingCost: 3.2,
+    extraPackagingCost: 0,
     indirectPercent: 12,
     currentPrice: 35.0,
     recommendedTier: "padrao",
-    notes: "Fatia ou pote individual sugerido: R$ 7,00 a R$ 8,50.",
+    notes: "Inclui boleira Ecoplastic E50 (R$ 3,49). Fatia/pote sugerido: R$ 7 a R$ 8,50.",
+  },
+  {
+    id: "rec-bolo-abacaxi",
+    name: "Bolo de Abacaxi c/ Coco ou Morango c/ Creme (Inteiro)",
+    line: "Bolos Caseiros",
+    yieldUnits: 1,
+    yieldLabel: "bolo inteiro (8–10 fatias)",
+    ingredients: [
+      { ingredientId: "ing-farinha", qty: 300 },
+      { ingredientId: "ing-acucar", qty: 250 },
+      { ingredientId: "ing-ovos", qty: 3 },
+      { ingredientId: "ing-leite-vaca", qty: 250 },
+      { ingredientId: "ing-margarina", qty: 100 },
+      { ingredientId: "ing-frutas-roca", qty: 400 },
+      { ingredientId: "ing-leite-cond", qty: 200 },
+      { ingredientId: "ing-fermento", qty: 15 },
+      { ingredientId: "ing-ecoplastic-e50", qty: 1 },
+    ],
+    extraPackagingCost: 0,
+    indirectPercent: 12,
+    currentPrice: 42.0,
+    recommendedTier: "padrao",
+    notes: "Com frutas frescas + recheio + boleira Ecoplastic E50. Fatia: R$ 8,50–10.",
   },
   {
     id: "rec-trifle-pote",
@@ -1024,12 +1437,57 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
       { ingredientId: "ing-frutas-roca", qty: 500 },
       { ingredientId: "ing-farinha", qty: 150 },
       { ingredientId: "ing-ovos", qty: 2 },
+      { ingredientId: "ing-marmita-220", qty: 6 },
+      { ingredientId: "ing-colher-desc", qty: 6 },
+      { ingredientId: "ing-guardanapo-loja", qty: 6 },
     ],
-    extraPackagingCost: 1.1,
+    extraPackagingCost: 0,
     indirectPercent: 12,
     currentPrice: 12.0,
     recommendedTier: "padrao",
-    notes: "Copo 500 ml sugerido: R$ 16,00 a R$ 18,00.",
+    notes: "Inclui marmita 220 ml (R$ 0,60) + colher (R$ 0,08) + guardanapo (R$ 0,10).",
+  },
+  {
+    id: "rec-pudim-curau",
+    name: "Pudim / Curau / Ambrosia / Manjar (Marmita 220 ml)",
+    line: "Sobremesas de Colher",
+    yieldUnits: 7,
+    yieldLabel: "marmitas 220 ml c/ talher",
+    ingredients: [
+      { ingredientId: "ing-leite-cond", qty: 395 },
+      { ingredientId: "ing-leite-vaca", qty: 600 },
+      { ingredientId: "ing-ovos", qty: 3 },
+      { ingredientId: "ing-acucar", qty: 150 },
+      { ingredientId: "ing-marmita-220", qty: 7 },
+      { ingredientId: "ing-colher-desc", qty: 7 },
+      { ingredientId: "ing-guardanapo-loja", qty: 7 },
+    ],
+    extraPackagingCost: 0,
+    indirectPercent: 12,
+    currentPrice: 10.0,
+    recommendedTier: "padrao",
+    notes: "Leite fresco da roça + marmita 220ml + colher + guardanapo.",
+  },
+  {
+    id: "rec-torta-limao",
+    name: "Torta de Limão / Tartelete de Morango (Individual)",
+    line: "Sobremesas de Colher",
+    yieldUnits: 9,
+    yieldLabel: "tarteletes individuais",
+    ingredients: [
+      { ingredientId: "ing-farinha", qty: 250 },
+      { ingredientId: "ing-margarina", qty: 125 },
+      { ingredientId: "ing-leite-cond", qty: 395 },
+      { ingredientId: "ing-creme-leite", qty: 200 },
+      { ingredientId: "ing-frutas-roca", qty: 300 },
+      { ingredientId: "ing-marmita-220", qty: 9 },
+      { ingredientId: "ing-colher-desc", qty: 9 },
+    ],
+    extraPackagingCost: 0,
+    indirectPercent: 12,
+    currentPrice: 11.0,
+    recommendedTier: "padrao",
+    notes: "Rende 8 a 10 tarteletes individuais.",
   },
   {
     id: "rec-salada-frutas",
@@ -1040,8 +1498,10 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
     ingredients: [
       { ingredientId: "ing-frutas-roca", qty: 1200 },
       { ingredientId: "ing-mel", qty: 40 },
+      { ingredientId: "ing-colher-desc", qty: 4 },
+      { ingredientId: "ing-guardanapo-loja", qty: 4 },
     ],
-    extraPackagingCost: 0.9,
+    extraPackagingCost: 0.75,
     indirectPercent: 10,
     currentPrice: 9.0,
     recommendedTier: "entrada",
@@ -1065,6 +1525,39 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
     notes: "1 kg de fruta rende ~2 a 3 potes de 240g após apurar.",
   },
   {
+    id: "rec-doce-abobora",
+    name: "Doce de Abóbora / Doce de Mamão (Pote 300g)",
+    line: "Geleias & Fazenda",
+    yieldUnits: 3,
+    yieldLabel: "potes de 300g",
+    ingredients: [
+      { ingredientId: "ing-frutas-roca", qty: 1000 },
+      { ingredientId: "ing-acucar", qty: 500 },
+      { ingredientId: "ing-pote-vidro", qty: 3 },
+    ],
+    extraPackagingCost: 0.3,
+    indirectPercent: 12,
+    currentPrice: 16.0,
+    recommendedTier: "padrao",
+    notes: "1 kg de fruta da roça rende ~3 potes de 300g.",
+  },
+  {
+    id: "rec-kit-trio-cookies",
+    name: "Kit Trio Mini Cookies (3 pacotinhos P3 + juta)",
+    line: "Kits & Cestas",
+    yieldUnits: 1,
+    yieldLabel: "kit trio",
+    ingredients: [
+      { ingredientId: "ing-saco-p3", qty: 3 },
+      { ingredientId: "ing-juta", qty: 1 },
+    ],
+    extraPackagingCost: 4.5,
+    indirectPercent: 12,
+    currentPrice: 15.0,
+    recommendedTier: "padrao",
+    notes: "3 pacotinhos sortidos de mini cookies + amarração rústica em juta.",
+  },
+  {
     id: "rec-cesta-natal",
     name: "Cesta Presente Neubas (Natal / Presentes)",
     line: "Kits & Cestas",
@@ -1083,9 +1576,26 @@ export const DEFAULT_NEUBAS_RECIPES: RecipeItem[] = [
     notes: "2 pac. mini cookies + 1 amanteigado + 1 geleia 240g + cestinha.",
   },
   {
+    id: "rec-club-neubas",
+    name: "Club Neubas (Box Mensal por Assinatura)",
+    line: "Ateliê Crochê & Club",
+    yieldUnits: 1,
+    yieldLabel: "box mensal",
+    ingredients: [
+      { ingredientId: "ing-pote-vidro", qty: 1 },
+      { ingredientId: "ing-saco-p3", qty: 2 },
+      { ingredientId: "ing-juta", qty: 1 },
+    ],
+    extraPackagingCost: 16.0,
+    indirectPercent: 10,
+    currentPrice: 64.9,
+    recommendedTier: "premium",
+    notes: "2 pacotes biscoitos/cookies + 1 geleia 240g + 1 mimo crochê + cartão à mão.",
+  },
+  {
     id: "rec-croche-atelier",
     name: "Peça Ateliê Crochê (Cálculo por Hora + Fio)",
-    line: "Ateliê Crochê",
+    line: "Ateliê Crochê & Club",
     yieldUnits: 1,
     yieldLabel: "peça artesanal",
     ingredients: [],
@@ -1117,7 +1627,7 @@ export const DEFAULT_FINANCE_STATE: FinanceState = {
       id: "tx-compra-corantes",
       date: "2026-12-16",
       type: "compra",
-      description: "Corante líquido verde e vermelho (Loja 1)",
+      description: "Corante líquido 10ml verde e vermelho (Loja 1)",
       amount: 7.98,
       category: "Insumos",
     },
@@ -1125,8 +1635,24 @@ export const DEFAULT_FINANCE_STATE: FinanceState = {
       id: "tx-compra-gotas",
       date: "2026-12-18",
       type: "compra",
-      description: "Gotas Confeiteiro Ki-Kakau 1,01kg (Atacadão)",
+      description: "Gotas Confeiteiro Ki-Kakau 1,01kg (promo)",
       amount: 29.9,
+      category: "Insumos",
+    },
+    {
+      id: "tx-compra-qualy-1kg",
+      date: "2026-12-21",
+      type: "compra",
+      description: "Margarina Qualy Tradicional c/ sal 1kg (80% gordura)",
+      amount: 22.99,
+      category: "Insumos",
+    },
+    {
+      id: "tx-compra-mascavo-1kg",
+      date: "2026-12-21",
+      type: "compra",
+      description: "Açúcar mascavo União 1kg",
+      amount: 8.99,
       category: "Insumos",
     },
   ],
@@ -1135,19 +1661,28 @@ export const DEFAULT_FINANCE_STATE: FinanceState = {
   tripTargetSales: 300,
   initialToolsInvestment: 60,
   tripPlanner: DEFAULT_TRIP_PLANNER,
-  importedFlyerIds: [UM_SUPERATACADO_FLYER_ID],
+  importedFlyerIds: [UM_SUPERATACADO_FLYER_ID, NEUBAS_BASE_2026_12_21_ID],
 };
 
 /**
- * Ensures any saved FinanceState receives the latest default Um Superatacado flyer offers
- * (once per flyer ID) and default tripPlanner without overwriting user edits.
+ * Ensures any saved FinanceState receives the latest default Um Superatacado flyer offers,
+ * the 21/12/2026 purchases/quotes/recipes update (once per ID), and default tripPlanner
+ * without overwriting user edits.
  */
 export function ensureFinanceStateUpToDate(raw: FinanceState): {
   state: FinanceState;
   changed: boolean;
 } {
   let changed = false;
-  let ingredients = Array.isArray(raw.ingredients) ? raw.ingredients : DEFAULT_NEUBAS_INGREDIENTS;
+  let ingredients = Array.isArray(raw.ingredients)
+    ? [...raw.ingredients]
+    : [...DEFAULT_NEUBAS_INGREDIENTS];
+  let recipes = Array.isArray(raw.recipes)
+    ? [...raw.recipes]
+    : [...DEFAULT_NEUBAS_RECIPES];
+  let transactions = Array.isArray(raw.transactions)
+    ? [...raw.transactions]
+    : [...DEFAULT_FINANCE_STATE.transactions];
   const importedFlyerIds = Array.isArray(raw.importedFlyerIds)
     ? [...raw.importedFlyerIds]
     : [];
@@ -1162,8 +1697,69 @@ export function ensureFinanceStateUpToDate(raw: FinanceState): {
     changed = true;
   }
 
+  if (!importedFlyerIds.includes(NEUBAS_BASE_2026_12_21_ID)) {
+    // 1) Update Margarina default if it still had the old R$ 13,50 placeholder
+    ingredients = ingredients.map((ing) => {
+      if (ing.id === "ing-margarina" && ing.packagePrice === 13.5) {
+        return {
+          ...ing,
+          name: "Margarina Qualy Tradicional c/ sal (1 kg, 80% gordura)",
+          category: "Laticínios & Gorduras",
+          packagePrice: 22.99,
+          stockQty: Math.max(1000, ing.stockQty),
+          status: "comprado",
+          supplier: "Compra confirmada 21/12/2026",
+          notes: "Comprada em 21/12/2026 (R$ 2,30 / 100g · 80% lipídios).",
+        };
+      }
+      if (
+        (ing.id === "ing-manteiga" || ing.id === "ing-leite-cond") &&
+        ing.category === "Fazenda & Base"
+      ) {
+        return { ...ing, category: "Laticínios & Gorduras" };
+      }
+      return ing;
+    });
+
+    // 2) Add any newly introduced 21/12/2026 ingredients without touching existing items
+    const existingIngIds = new Set(ingredients.map((i) => i.id));
+    const missingIngredients = DEFAULT_NEUBAS_INGREDIENTS.filter(
+      (item) => !existingIngIds.has(item.id)
+    );
+    if (missingIngredients.length > 0) {
+      ingredients = [...ingredients, ...missingIngredients];
+    }
+
+    // 3) Add newly introduced recipes without overwriting existing ones
+    const existingRecIds = new Set(recipes.map((r) => r.id));
+    const missingRecipes = DEFAULT_NEUBAS_RECIPES.filter(
+      (rec) => !existingRecIds.has(rec.id)
+    );
+    if (missingRecipes.length > 0) {
+      recipes = [...recipes, ...missingRecipes];
+    }
+
+    // 4) Add the 2 new confirmed 21/12/2026 purchase transactions if not present
+    const existingTxIds = new Set(transactions.map((t) => t.id));
+    const newConfirmedTxs = DEFAULT_FINANCE_STATE.transactions.filter(
+      (t) =>
+        (t.id === "tx-compra-qualy-1kg" || t.id === "tx-compra-mascavo-1kg") &&
+        !existingTxIds.has(t.id)
+    );
+    if (newConfirmedTxs.length > 0) {
+      transactions = [...newConfirmedTxs, ...transactions];
+    }
+
+    importedFlyerIds.push(NEUBAS_BASE_2026_12_21_ID);
+    changed = true;
+  }
+
   let tripPlanner = raw.tripPlanner;
-  if (!tripPlanner || !Array.isArray(tripPlanner.destinations) || tripPlanner.destinations.length === 0) {
+  if (
+    !tripPlanner ||
+    !Array.isArray(tripPlanner.destinations) ||
+    tripPlanner.destinations.length === 0
+  ) {
     tripPlanner = DEFAULT_TRIP_PLANNER;
     changed = true;
   }
@@ -1173,6 +1769,8 @@ export function ensureFinanceStateUpToDate(raw: FinanceState): {
       ...DEFAULT_FINANCE_STATE,
       ...raw,
       ingredients,
+      recipes,
+      transactions,
       importedFlyerIds,
       tripPlanner,
     },

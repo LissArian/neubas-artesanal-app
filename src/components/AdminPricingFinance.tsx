@@ -2,17 +2,23 @@ import {
   AlertTriangle,
   BarChart3,
   Calculator,
+  Check,
   CheckCircle2,
   ChefHat,
   Eye,
   Package,
+  Pencil,
   Plus,
   RefreshCw,
+  Save,
+  Search,
   ShoppingCart,
+  Target,
   Trash2,
   TrendingUp,
   Truck,
   Wallet,
+  X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { formatBRL } from "../config/neubasConfig";
@@ -39,6 +45,13 @@ import type {
 } from "../types/finance";
 
 const LOCAL_FINANCE_KEY = "neubas_admin_finance_backup_v1";
+
+const INGREDIENT_CATEGORIES: IngredientCategory[] = [
+  "Fazenda & Base",
+  "Laticínios & Gorduras",
+  "Confeitaria & Atacadão",
+  "Embalagens & Festa",
+];
 
 function loadLocalFinanceFallback(): FinanceState {
   try {
@@ -68,12 +81,49 @@ function todayYmd(): string {
   });
 }
 
-function formatUnitRate(item: IngredientItem): string {
-  const unitCost = getIngredientUnitCost(item);
+function formatUnitRate(item: Pick<IngredientItem, "packageSize" | "packagePrice" | "unit">): string {
+  const unitCost =
+    item.packageSize > 0 ? item.packagePrice / item.packageSize : 0;
   if (item.unit === "g") return `${formatBRL(unitCost * 100)} / 100g`;
   if (item.unit === "ml") return `${formatBRL(unitCost * 100)} / 100ml`;
   if (item.unit === "m") return `${formatBRL(unitCost)} / m`;
   return `${formatBRL(unitCost)} / unid.`;
+}
+
+function parseNum(value: string, fallback = 0): number {
+  const parsed = Number(String(value ?? "").replace(",", "."));
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+interface IngredientDraft {
+  id: string;
+  name: string;
+  category: IngredientCategory;
+  packageSize: string;
+  unit: IngredientUnit;
+  packagePrice: string;
+  regularPrice: string;
+  stockQty: string;
+  minStockQty: string;
+  status: IngredientStockStatus;
+  supplier: string;
+  notes: string;
+}
+
+interface RecipeDraft {
+  id: string;
+  name: string;
+  line: string;
+  yieldUnits: string;
+  yieldLabel: string;
+  extraPackagingCost: string;
+  indirectPercent: string;
+  currentPrice: string;
+  notes: string;
+  isCraftHourly: boolean;
+  laborHours: string;
+  hourlyRate: string;
+  ingredients: { ingredientId: string; qty: string }[];
 }
 
 export function AdminPricingFinance() {
@@ -93,10 +143,22 @@ export function AdminPricingFinance() {
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Stock filters & new ingredient form
+  // Recipe search & editing
+  const [recipeSearch, setRecipeSearch] = useState("");
+  const [editingRecipeId, setEditingRecipeId] = useState<string | null>(null);
+  const [recipeDraft, setRecipeDraft] = useState<RecipeDraft | null>(null);
+
+  // Stock filters, search, new ingredient form & inline editing
+  const [stockSearch, setStockSearch] = useState("");
   const [stockFilter, setStockFilter] = useState<
-    "todos" | "um_superatacado" | IngredientCategory | "baixo"
+    "todos" | "comprados" | "um_superatacado" | IngredientCategory | "baixo"
   >("todos");
+  const [editingIngId, setEditingIngId] = useState<string | null>(null);
+  const [ingDraft, setIngDraft] = useState<IngredientDraft | null>(null);
+  const [confirmDeleteIngId, setConfirmDeleteIngId] = useState<string | null>(
+    null
+  );
+
   const [showNewIng, setShowNewIng] = useState(false);
   const [newIng, setNewIng] = useState<{
     name: string;
@@ -108,6 +170,7 @@ export function AdminPricingFinance() {
     minStockQty: string;
     status: IngredientStockStatus;
     supplier: string;
+    notes: string;
   }>({
     name: "",
     category: "Confeitaria & Atacadão",
@@ -118,6 +181,7 @@ export function AdminPricingFinance() {
     minStockQty: "250",
     status: "comprado",
     supplier: "",
+    notes: "",
   });
 
   // New recipe form
@@ -201,11 +265,24 @@ export function AdminPricingFinance() {
     [state.ingredients]
   );
 
+  const sortedIngredientsForSelect = useMemo(
+    () =>
+      [...state.ingredients].sort((a, b) =>
+        a.name.localeCompare(b.name, "pt-BR")
+      ),
+    [state.ingredients]
+  );
+
   const lowStockCount = useMemo(
     () =>
       state.ingredients.filter(
         (i) => i.status !== "cotacao" && i.stockQty <= i.minStockQty
       ).length,
+    [state.ingredients]
+  );
+
+  const purchasedCount = useMemo(
+    () => state.ingredients.filter((i) => i.status === "comprado").length,
     [state.ingredients]
   );
 
@@ -218,17 +295,52 @@ export function AdminPricingFinance() {
   );
 
   const filteredIngredients = useMemo(() => {
+    const q = stockSearch.trim().toLowerCase();
     return state.ingredients.filter((i) => {
-      if (stockFilter === "todos") return true;
-      if (stockFilter === "um_superatacado") {
-        return (i.supplier || "").toLowerCase().includes("um superatacado");
+      if (stockFilter === "comprados" && i.status !== "comprado") return false;
+      if (
+        stockFilter === "um_superatacado" &&
+        !(i.supplier || "").toLowerCase().includes("um superatacado")
+      ) {
+        return false;
       }
-      if (stockFilter === "baixo") {
-        return i.stockQty <= i.minStockQty;
+      if (stockFilter === "baixo" && i.stockQty > i.minStockQty) return false;
+      if (
+        stockFilter !== "todos" &&
+        stockFilter !== "comprados" &&
+        stockFilter !== "um_superatacado" &&
+        stockFilter !== "baixo" &&
+        i.category !== stockFilter
+      ) {
+        return false;
       }
-      return i.category === stockFilter;
+      if (!q) return true;
+      return (
+        i.name.toLowerCase().includes(q) ||
+        (i.supplier || "").toLowerCase().includes(q) ||
+        (i.notes || "").toLowerCase().includes(q) ||
+        i.category.toLowerCase().includes(q)
+      );
     });
-  }, [state.ingredients, stockFilter]);
+  }, [state.ingredients, stockFilter, stockSearch]);
+
+  const filteredRecipes = useMemo(() => {
+    const q = recipeSearch.trim().toLowerCase();
+    if (!q) return state.recipes;
+    return state.recipes.filter((r) => {
+      if (
+        r.name.toLowerCase().includes(q) ||
+        r.line.toLowerCase().includes(q) ||
+        (r.notes || "").toLowerCase().includes(q)
+      ) {
+        return true;
+      }
+      return r.ingredients.some((u) => {
+        const ing = ingredientMap.get(u.ingredientId);
+        return ing ? ing.name.toLowerCase().includes(q) : false;
+      });
+    });
+  }, [state.recipes, recipeSearch, ingredientMap]);
 
   const financeSummary = useMemo(() => {
     let manualSales = 0;
@@ -256,6 +368,17 @@ export function AdminPricingFinance() {
       Math.max(0, Math.round((Math.max(0, netBalance) / toolsTarget) * 100))
     );
 
+    const sprintBudgetCap = 500;
+    const sprintRevenueGoal = 2000;
+    const sprintBudgetPct = Math.min(
+      100,
+      Math.round((totalPurchases / sprintBudgetCap) * 100)
+    );
+    const sprintRevenuePct = Math.min(
+      100,
+      Math.round((totalRevenue / sprintRevenueGoal) * 100)
+    );
+
     return {
       manualSales,
       totalRevenue,
@@ -265,10 +388,15 @@ export function AdminPricingFinance() {
       totalExpenses,
       netBalance,
       toolsPaidPct,
+      sprintBudgetCap,
+      sprintRevenueGoal,
+      sprintBudgetRemaining: Math.max(0, sprintBudgetCap - totalPurchases),
+      sprintBudgetPct,
+      sprintRevenuePct,
     };
   }, [state.transactions, state.initialToolsInvestment, ordersRev.totalRevenue]);
 
-  // --- ACTIONS ---
+  // --- INGREDIENT ACTIONS ---
   const handleRegisterPurchasePackage = async (ing: IngredientItem) => {
     const updatedIngredients = state.ingredients.map((item) =>
       item.id === ing.id
@@ -319,13 +447,86 @@ export function AdminPricingFinance() {
     }));
   };
 
+  const startEditIngredient = (ing: IngredientItem) => {
+    setEditingIngId(ing.id);
+    setConfirmDeleteIngId(null);
+    setIngDraft({
+      id: ing.id,
+      name: ing.name,
+      category: ing.category,
+      packageSize: String(ing.packageSize),
+      unit: ing.unit,
+      packagePrice: String(ing.packagePrice),
+      regularPrice:
+        ing.regularPrice !== undefined ? String(ing.regularPrice) : "",
+      stockQty: String(ing.stockQty),
+      minStockQty: String(ing.minStockQty),
+      status: ing.status,
+      supplier: ing.supplier ?? "",
+      notes: ing.notes ?? "",
+    });
+  };
+
+  const handleSaveIngredientDraft = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ingDraft || !ingDraft.name.trim()) return;
+    const pkgSize = Math.max(0.01, parseNum(ingDraft.packageSize, 1));
+    const pkgPrice = Math.max(0, parseNum(ingDraft.packagePrice, 0));
+    const regPriceRaw = ingDraft.regularPrice.trim();
+    const regPrice = regPriceRaw ? Math.max(0, parseNum(regPriceRaw, 0)) : undefined;
+    const stock = Math.max(0, parseNum(ingDraft.stockQty, 0));
+    const minStock = Math.max(0, parseNum(ingDraft.minStockQty, 0));
+
+    const updatedIngredients = state.ingredients.map((item) =>
+      item.id === ingDraft.id
+        ? {
+            ...item,
+            name: ingDraft.name.trim(),
+            category: ingDraft.category,
+            packageSize: pkgSize,
+            unit: ingDraft.unit,
+            packagePrice: Number(pkgPrice.toFixed(2)),
+            regularPrice:
+              regPrice && regPrice > 0 ? Number(regPrice.toFixed(2)) : undefined,
+            stockQty: Number(stock.toFixed(2)),
+            minStockQty: Number(minStock.toFixed(2)),
+            status: ingDraft.status,
+            supplier: ingDraft.supplier.trim() || undefined,
+            notes: ingDraft.notes.trim() || undefined,
+          }
+        : item
+    );
+
+    await persist(
+      { ...state, ingredients: updatedIngredients },
+      `Insumo "${ingDraft.name.trim()}" atualizado!`
+    );
+    setEditingIngId(null);
+    setIngDraft(null);
+  };
+
+  const handleDeleteIngredient = async (id: string, name: string) => {
+    const nextIngredients = state.ingredients.filter((i) => i.id !== id);
+    const nextRecipes = state.recipes.map((r) => ({
+      ...r,
+      ingredients: r.ingredients.filter((u) => u.ingredientId !== id),
+    }));
+    await persist(
+      { ...state, ingredients: nextIngredients, recipes: nextRecipes },
+      `Insumo "${name}" removido.`
+    );
+    setEditingIngId(null);
+    setIngDraft(null);
+    setConfirmDeleteIngId(null);
+  };
+
   const handleCreateIngredient = async (e: React.FormEvent) => {
     e.preventDefault();
-    const pkgSize = Number(newIng.packageSize.replace(",", "."));
-    const pkgPrice = Number(newIng.packagePrice.replace(",", "."));
-    const stock = Number(newIng.stockQty.replace(",", "."));
-    const minStock = Number(newIng.minStockQty.replace(",", "."));
-    if (!newIng.name.trim() || !Number.isFinite(pkgSize) || pkgSize <= 0) return;
+    const pkgSize = parseNum(newIng.packageSize, 0);
+    const pkgPrice = parseNum(newIng.packagePrice, 0);
+    const stock = parseNum(newIng.stockQty, 0);
+    const minStock = parseNum(newIng.minStockQty, 0);
+    if (!newIng.name.trim() || pkgSize <= 0) return;
 
     const created: IngredientItem = {
       id: `ing-${Date.now().toString(36)}`,
@@ -333,11 +534,12 @@ export function AdminPricingFinance() {
       category: newIng.category,
       packageSize: pkgSize,
       unit: newIng.unit,
-      packagePrice: Number.isFinite(pkgPrice) ? pkgPrice : 0,
-      stockQty: Number.isFinite(stock) ? Math.max(0, stock) : 0,
-      minStockQty: Number.isFinite(minStock) ? Math.max(0, minStock) : 0,
+      packagePrice: Math.max(0, Number(pkgPrice.toFixed(2))),
+      stockQty: Math.max(0, Number(stock.toFixed(2))),
+      minStockQty: Math.max(0, Number(minStock.toFixed(2))),
       status: newIng.status,
       supplier: newIng.supplier.trim() || undefined,
+      notes: newIng.notes.trim() || undefined,
     };
 
     const nextTransactions =
@@ -367,10 +569,12 @@ export function AdminPricingFinance() {
       ...newIng,
       name: "",
       supplier: "",
+      notes: "",
     });
     setShowNewIng(false);
   };
 
+  // --- RECIPE ACTIONS ---
   const handleProduceBatch = async (recipe: RecipeItem) => {
     if (recipe.ingredients.length === 0) return;
     const usageMap = new Map(
@@ -401,6 +605,74 @@ export function AdminPricingFinance() {
     );
   };
 
+  const startEditRecipe = (recipe: RecipeItem) => {
+    setEditingRecipeId(recipe.id);
+    setRecipeDraft({
+      id: recipe.id,
+      name: recipe.name,
+      line: recipe.line,
+      yieldUnits: String(recipe.yieldUnits),
+      yieldLabel: recipe.yieldLabel,
+      extraPackagingCost: String(recipe.extraPackagingCost),
+      indirectPercent: String(recipe.indirectPercent),
+      currentPrice: String(recipe.currentPrice),
+      notes: recipe.notes ?? "",
+      isCraftHourly: Boolean(recipe.isCraftHourly),
+      laborHours: String(recipe.laborHours ?? 2),
+      hourlyRate: String(recipe.hourlyRate ?? 20),
+      ingredients: recipe.ingredients.map((u) => ({
+        ingredientId: u.ingredientId,
+        qty: String(u.qty),
+      })),
+    });
+  };
+
+  const buildRecipeFromDraft = (
+    draft: RecipeDraft,
+    base?: RecipeItem
+  ): RecipeItem => ({
+    id: draft.id,
+    name: draft.name.trim() || base?.name || "Receita",
+    line: draft.line.trim() || "Confeitaria",
+    yieldUnits: Math.max(0.1, parseNum(draft.yieldUnits, 1)),
+    yieldLabel: draft.yieldLabel.trim() || "unidades",
+    ingredients: draft.ingredients
+      .map((row) => ({
+        ingredientId: row.ingredientId,
+        qty: Math.max(0, parseNum(row.qty, 0)),
+      }))
+      .filter((row) => row.ingredientId && row.qty > 0),
+    extraPackagingCost: Math.max(0, parseNum(draft.extraPackagingCost, 0)),
+    indirectPercent: Math.max(0, parseNum(draft.indirectPercent, 12)),
+    isCraftHourly: draft.isCraftHourly,
+    laborHours: draft.isCraftHourly
+      ? Math.max(0, parseNum(draft.laborHours, 0))
+      : undefined,
+    hourlyRate: draft.isCraftHourly
+      ? Math.max(0, parseNum(draft.hourlyRate, 20))
+      : undefined,
+    currentPrice: Math.max(
+      0,
+      Number(parseNum(draft.currentPrice, 0).toFixed(2))
+    ),
+    recommendedTier: base?.recommendedTier ?? "padrao",
+    notes: draft.notes.trim() || undefined,
+  });
+
+  const handleSaveRecipeDraft = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!recipeDraft || !recipeDraft.name.trim()) return;
+    const nextRecipes = state.recipes.map((r) =>
+      r.id === recipeDraft.id ? buildRecipeFromDraft(recipeDraft, r) : r
+    );
+    await persist(
+      { ...state, recipes: nextRecipes },
+      `Receita "${recipeDraft.name.trim()}" atualizada!`
+    );
+    setEditingRecipeId(null);
+    setRecipeDraft(null);
+  };
+
   const handleCreateRecipe = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newRec.name.trim()) return;
@@ -408,33 +680,24 @@ export function AdminPricingFinance() {
       id: `rec-${Date.now().toString(36)}`,
       name: newRec.name.trim(),
       line: newRec.line.trim() || "Confeitaria",
-      yieldUnits: Math.max(0.5, Number(newRec.yieldUnits.replace(",", ".")) || 1),
+      yieldUnits: Math.max(0.5, parseNum(newRec.yieldUnits, 1)),
       yieldLabel: newRec.yieldLabel.trim() || "unidades",
       ingredients: newRecIngs
         .map((row) => ({
           ingredientId: row.ingredientId,
-          qty: Number(row.qty.replace(",", ".")) || 0,
+          qty: parseNum(row.qty, 0),
         }))
         .filter((row) => row.ingredientId && row.qty > 0),
-      extraPackagingCost: Math.max(
-        0,
-        Number(newRec.extraPackagingCost.replace(",", ".")) || 0
-      ),
-      indirectPercent: Math.max(
-        0,
-        Number(newRec.indirectPercent.replace(",", ".")) || 12
-      ),
+      extraPackagingCost: Math.max(0, parseNum(newRec.extraPackagingCost, 0)),
+      indirectPercent: Math.max(0, parseNum(newRec.indirectPercent, 12)),
       isCraftHourly: newRec.isCraftHourly,
       laborHours: newRec.isCraftHourly
-        ? Math.max(0, Number(newRec.laborHours.replace(",", ".")) || 0)
+        ? Math.max(0, parseNum(newRec.laborHours, 0))
         : undefined,
       hourlyRate: newRec.isCraftHourly
-        ? Math.max(0, Number(newRec.hourlyRate.replace(",", ".")) || 20)
+        ? Math.max(0, parseNum(newRec.hourlyRate, 20))
         : undefined,
-      currentPrice: Math.max(
-        0,
-        Number(newRec.currentPrice.replace(",", ".")) || 10
-      ),
+      currentPrice: Math.max(0, parseNum(newRec.currentPrice, 10)),
       recommendedTier: "padrao",
       notes: newRec.notes.trim() || undefined,
     };
@@ -461,8 +724,8 @@ export function AdminPricingFinance() {
 
   const handleAddTransaction = async (e: React.FormEvent) => {
     e.preventDefault();
-    const amt = Number(txAmount.replace(",", "."));
-    if (!txDesc.trim() || !Number.isFinite(amt) || amt <= 0) return;
+    const amt = parseNum(txAmount, 0);
+    if (!txDesc.trim() || amt <= 0) return;
 
     const tx = {
       id: `tx-${Date.now().toString(36)}`,
@@ -500,7 +763,7 @@ export function AdminPricingFinance() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-xs font-bold text-[#1E5631]">
-            Base real Neubas · Montanha-ES ↔ Pinheiros-ES
+            Base atualizada 21/12/2026 · Montanha-ES ↔ Pinheiros-ES
           </p>
           <h3 className="font-display font-extrabold text-xl text-[#432724]">
             Precificação, Estoque &amp; Financeiro
@@ -558,7 +821,7 @@ export function AdminPricingFinance() {
         >
           <Package className="w-4 h-4 shrink-0" />
           <span className="truncate">
-            Estoque{lowStockCount > 0 ? ` · ${lowStockCount} baixo` : ""}
+            Insumos &amp; Estoque ({state.ingredients.length})
           </span>
         </button>
 
@@ -574,7 +837,7 @@ export function AdminPricingFinance() {
           }`}
         >
           <Wallet className="w-4 h-4 shrink-0" />
-          <span className="truncate">Financeiro &amp; Visitas</span>
+          <span className="truncate">Financeiro &amp; Sprint</span>
         </button>
       </div>
 
@@ -584,10 +847,10 @@ export function AdminPricingFinance() {
           <div className="rounded-2xl border border-[#E7DCD6] bg-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="text-xs text-[#432724]/85 space-y-1">
               <p className="font-display font-extrabold text-sm text-[#432724]">
-                Fórmula Neubas + Trava de Margem + Capacidade do Estoque
+                Fórmula Neubas + Edição Completa de Receitas e Ingredientes
               </p>
               <p>
-                Cada receita calcula automaticamente o <strong>CTU</strong> (ingredientes ÷ rendimento + embalagem + 12% gás/energia), as <strong>3 faixas de preço</strong> e quantas fornadas ainda dá para produzir com seu estoque atual.
+                Clique em <strong>Editar receita</strong> em qualquer cartão para trocar ingredientes, ajustar gramagens, rendimento ou embalagem — o <strong>CTU</strong> e as <strong>3 faixas de preço</strong> recalculam na hora.
               </p>
             </div>
             <button
@@ -598,6 +861,18 @@ export function AdminPricingFinance() {
               <Plus className="w-4 h-4" />
               <span>{showNewRecipe ? "Fechar" : "Nova receita"}</span>
             </button>
+          </div>
+
+          {/* Recipe Search Bar */}
+          <div className="relative">
+            <Search className="w-4 h-4 text-[#432724]/45 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={recipeSearch}
+              onChange={(e) => setRecipeSearch(e.target.value)}
+              placeholder="Buscar receita, linha ou ingrediente (ex.: cookie, bolo, mascavo, marmita)..."
+              className="w-full min-h-[42px] rounded-xl border border-[#D8C9C1] bg-white pl-10 pr-3 text-sm text-[#432724]"
+            />
           </div>
 
           {showNewRecipe && (
@@ -677,7 +952,9 @@ export function AdminPricingFinance() {
                   }
                   className="w-4 h-4 accent-[#B81D38]"
                 />
-                <span>Peça artesanal por hora (ex.: Crochê — soma horas × valor/hora)</span>
+                <span>
+                  Peça artesanal por hora (ex.: Crochê — soma horas × valor/hora)
+                </span>
               </label>
 
               {newRec.isCraftHourly && (
@@ -722,9 +999,9 @@ export function AdminPricingFinance() {
                       }
                       className="flex-1 min-h-[40px] rounded-xl border border-[#D8C9C1] bg-white px-2.5 text-xs"
                     >
-                      {state.ingredients.map((ing) => (
+                      {sortedIngredientsForSelect.map((ing) => (
                         <option key={ing.id} value={ing.id}>
-                          {ing.name} ({ing.unit})
+                          {ing.name} ({ing.unit} · {formatBRL(ing.packagePrice)})
                         </option>
                       ))}
                     </select>
@@ -760,7 +1037,7 @@ export function AdminPricingFinance() {
                     setNewRecIngs((prev) => [
                       ...prev,
                       {
-                        ingredientId: state.ingredients[0]?.id ?? "",
+                        ingredientId: sortedIngredientsForSelect[0]?.id ?? "",
                         qty: "100",
                       },
                     ])
@@ -790,8 +1067,16 @@ export function AdminPricingFinance() {
           )}
 
           <div className="grid grid-cols-1 gap-3.5">
-            {state.recipes.map((recipe) => {
-              const calc = calculateRecipeMetrics(recipe, ingredientMap);
+            {filteredRecipes.map((recipe) => {
+              const isEditingThis =
+                editingRecipeId === recipe.id && recipeDraft !== null;
+              const liveRecipeForCalc = isEditingThis
+                ? buildRecipeFromDraft(recipeDraft, recipe)
+                : recipe;
+              const calc = calculateRecipeMetrics(
+                liveRecipeForCalc,
+                ingredientMap
+              );
               const statusColors =
                 calc.safetyStatus === "verde"
                   ? "text-[#1E5631] bg-[#F2F8F4] border-[#1E5631]/25"
@@ -802,42 +1087,80 @@ export function AdminPricingFinance() {
               return (
                 <article
                   key={recipe.id}
-                  className="rounded-2xl border border-[#E7DCD6] bg-white p-4 shadow-neubas-sm space-y-3"
+                  className={`rounded-2xl border bg-white p-4 shadow-neubas-sm space-y-3 ${
+                    isEditingThis
+                      ? "border-2 border-[#B81D38]"
+                      : "border-[#E7DCD6]"
+                  }`}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="text-[11px] font-bold text-[#5A2A45]">
-                        {recipe.line} · Rende {recipe.yieldUnits} {recipe.yieldLabel}
+                        {recipe.line} · Rende {recipe.yieldUnits}{" "}
+                        {recipe.yieldLabel}
                       </p>
                       <h4 className="font-display font-extrabold text-base sm:text-lg text-[#432724]">
                         {recipe.name}
                       </h4>
+                      {recipe.notes && !isEditingThis && (
+                        <p className="text-[11px] text-[#432724]/70 mt-0.5">
+                          {recipe.notes}
+                        </p>
+                      )}
                     </div>
 
-                    <div className="flex items-center gap-2">
-                      <div className="text-right">
-                        <span className="block text-[10px] font-bold text-[#432724]/65">
-                          Preço atual (editável)
-                        </span>
-                        <input
-                          type="number"
-                          step="0.10"
-                          min="0"
-                          defaultValue={recipe.currentPrice}
-                          onBlur={(e) => {
-                            const val = Number(e.target.value.replace(",", "."));
-                            if (
-                              Number.isFinite(val) &&
-                              val >= 0 &&
-                              val !== recipe.currentPrice
-                            ) {
-                              void handleUpdateRecipePrice(recipe.id, val);
-                            }
-                          }}
-                          aria-label={`Preço de ${recipe.name}`}
-                          className="w-24 min-h-[36px] rounded-lg border border-[#D8C9C1] bg-[#FAF7F5] px-2 text-right font-display font-extrabold text-sm text-[#B81D38] tabular-nums"
-                        />
-                      </div>
+                    <div className="flex items-end gap-2">
+                      {!isEditingThis && (
+                        <div className="text-right">
+                          <span className="block text-[10px] font-bold text-[#432724]/65">
+                            Preço atual (editável)
+                          </span>
+                          <input
+                            type="number"
+                            step="0.10"
+                            min="0"
+                            key={`${recipe.id}-${recipe.currentPrice}`}
+                            defaultValue={recipe.currentPrice}
+                            onBlur={(e) => {
+                              const val = parseNum(e.target.value, -1);
+                              if (val >= 0 && val !== recipe.currentPrice) {
+                                void handleUpdateRecipePrice(recipe.id, val);
+                              }
+                            }}
+                            aria-label={`Preço de ${recipe.name}`}
+                            className="w-24 min-h-[36px] rounded-lg border border-[#D8C9C1] bg-[#FAF7F5] px-2 text-right font-display font-extrabold text-sm text-[#B81D38] tabular-nums"
+                          />
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isEditingThis) {
+                            setEditingRecipeId(null);
+                            setRecipeDraft(null);
+                          } else {
+                            startEditRecipe(recipe);
+                          }
+                        }}
+                        className={`min-h-[36px] px-3 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap active-press ${
+                          isEditingThis
+                            ? "border-[#432724] bg-[#432724] text-white"
+                            : "border-[#D8C9C1] bg-[#FAF7F5] text-[#432724] hover:border-[#B81D38]"
+                        }`}
+                      >
+                        {isEditingThis ? (
+                          <>
+                            <X className="w-3.5 h-3.5" />
+                            <span>Fechar</span>
+                          </>
+                        ) : (
+                          <>
+                            <Pencil className="w-3.5 h-3.5" />
+                            <span>Editar receita</span>
+                          </>
+                        )}
+                      </button>
 
                       <button
                         type="button"
@@ -860,11 +1183,366 @@ export function AdminPricingFinance() {
                     </div>
                   </div>
 
+                  {/* Full Inline Recipe Editor */}
+                  {isEditingThis && recipeDraft && (
+                    <form
+                      onSubmit={handleSaveRecipeDraft}
+                      className="rounded-xl border border-[#E7DCD6] bg-[#FAF7F5] p-3.5 space-y-3"
+                    >
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                        <label className="sm:col-span-2 space-y-1">
+                          <span className="font-bold text-[#432724]">
+                            Nome da receita
+                          </span>
+                          <input
+                            type="text"
+                            required
+                            value={recipeDraft.name}
+                            onChange={(e) =>
+                              setRecipeDraft({
+                                ...recipeDraft,
+                                name: e.target.value,
+                              })
+                            }
+                            className="w-full min-h-[38px] rounded-lg border border-[#D8C9C1] bg-white px-2.5 text-sm font-bold text-[#432724]"
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <span className="font-bold text-[#432724]">Linha</span>
+                          <input
+                            type="text"
+                            value={recipeDraft.line}
+                            onChange={(e) =>
+                              setRecipeDraft({
+                                ...recipeDraft,
+                                line: e.target.value,
+                              })
+                            }
+                            className="w-full min-h-[38px] rounded-lg border border-[#D8C9C1] bg-white px-2.5 text-sm"
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <span className="font-bold text-[#432724]">
+                            Rendimento (qtd.)
+                          </span>
+                          <input
+                            type="number"
+                            step="0.5"
+                            min="0.1"
+                            value={recipeDraft.yieldUnits}
+                            onChange={(e) =>
+                              setRecipeDraft({
+                                ...recipeDraft,
+                                yieldUnits: e.target.value,
+                              })
+                            }
+                            className="w-full min-h-[38px] rounded-lg border border-[#D8C9C1] bg-white px-2.5 text-sm tabular-nums"
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <span className="font-bold text-[#432724]">
+                            Descrição do rendimento
+                          </span>
+                          <input
+                            type="text"
+                            value={recipeDraft.yieldLabel}
+                            onChange={(e) =>
+                              setRecipeDraft({
+                                ...recipeDraft,
+                                yieldLabel: e.target.value,
+                              })
+                            }
+                            className="w-full min-h-[38px] rounded-lg border border-[#D8C9C1] bg-white px-2.5 text-sm"
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <span className="font-bold text-[#432724]">
+                            Preço de venda (R$)
+                          </span>
+                          <input
+                            type="number"
+                            step="0.10"
+                            min="0"
+                            value={recipeDraft.currentPrice}
+                            onChange={(e) =>
+                              setRecipeDraft({
+                                ...recipeDraft,
+                                currentPrice: e.target.value,
+                              })
+                            }
+                            className="w-full min-h-[38px] rounded-lg border border-[#D8C9C1] bg-white px-2.5 text-sm font-extrabold text-[#B81D38] tabular-nums"
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <span className="font-bold text-[#432724]">
+                            Embalagem extra / unid. (R$)
+                          </span>
+                          <input
+                            type="number"
+                            step="0.05"
+                            min="0"
+                            value={recipeDraft.extraPackagingCost}
+                            onChange={(e) =>
+                              setRecipeDraft({
+                                ...recipeDraft,
+                                extraPackagingCost: e.target.value,
+                              })
+                            }
+                            className="w-full min-h-[38px] rounded-lg border border-[#D8C9C1] bg-white px-2.5 text-sm tabular-nums"
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <span className="font-bold text-[#432724]">
+                            Custos indiretos (% gás/luz)
+                          </span>
+                          <input
+                            type="number"
+                            step="1"
+                            min="0"
+                            value={recipeDraft.indirectPercent}
+                            onChange={(e) =>
+                              setRecipeDraft({
+                                ...recipeDraft,
+                                indirectPercent: e.target.value,
+                              })
+                            }
+                            className="w-full min-h-[38px] rounded-lg border border-[#D8C9C1] bg-white px-2.5 text-sm tabular-nums"
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <span className="font-bold text-[#432724]">
+                            Observações
+                          </span>
+                          <input
+                            type="text"
+                            value={recipeDraft.notes}
+                            onChange={(e) =>
+                              setRecipeDraft({
+                                ...recipeDraft,
+                                notes: e.target.value,
+                              })
+                            }
+                            placeholder="Opcional"
+                            className="w-full min-h-[38px] rounded-lg border border-[#D8C9C1] bg-white px-2.5 text-sm"
+                          />
+                        </label>
+                      </div>
+
+                      <label className="inline-flex items-center gap-2 text-xs font-bold text-[#432724]">
+                        <input
+                          type="checkbox"
+                          checked={recipeDraft.isCraftHourly}
+                          onChange={(e) =>
+                            setRecipeDraft({
+                              ...recipeDraft,
+                              isCraftHourly: e.target.checked,
+                            })
+                          }
+                          className="w-4 h-4 accent-[#B81D38]"
+                        />
+                        <span>
+                          Cálculo por hora artesanal (ex.: Crochê)
+                        </span>
+                      </label>
+
+                      {recipeDraft.isCraftHourly && (
+                        <div className="grid grid-cols-2 gap-2.5 text-xs">
+                          <label className="space-y-1">
+                            <span className="font-bold text-[#432724]">
+                              Horas trabalhadas
+                            </span>
+                            <input
+                              type="number"
+                              step="0.5"
+                              min="0"
+                              value={recipeDraft.laborHours}
+                              onChange={(e) =>
+                                setRecipeDraft({
+                                  ...recipeDraft,
+                                  laborHours: e.target.value,
+                                })
+                              }
+                              className="w-full min-h-[38px] rounded-lg border border-[#D8C9C1] bg-white px-2.5 text-sm tabular-nums"
+                            />
+                          </label>
+                          <label className="space-y-1">
+                            <span className="font-bold text-[#432724]">
+                              Valor da hora (R$)
+                            </span>
+                            <input
+                              type="number"
+                              step="1"
+                              min="0"
+                              value={recipeDraft.hourlyRate}
+                              onChange={(e) =>
+                                setRecipeDraft({
+                                  ...recipeDraft,
+                                  hourlyRate: e.target.value,
+                                })
+                              }
+                              className="w-full min-h-[38px] rounded-lg border border-[#D8C9C1] bg-white px-2.5 text-sm tabular-nums"
+                            />
+                          </label>
+                        </div>
+                      )}
+
+                      {/* Editable Ingredients List for this Recipe */}
+                      <div className="space-y-2 pt-2 border-t border-[#E7DCD6]">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-xs font-bold text-[#432724]">
+                            Ingredientes da fornada (custo total da massa:{" "}
+                            <span className="text-[#B81D38] tabular-nums">
+                              {formatBRL(calc.batchIngredientsCost)}
+                            </span>
+                            )
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setRecipeDraft({
+                                ...recipeDraft,
+                                ingredients: [
+                                  ...recipeDraft.ingredients,
+                                  {
+                                    ingredientId:
+                                      sortedIngredientsForSelect[0]?.id ?? "",
+                                    qty: "100",
+                                  },
+                                ],
+                              })
+                            }
+                            className="min-h-[32px] px-2.5 rounded-lg bg-[#1E5631] text-white text-[11px] font-bold inline-flex items-center gap-1"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Adicionar ingrediente</span>
+                          </button>
+                        </div>
+
+                        {recipeDraft.ingredients.length === 0 ? (
+                          <p className="text-xs text-[#432724]/65">
+                            Nenhum ingrediente vinculado (clique em Adicionar ingrediente acima).
+                          </p>
+                        ) : (
+                          <div className="space-y-1.5">
+                            {recipeDraft.ingredients.map((row, idx) => {
+                              const selectedIng = ingredientMap.get(
+                                row.ingredientId
+                              );
+                              const rowQty = Math.max(0, parseNum(row.qty, 0));
+                              const rowCost = selectedIng
+                                ? getIngredientUnitCost(selectedIng) * rowQty
+                                : 0;
+                              return (
+                                <div
+                                  key={`${idx}-${row.ingredientId}`}
+                                  className="grid grid-cols-12 gap-1.5 items-center"
+                                >
+                                  <select
+                                    value={row.ingredientId}
+                                    onChange={(e) =>
+                                      setRecipeDraft({
+                                        ...recipeDraft,
+                                        ingredients:
+                                          recipeDraft.ingredients.map((r, i) =>
+                                            i === idx
+                                              ? {
+                                                  ...r,
+                                                  ingredientId: e.target.value,
+                                                }
+                                              : r
+                                          ),
+                                      })
+                                    }
+                                    className="col-span-12 sm:col-span-7 min-h-[38px] rounded-lg border border-[#D8C9C1] bg-white px-2 text-xs text-[#432724]"
+                                  >
+                                    {sortedIngredientsForSelect.map((ing) => (
+                                      <option key={ing.id} value={ing.id}>
+                                        {ing.name} ({formatBRL(ing.packagePrice)} /{" "}
+                                        {ing.packageSize}
+                                        {ing.unit})
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <div className="col-span-6 sm:col-span-2 relative">
+                                    <input
+                                      type="number"
+                                      step="0.5"
+                                      min="0"
+                                      value={row.qty}
+                                      onChange={(e) =>
+                                        setRecipeDraft({
+                                          ...recipeDraft,
+                                          ingredients:
+                                            recipeDraft.ingredients.map(
+                                              (r, i) =>
+                                                i === idx
+                                                  ? { ...r, qty: e.target.value }
+                                                  : r
+                                            ),
+                                        })
+                                      }
+                                      className="w-full min-h-[38px] rounded-lg border border-[#D8C9C1] bg-white pl-2 pr-8 text-xs font-bold tabular-nums"
+                                    />
+                                    <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-bold text-[#432724]/55">
+                                      {selectedIng?.unit ?? ""}
+                                    </span>
+                                  </div>
+                                  <span className="col-span-4 sm:col-span-2 text-right text-xs font-bold text-[#432724]/80 tabular-nums">
+                                    {formatBRL(rowCost)}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setRecipeDraft({
+                                        ...recipeDraft,
+                                        ingredients:
+                                          recipeDraft.ingredients.filter(
+                                            (_, i) => i !== idx
+                                          ),
+                                      })
+                                    }
+                                    aria-label="Remover ingrediente"
+                                    className="col-span-2 sm:col-span-1 h-[38px] rounded-lg border border-[#D8C9C1] bg-white text-[#B81D38] flex items-center justify-center"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-[#E7DCD6]">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingRecipeId(null);
+                            setRecipeDraft(null);
+                          }}
+                          className="min-h-[38px] px-4 rounded-xl border border-[#D8C9C1] bg-white text-xs font-bold text-[#432724]"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={saving}
+                          className="min-h-[38px] px-4 rounded-xl bg-[#B81D38] text-white text-xs font-bold inline-flex items-center gap-1.5 active-press"
+                        >
+                          <Save className="w-3.5 h-3.5" />
+                          <span>
+                            {saving ? "Salvando..." : "Salvar alterações"}
+                          </span>
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
                   {/* Cost, Profit & Margin Row */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
                     <div className="rounded-xl bg-[#FAF7F5] border border-[#E7DCD6] p-2.5">
                       <span className="text-[11px] text-[#432724]/70 block">
-                        CTU (c/ {recipe.indirectPercent}% gás/luz)
+                        CTU (c/ {liveRecipeForCalc.indirectPercent}% gás/luz)
                       </span>
                       <strong className="font-display text-base text-[#432724] tabular-nums">
                         {formatBRL(calc.unitTotalCost)}
@@ -912,6 +1590,23 @@ export function AdminPricingFinance() {
                       )}
                     </div>
                   </div>
+
+                  {/* Compact ingredient summary when not editing */}
+                  {!isEditingThis && recipe.ingredients.length > 0 && (
+                    <div className="text-[11px] text-[#432724]/75 bg-[#FAF7F5]/70 rounded-xl px-3 py-2 border border-[#E7DCD6]/70">
+                      <span className="font-bold text-[#432724]">
+                        Insumos da fornada ({formatBRL(calc.batchIngredientsCost)}):{" "}
+                      </span>
+                      {recipe.ingredients
+                        .map((u) => {
+                          const ing = ingredientMap.get(u.ingredientId);
+                          if (!ing) return null;
+                          return `${ing.name} (${u.qty}${ing.unit})`;
+                        })
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </div>
+                  )}
 
                   {/* 3 Price Tiers */}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
@@ -984,8 +1679,9 @@ export function AdminPricingFinance() {
                       </p>
                       {calc.limitingIngredient && (
                         <p className="text-[11px] text-[#432724]/65">
-                          Gargalo atual: <strong>{calc.limitingIngredient.name}</strong>{" "}
-                          (em estoque: {calc.limitingIngredient.stockQty}
+                          Gargalo atual:{" "}
+                          <strong>{calc.limitingIngredient.name}</strong> (em
+                          estoque: {calc.limitingIngredient.stockQty}
                           {calc.limitingIngredient.unit} · usa{" "}
                           {calc.limitingIngredient.neededPerBatch}
                           {calc.limitingIngredient.unit}/fornada)
@@ -1015,61 +1711,79 @@ export function AdminPricingFinance() {
       {/* TAB 2: ESTOQUE & INSUMOS */}
       {subTab === "estoque" && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap gap-1.5">
-              {(
-                [
-                  "todos",
-                  "um_superatacado",
-                  "Fazenda & Base",
-                  "Confeitaria & Atacadão",
-                  "Embalagens & Festa",
-                  "baixo",
-                ] as const
-              ).map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setStockFilter(cat)}
-                  className={`min-h-[38px] px-3 rounded-xl text-xs font-bold whitespace-nowrap transition-colors ${
-                    stockFilter === cat
-                      ? cat === "um_superatacado"
-                        ? "bg-[#B81D38] text-white"
-                        : "bg-[#1E5631] text-white"
-                      : "bg-white border border-[#D8C9C1] text-[#432724]"
-                  }`}
-                >
-                  {cat === "todos"
-                    ? `Todos (${state.ingredients.length})`
-                    : cat === "um_superatacado"
-                      ? `Um Superatacado (${umOffersCount} · até 26/12)`
-                      : cat === "baixo"
-                        ? `Baixo / Zerado`
-                        : cat}
-                </button>
-              ))}
+          {/* Search + Action Bar */}
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-[#432724]/45 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={stockSearch}
+                onChange={(e) => setStockSearch(e.target.value)}
+                placeholder="Buscar ingrediente, loja ou observação (ex.: Qualy, mascavo, Brieg, Ecoplastic)..."
+                className="w-full min-h-[42px] rounded-xl border border-[#D8C9C1] bg-white pl-10 pr-3 text-sm text-[#432724]"
+              />
             </div>
 
-            <div className="flex gap-2">
+            <div className="flex gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() =>
                   void persist(state, "Alterações de estoque salvas no Neon!")
                 }
                 disabled={saving}
-                className="min-h-[40px] px-3.5 rounded-xl bg-[#1E5631] text-white text-xs font-bold whitespace-nowrap active-press"
+                className="min-h-[42px] px-3.5 rounded-xl bg-[#1E5631] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap active-press"
               >
-                {saving ? "Salvando..." : "Salvar estoque"}
+                <Save className="w-3.5 h-3.5" />
+                <span>{saving ? "Salvando..." : "Salvar estoque"}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setShowNewIng((v) => !v)}
-                className="min-h-[40px] px-3.5 rounded-xl bg-[#B81D38] text-white text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap active-press"
+                className="min-h-[42px] px-3.5 rounded-xl bg-[#B81D38] text-white text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap active-press"
               >
                 <Plus className="w-4 h-4" />
                 <span>Novo insumo</span>
               </button>
             </div>
+          </div>
+
+          {/* Category Filters */}
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                "todos",
+                "comprados",
+                "um_superatacado",
+                "Fazenda & Base",
+                "Laticínios & Gorduras",
+                "Confeitaria & Atacadão",
+                "Embalagens & Festa",
+                "baixo",
+              ] as const
+            ).map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setStockFilter(cat)}
+                className={`min-h-[36px] px-3 rounded-xl text-xs font-bold whitespace-nowrap transition-colors ${
+                  stockFilter === cat
+                    ? cat === "um_superatacado"
+                      ? "bg-[#B81D38] text-white"
+                      : "bg-[#1E5631] text-white"
+                    : "bg-white border border-[#D8C9C1] text-[#432724]"
+                }`}
+              >
+                {cat === "todos"
+                  ? `Todos (${state.ingredients.length})`
+                  : cat === "comprados"
+                    ? `Comprados (${purchasedCount})`
+                    : cat === "um_superatacado"
+                      ? `Um Superatacado (${umOffersCount} · até 26/12)`
+                      : cat === "baixo"
+                        ? `Baixo / Zerado (${lowStockCount})`
+                        : cat}
+              </button>
+            ))}
           </div>
 
           {showNewIng && (
@@ -1078,7 +1792,7 @@ export function AdminPricingFinance() {
               className="rounded-2xl border-2 border-[#1E5631] bg-white p-4 space-y-3"
             >
               <h4 className="font-display font-extrabold text-base text-[#432724]">
-                Adicionar insumo ou embalagem
+                Adicionar insumo, cotação ou embalagem
               </h4>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <input
@@ -1099,11 +1813,11 @@ export function AdminPricingFinance() {
                   }
                   className="min-h-[42px] rounded-xl border border-[#D8C9C1] bg-white px-3 text-xs font-bold"
                 >
-                  <option value="Fazenda & Base">Fazenda &amp; Base</option>
-                  <option value="Confeitaria & Atacadão">
-                    Confeitaria &amp; Atacadão
-                  </option>
-                  <option value="Embalagens & Festa">Embalagens &amp; Festa</option>
+                  {INGREDIENT_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
                 </select>
 
                 <input
@@ -1176,6 +1890,15 @@ export function AdminPricingFinance() {
                   placeholder="Loja / fornecedor (opcional)"
                   className="min-h-[42px] rounded-xl border border-[#D8C9C1] bg-[#FAF7F5] px-3 text-sm"
                 />
+                <input
+                  type="text"
+                  value={newIng.notes}
+                  onChange={(e) =>
+                    setNewIng({ ...newIng, notes: e.target.value })
+                  }
+                  placeholder="Observação (ex.: promoção, evitar, marca)..."
+                  className="sm:col-span-3 min-h-[42px] rounded-xl border border-[#D8C9C1] bg-[#FAF7F5] px-3 text-sm"
+                />
               </div>
               <div className="flex justify-end gap-2">
                 <button
@@ -1195,23 +1918,336 @@ export function AdminPricingFinance() {
             </form>
           )}
 
+          <p className="text-xs text-[#432724]/70">
+            Mostrando <strong>{filteredIngredients.length}</strong> de{" "}
+            <strong>{state.ingredients.length}</strong> itens. Toque em{" "}
+            <strong>Editar</strong> para alterar nome, tamanho, unidade, status, loja ou excluir.
+          </p>
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {filteredIngredients.map((ing) => {
               const isLow = ing.stockQty <= ing.minStockQty;
+              const isEditingThis =
+                editingIngId === ing.id && ingDraft !== null;
+              const isAvoid = (ing.notes || "").toUpperCase().includes("EVITAR");
+
+              if (isEditingThis && ingDraft) {
+                const draftRate = formatUnitRate({
+                  packageSize: Math.max(0.01, parseNum(ingDraft.packageSize, 1)),
+                  packagePrice: Math.max(0, parseNum(ingDraft.packagePrice, 0)),
+                  unit: ingDraft.unit,
+                });
+
+                return (
+                  <form
+                    key={ing.id}
+                    onSubmit={handleSaveIngredientDraft}
+                    className="rounded-2xl border-2 border-[#1E5631] bg-[#FAF7F5] p-3.5 shadow-neubas-sm space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-[#1E5631]">
+                        Editando insumo · {draftRate}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingIngId(null);
+                          setIngDraft(null);
+                          setConfirmDeleteIngId(null);
+                        }}
+                        className="w-7 h-7 rounded-lg border border-[#D8C9C1] bg-white text-[#432724] flex items-center justify-center"
+                        aria-label="Fechar edição"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      <label className="col-span-2 space-y-0.5">
+                        <span className="text-[10px] font-bold text-[#432724]/75">
+                          Nome do insumo / embalagem
+                        </span>
+                        <input
+                          type="text"
+                          required
+                          value={ingDraft.name}
+                          onChange={(e) =>
+                            setIngDraft({ ...ingDraft, name: e.target.value })
+                          }
+                          className="w-full min-h-[36px] rounded-lg border border-[#D8C9C1] bg-white px-2.5 text-sm font-bold text-[#432724]"
+                        />
+                      </label>
+
+                      <label className="space-y-0.5">
+                        <span className="text-[10px] font-bold text-[#432724]/75">
+                          Categoria
+                        </span>
+                        <select
+                          value={ingDraft.category}
+                          onChange={(e) =>
+                            setIngDraft({
+                              ...ingDraft,
+                              category: e.target.value as IngredientCategory,
+                            })
+                          }
+                          className="w-full min-h-[36px] rounded-lg border border-[#D8C9C1] bg-white px-2 text-xs font-bold"
+                        >
+                          {INGREDIENT_CATEGORIES.map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <label className="space-y-0.5">
+                        <span className="text-[10px] font-bold text-[#432724]/75">
+                          Status
+                        </span>
+                        <select
+                          value={ingDraft.status}
+                          onChange={(e) =>
+                            setIngDraft({
+                              ...ingDraft,
+                              status: e.target.value as IngredientStockStatus,
+                            })
+                          }
+                          className="w-full min-h-[36px] rounded-lg border border-[#D8C9C1] bg-white px-2 text-xs font-bold"
+                        >
+                          <option value="comprado">Comprado</option>
+                          <option value="cotacao">Cotação</option>
+                          <option value="fazenda">Fazenda</option>
+                        </select>
+                      </label>
+
+                      <label className="space-y-0.5">
+                        <span className="text-[10px] font-bold text-[#432724]/75">
+                          Tamanho pacote
+                        </span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0.01"
+                          required
+                          value={ingDraft.packageSize}
+                          onChange={(e) =>
+                            setIngDraft({
+                              ...ingDraft,
+                              packageSize: e.target.value,
+                            })
+                          }
+                          className="w-full min-h-[36px] rounded-lg border border-[#D8C9C1] bg-white px-2.5 font-bold tabular-nums"
+                        />
+                      </label>
+
+                      <label className="space-y-0.5">
+                        <span className="text-[10px] font-bold text-[#432724]/75">
+                          Unidade
+                        </span>
+                        <select
+                          value={ingDraft.unit}
+                          onChange={(e) =>
+                            setIngDraft({
+                              ...ingDraft,
+                              unit: e.target.value as IngredientUnit,
+                            })
+                          }
+                          className="w-full min-h-[36px] rounded-lg border border-[#D8C9C1] bg-white px-2 text-xs font-bold"
+                        >
+                          <option value="g">Gramas (g)</option>
+                          <option value="ml">Mililitros (ml)</option>
+                          <option value="unid">Unidades (unid)</option>
+                          <option value="m">Metros (m)</option>
+                        </select>
+                      </label>
+
+                      <label className="space-y-0.5">
+                        <span className="text-[10px] font-bold text-[#432724]/75">
+                          Preço pacote (R$)
+                        </span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          required
+                          value={ingDraft.packagePrice}
+                          onChange={(e) =>
+                            setIngDraft({
+                              ...ingDraft,
+                              packagePrice: e.target.value,
+                            })
+                          }
+                          className="w-full min-h-[36px] rounded-lg border border-[#D8C9C1] bg-white px-2.5 font-bold tabular-nums text-[#B81D38]"
+                        />
+                      </label>
+
+                      <label className="space-y-0.5">
+                        <span className="text-[10px] font-bold text-[#432724]/75">
+                          Preço "DE" (opcional)
+                        </span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={ingDraft.regularPrice}
+                          onChange={(e) =>
+                            setIngDraft({
+                              ...ingDraft,
+                              regularPrice: e.target.value,
+                            })
+                          }
+                          placeholder="Sem promo"
+                          className="w-full min-h-[36px] rounded-lg border border-[#D8C9C1] bg-white px-2.5 tabular-nums"
+                        />
+                      </label>
+
+                      <label className="space-y-0.5">
+                        <span className="text-[10px] font-bold text-[#432724]/75">
+                          Estoque atual ({ingDraft.unit})
+                        </span>
+                        <input
+                          type="number"
+                          step="0.5"
+                          min="0"
+                          value={ingDraft.stockQty}
+                          onChange={(e) =>
+                            setIngDraft({
+                              ...ingDraft,
+                              stockQty: e.target.value,
+                            })
+                          }
+                          className="w-full min-h-[36px] rounded-lg border border-[#D8C9C1] bg-white px-2.5 font-bold tabular-nums"
+                        />
+                      </label>
+
+                      <label className="space-y-0.5">
+                        <span className="text-[10px] font-bold text-[#432724]/75">
+                          Alerta estoque mínimo
+                        </span>
+                        <input
+                          type="number"
+                          step="0.5"
+                          min="0"
+                          value={ingDraft.minStockQty}
+                          onChange={(e) =>
+                            setIngDraft({
+                              ...ingDraft,
+                              minStockQty: e.target.value,
+                            })
+                          }
+                          className="w-full min-h-[36px] rounded-lg border border-[#D8C9C1] bg-white px-2.5 tabular-nums"
+                        />
+                      </label>
+
+                      <label className="col-span-2 space-y-0.5">
+                        <span className="text-[10px] font-bold text-[#432724]/75">
+                          Loja / Fornecedor
+                        </span>
+                        <input
+                          type="text"
+                          value={ingDraft.supplier}
+                          onChange={(e) =>
+                            setIngDraft({
+                              ...ingDraft,
+                              supplier: e.target.value,
+                            })
+                          }
+                          placeholder="Ex.: Lojinha da Rua da Feira, Um Superatacado..."
+                          className="w-full min-h-[36px] rounded-lg border border-[#D8C9C1] bg-white px-2.5"
+                        />
+                      </label>
+
+                      <label className="col-span-2 space-y-0.5">
+                        <span className="text-[10px] font-bold text-[#432724]/75">
+                          Observações
+                        </span>
+                        <input
+                          type="text"
+                          value={ingDraft.notes}
+                          onChange={(e) =>
+                            setIngDraft({ ...ingDraft, notes: e.target.value })
+                          }
+                          placeholder="Notas de qualidade, promoção ou 'EVITAR'"
+                          className="w-full min-h-[36px] rounded-lg border border-[#D8C9C1] bg-white px-2.5"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E7DCD6]">
+                      {confirmDeleteIngId === ing.id ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleDeleteIngredient(ing.id, ing.name)
+                          }
+                          className="min-h-[36px] px-3 rounded-lg bg-[#B81D38] text-white text-xs font-bold inline-flex items-center gap-1"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Confirmar exclusão</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteIngId(ing.id)}
+                          className="min-h-[36px] px-2.5 rounded-lg border border-[#B81D38]/35 text-[#B81D38] bg-white text-xs font-bold inline-flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Excluir</span>
+                        </button>
+                      )}
+
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingIngId(null);
+                            setIngDraft(null);
+                            setConfirmDeleteIngId(null);
+                          }}
+                          className="min-h-[36px] px-3 rounded-lg border border-[#D8C9C1] bg-white text-xs font-bold text-[#432724]"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={saving}
+                          className="min-h-[36px] px-3.5 rounded-lg bg-[#1E5631] text-white text-xs font-bold inline-flex items-center gap-1"
+                        >
+                          <Save className="w-3.5 h-3.5" />
+                          <span>Salvar</span>
+                        </button>
+                      </div>
+                    </div>
+                  </form>
+                );
+              }
+
               return (
                 <div
                   key={ing.id}
-                  className="rounded-2xl border border-[#E7DCD6] bg-white p-3.5 shadow-neubas-sm space-y-2.5"
+                  className={`rounded-2xl border bg-white p-3.5 shadow-neubas-sm space-y-2.5 ${
+                    isAvoid ? "border-[#B81D38]/40" : "border-[#E7DCD6]"
+                  }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="text-[11px] font-bold text-[#5A2A45]">
                         {ing.category} ·{" "}
-                        {ing.status === "fazenda"
-                          ? "Fazenda"
-                          : ing.status === "comprado"
-                            ? "Comprado"
-                            : "Cotação"}
+                        <span
+                          className={
+                            ing.status === "comprado"
+                              ? "text-[#1E5631]"
+                              : ing.status === "fazenda"
+                                ? "text-[#9A6B16]"
+                                : "text-[#432724]/70"
+                          }
+                        >
+                          {ing.status === "fazenda"
+                            ? "Fazenda"
+                            : ing.status === "comprado"
+                              ? "Comprado"
+                              : "Cotação"}
+                        </span>
                       </p>
                       <h4 className="font-display font-extrabold text-sm text-[#432724] leading-snug">
                         {ing.name}
@@ -1220,7 +2256,9 @@ export function AdminPricingFinance() {
                         Embalagem: {ing.packageSize}
                         {ing.unit} · {formatUnitRate(ing)}
                       </p>
-                      {(ing.regularPrice || ing.promoValidUntil || ing.supplier) && (
+                      {(ing.regularPrice ||
+                        ing.promoValidUntil ||
+                        ing.supplier) && (
                         <p className="text-[11px] font-bold text-[#B81D38] mt-0.5 tabular-nums">
                           {ing.regularPrice ? (
                             <>
@@ -1238,17 +2276,38 @@ export function AdminPricingFinance() {
                           ) : null}
                         </p>
                       )}
+                      {ing.notes && (
+                        <p
+                          className={`text-[11px] mt-0.5 ${
+                            isAvoid
+                              ? "font-bold text-[#B81D38]"
+                              : "text-[#432724]/65"
+                          }`}
+                        >
+                          {ing.notes}
+                        </p>
+                      )}
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => void handleRegisterPurchasePackage(ing)}
-                      disabled={saving}
-                      className="min-h-[36px] px-2.5 rounded-xl bg-[#F2F8F4] border border-[#1E5631]/30 text-[#1E5631] text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 active-press"
-                    >
-                      <ShoppingCart className="w-3.5 h-3.5" />
-                      <span>+1 pct</span>
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => startEditIngredient(ing)}
+                        className="min-h-[34px] px-2.5 rounded-xl bg-[#FAF7F5] border border-[#D8C9C1] hover:border-[#432724] text-[#432724] text-[11px] font-bold inline-flex items-center gap-1 active-press"
+                      >
+                        <Pencil className="w-3 h-3" />
+                        <span>Editar</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleRegisterPurchasePackage(ing)}
+                        disabled={saving}
+                        className="min-h-[34px] px-2.5 rounded-xl bg-[#F2F8F4] border border-[#1E5631]/30 text-[#1E5631] text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap active-press"
+                      >
+                        <ShoppingCart className="w-3 h-3" />
+                        <span>+1 pct</span>
+                      </button>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2 text-xs">
@@ -1302,7 +2361,7 @@ export function AdminPricingFinance() {
         </div>
       )}
 
-      {/* TAB 3: FINANCEIRO & VISUALIZAÇÕES */}
+      {/* TAB 3: FINANCEIRO, SPRINT & VISUALIZAÇÕES */}
       {subTab === "financeiro" && (
         <div className="space-y-5">
           {/* KPI Strip */}
@@ -1316,7 +2375,9 @@ export function AdminPricingFinance() {
                 {formatBRL(financeSummary.totalRevenue)}
               </p>
               <p className="text-[11px] text-[#432724]/65 mt-0.5 tabular-nums">
-                Site: {formatBRL(ordersRev.totalRevenue)} ({ordersRev.totalOrders} ped.) · Feira: {formatBRL(financeSummary.manualSales)}
+                Site: {formatBRL(ordersRev.totalRevenue)} (
+                {ordersRev.totalOrders} ped.) · Feira:{" "}
+                {formatBRL(financeSummary.manualSales)}
               </p>
             </div>
 
@@ -1329,7 +2390,8 @@ export function AdminPricingFinance() {
                 {formatBRL(financeSummary.totalExpenses)}
               </p>
               <p className="text-[11px] text-[#432724]/65 mt-0.5 tabular-nums">
-                Insumos {formatBRL(financeSummary.totalPurchases)} · Viagens {formatBRL(financeSummary.totalTrips)}
+                Insumos {formatBRL(financeSummary.totalPurchases)} · Viagens{" "}
+                {formatBRL(financeSummary.totalTrips)}
               </p>
             </div>
 
@@ -1361,10 +2423,61 @@ export function AdminPricingFinance() {
                 {viewsStats ? viewsStats.last7Days : "—"}
               </p>
               <p className="text-[11px] text-[#432724]/65 mt-0.5 tabular-nums">
-                Hoje: {viewsStats?.today ?? 0} · 30 dias: {viewsStats?.last30Days ?? 0} · Total: {viewsStats?.total ?? 0}
+                Hoje: {viewsStats?.today ?? 0} · 30 dias:{" "}
+                {viewsStats?.last30Days ?? 0} · Total: {viewsStats?.total ?? 0}
               </p>
             </div>
           </div>
+
+          {/* Sprint até 08/01/2027 Tracker */}
+          <section className="rounded-2xl border border-[#1E5631]/25 bg-[#F2F8F4]/70 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-bold text-[#1E5631] inline-flex items-center gap-1.5">
+                  <Target className="w-4 h-4" />
+                  <span>Sprint de Vendas até 08/01/2027</span>
+                </p>
+                <h4 className="font-display font-extrabold text-base text-[#432724]">
+                  Teto R$ 500 de produção → Meta R$ 2.000+ (3 viagens · R$ 150 gasolina)
+                </h4>
+              </div>
+              <span className="text-xs font-extrabold text-[#1E5631] bg-white border border-[#1E5631]/25 px-3 py-1 rounded-lg tabular-nums">
+                Saldo livre p/ compras: {formatBRL(financeSummary.sprintBudgetRemaining)}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              <div className="rounded-xl bg-white border border-[#E7DCD6] p-3 space-y-1.5">
+                <div className="flex justify-between font-bold text-[#432724]">
+                  <span>Compras de insumos vs. teto (R$ 500,00)</span>
+                  <span className="tabular-nums text-[#B81D38]">
+                    {formatBRL(financeSummary.totalPurchases)} ({financeSummary.sprintBudgetPct}%)
+                  </span>
+                </div>
+                <div className="h-2.5 w-full rounded-full bg-[#FAF7F5] border border-[#E7DCD6] overflow-hidden">
+                  <div
+                    className="h-full bg-[#B81D38] transition-all"
+                    style={{ width: `${financeSummary.sprintBudgetPct}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-white border border-[#E7DCD6] p-3 space-y-1.5">
+                <div className="flex justify-between font-bold text-[#432724]">
+                  <span>Faturamento acumulado vs. meta (R$ 2.000,00)</span>
+                  <span className="tabular-nums text-[#1E5631]">
+                    {formatBRL(financeSummary.totalRevenue)} ({financeSummary.sprintRevenuePct}%)
+                  </span>
+                </div>
+                <div className="h-2.5 w-full rounded-full bg-[#FAF7F5] border border-[#E7DCD6] overflow-hidden">
+                  <div
+                    className="h-full bg-[#1E5631] transition-all"
+                    style={{ width: `${financeSummary.sprintRevenuePct}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+          </section>
 
           {/* Logistics & Amortization Panel */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
@@ -1394,7 +2507,8 @@ export function AdminPricingFinance() {
                 </li>
                 <li>
                   Ponto de equilíbrio da viagem (margem 40%):{" "}
-                  <strong>{formatBRL(state.tripBreakEvenSales)}</strong> em vendas
+                  <strong>{formatBRL(state.tripBreakEvenSales)}</strong> em
+                  vendas
                 </li>
                 <li>
                   Meta mínima por viagem:{" "}
@@ -1407,7 +2521,8 @@ export function AdminPricingFinance() {
               <div className="pt-2 border-t border-[#E7DCD6] space-y-1.5">
                 <div className="flex justify-between text-xs font-bold">
                   <span>
-                    Amortização das ferramentas ({formatBRL(state.initialToolsInvestment)})
+                    Amortização das ferramentas (
+                    {formatBRL(state.initialToolsInvestment)})
                   </span>
                   <span className="tabular-nums text-[#1E5631]">
                     {financeSummary.toolsPaidPct}%
@@ -1463,7 +2578,9 @@ export function AdminPricingFinance() {
                 </div>
               ) : (
                 <p className="text-xs text-[#432724]/70 py-4">
-                  Assim que os clientes navegarem pela loja, o gráfico diário aparece aqui automaticamente. Você também pode colar seu ID do Google Analytics (G-XXXX) na aba <strong>Logo &amp; Frete</strong>.
+                  Assim que os clientes navegarem pela loja, o gráfico diário
+                  aparece aqui automaticamente. Você também pode colar seu ID do
+                  Google Analytics (G-XXXX) na aba <strong>Logo &amp; Frete</strong>.
                 </p>
               )}
             </section>
