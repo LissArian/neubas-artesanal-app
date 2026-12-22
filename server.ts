@@ -22,8 +22,6 @@ async function startServer() {
       "Permissions-Policy",
       "camera=(), microphone=(), geolocation=(self), payment=(self)"
     );
-    // Allow Firebase Google Sign-In popups while isolating cross-origin windows
-    res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
     next();
   });
 

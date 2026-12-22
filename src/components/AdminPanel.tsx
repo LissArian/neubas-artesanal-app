@@ -34,6 +34,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { formatBRL } from "../config/neubasConfig";
 import { CATEGORY_DISPLAY_LABELS } from "../data/storeDefaults";
 import {
+  FIREBASE_AUTHORIZED_DOMAINS_URL,
+  getCurrentAuthHost,
+  isEmbeddedInAppBrowser,
+} from "../firebase";
+import {
   deleteLocalMedia,
   isGooglePhotosShareUrl,
   isIdbMediaUrl,
@@ -98,7 +103,14 @@ interface AdminPanelProps {
   brand: BrandSettings;
   sheetsStatus: { source: "neon" | "local"; count: number };
   onAuthenticated: () => void;
-  onGoogleSignIn?: (forceAccountPicker?: boolean) => Promise<{ ok: boolean; error?: string }>;
+  onGoogleSignIn?: (
+    forceAccountPicker?: boolean
+  ) => Promise<{
+    ok: boolean;
+    error?: string;
+    needsAuthorizedDomain?: boolean;
+    hostname?: string;
+  }>;
   onExitAdmin: () => void;
   onCreateProduct: (product: Product) => Promise<void>;
   onUpdateProduct: (product: Product) => Promise<void>;
@@ -1403,15 +1415,22 @@ export function AdminPanel({
     }
   };
 
-  const handleTriggerGoogleLogin = async (forcePicker = false) => {
+  const [googleAuthNeedsDomain, setGoogleAuthNeedsDomain] = useState(false);
+  const [copiedDomain, setCopiedDomain] = useState(false);
+
+  const handleTriggerGoogleLogin = (forcePicker = false) => {
     if (!onGoogleSignIn) return;
     setGoogleAuthError("");
+    setGoogleAuthNeedsDomain(false);
     setGoogleSigningIn(true);
-    const res = await onGoogleSignIn(forcePicker);
-    setGoogleSigningIn(false);
-    if (!res.ok && res.error) {
-      setGoogleAuthError(res.error);
-    }
+    // Call synchronously inside click handler (no await before onGoogleSignIn)
+    void onGoogleSignIn(forcePicker).then((res) => {
+      setGoogleSigningIn(false);
+      if (!res.ok && res.error) {
+        setGoogleAuthError(res.error);
+        setGoogleAuthNeedsDomain(Boolean(res.needsAuthorizedDomain));
+      }
+    });
   };
 
   if (!isAuthenticated && isAuthChecking) {
@@ -1504,9 +1523,45 @@ export function AdminPanel({
                 </div>
               )}
 
+              {isEmbeddedInAppBrowser() && (
+                <div className="rounded-xl border border-[#C89B3C]/50 bg-[#FFFBEB] p-3 text-xs text-[#432724] leading-relaxed">
+                  <strong>Dica no celular:</strong> você abriu o link dentro do WhatsApp ou Instagram. Para entrar com sua conta Google, toque nos <strong>3 pontinhos</strong> e escolha <strong>Abrir no Chrome / Safari</strong>.
+                </div>
+              )}
+
               {googleAuthError && (
-                <div className="rounded-xl border border-[#B81D38]/40 bg-[#FFF5F5] p-3 text-xs font-medium text-[#B81D38] leading-relaxed">
-                  {googleAuthError}
+                <div className="rounded-xl border border-[#B81D38]/40 bg-[#FFF5F5] p-3 text-xs font-medium text-[#B81D38] leading-relaxed space-y-2.5">
+                  <p>{googleAuthError}</p>
+                  {googleAuthNeedsDomain && getCurrentAuthHost() && (
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard
+                            ?.writeText(getCurrentAuthHost())
+                            .then(() => {
+                              setCopiedDomain(true);
+                              window.setTimeout(() => setCopiedDomain(false), 2200);
+                            })
+                            .catch(() => {});
+                        }}
+                        className="min-h-[34px] px-2.5 rounded-lg bg-white border border-[#B81D38]/35 text-[#B81D38] font-bold text-[11px]"
+                      >
+                        {copiedDomain
+                          ? "Domínio copiado!"
+                          : `Copiar domínio: ${getCurrentAuthHost()}`}
+                      </button>
+                      <a
+                        href={FIREBASE_AUTHORIZED_DOMAINS_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="min-h-[34px] px-2.5 rounded-lg bg-[#B81D38] text-white font-bold text-[11px] inline-flex items-center gap-1"
+                      >
+                        <span>Abrir Firebase Console</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </div>
+                  )}
                 </div>
               )}
 

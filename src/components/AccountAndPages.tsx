@@ -19,6 +19,11 @@ import type { User as FirebaseUser } from "firebase/auth";
 import { useState } from "react";
 import { buildWhatsAppUrl, formatBRL } from "../config/neubasConfig";
 import {
+  FIREBASE_AUTHORIZED_DOMAINS_URL,
+  getCurrentAuthHost,
+  isEmbeddedInAppBrowser,
+} from "../firebase";
+import {
   loginAdminSession,
   trackOrderByCode,
   type TrackedOrderStatus,
@@ -156,8 +161,18 @@ interface AccountAndPagesProps {
   isStaffAuthenticated: boolean;
   firebaseUser?: FirebaseUser | null;
   isFirebaseAdmin?: boolean;
-  onGoogleSignIn?: () => Promise<void>;
-  onGoogleAdminSignIn?: () => Promise<void>;
+  onGoogleSignIn?: () => Promise<{
+    ok: boolean;
+    error?: string;
+    needsAuthorizedDomain?: boolean;
+    hostname?: string;
+  }>;
+  onGoogleAdminSignIn?: () => Promise<{
+    ok: boolean;
+    error?: string;
+    needsAuthorizedDomain?: boolean;
+    hostname?: string;
+  }>;
   onGoogleSignOut?: () => Promise<void>;
   onSaveCustomer: (profile: CustomerProfile) => void;
   onLogoutCustomer: () => void;
@@ -187,6 +202,12 @@ export function AccountAndPages({
   const resolvedShipping = resolveShippingConfig(shippingConfig);
   const [subPage, setSubPage] = useState<AccountSubPage>("main");
   const [editingProfile, setEditingProfile] = useState(!customer);
+  const [googleBusy, setGoogleBusy] = useState<"customer" | "admin" | null>(null);
+  const [googleError, setGoogleError] = useState<{
+    message: string;
+    needsAuthorizedDomain?: boolean;
+    scope: "customer" | "admin";
+  } | null>(null);
   const [profileForm, setProfileForm] = useState<CustomerProfile>(
     customer ?? {
       name: "",
@@ -197,6 +218,23 @@ export function AccountAndPages({
       address: "",
     }
   );
+
+  const triggerGoogleLogin = (scope: "customer" | "admin") => {
+    const fn = scope === "admin" ? onGoogleAdminSignIn : onGoogleSignIn;
+    if (!fn) return;
+    setGoogleError(null);
+    setGoogleBusy(scope);
+    void fn().then((res) => {
+      setGoogleBusy(null);
+      if (res && !res.ok && res.error) {
+        setGoogleError({
+          message: res.error,
+          needsAuthorizedDomain: res.needsAuthorizedDomain,
+          scope,
+        });
+      }
+    });
+  };
 
   // Staff SHA-256 access form
   const [showStaffBox, setShowStaffBox] = useState(false);
@@ -573,13 +611,32 @@ export function AccountAndPages({
         ) : (
           <button
             type="button"
-            onClick={() => onGoogleSignIn?.()}
-            className="min-h-[44px] px-4 rounded-xl bg-white hover:bg-[#FDFBF8] border border-[#D8C9C1] shadow-neubas-sm text-xs sm:text-sm font-extrabold text-[#432724] inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 active-press"
+            disabled={googleBusy !== null}
+            onClick={() => triggerGoogleLogin("customer")}
+            className="min-h-[44px] px-4 rounded-xl bg-white hover:bg-[#FDFBF8] disabled:opacity-60 border border-[#D8C9C1] shadow-neubas-sm text-xs sm:text-sm font-extrabold text-[#432724] inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 active-press"
           >
-            <span>Entrar com Google</span>
+            <span>
+              {googleBusy === "customer" ? "Abrindo Google..." : "Entrar com Google"}
+            </span>
           </button>
         )}
       </section>
+
+      {googleError?.scope === "customer" && (
+        <div className="rounded-xl border border-[#B81D38]/35 bg-[#FFF5F5] p-3 text-xs font-medium text-[#B81D38] leading-relaxed space-y-2">
+          <p>{googleError.message}</p>
+          {googleError.needsAuthorizedDomain && getCurrentAuthHost() && (
+            <a
+              href={FIREBASE_AUTHORIZED_DOMAINS_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#B81D38] text-white font-bold text-[11px]"
+            >
+              <span>Autorizar "{getCurrentAuthHost()}" no Firebase Console</span>
+            </a>
+          )}
+        </div>
+      )}
 
       {/* Client Simple Login / Saved Checkout Data */}
       <section className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-white p-4 shadow-neubas space-y-3.5">
@@ -1043,13 +1100,42 @@ export function AccountAndPages({
           showStaffBox && (
             <div className="space-y-3 pt-1">
               {onGoogleAdminSignIn && (
-                <button
-                  type="button"
-                  onClick={() => onGoogleAdminSignIn()}
-                  className="w-full min-h-[46px] px-4 rounded-xl bg-[#1E5631] hover:bg-[#174627] text-white font-display font-extrabold text-sm shadow-neubas-sm active-press"
-                >
-                  Entrar com conta Google (Admin)
-                </button>
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    disabled={googleBusy !== null}
+                    onClick={() => triggerGoogleLogin("admin")}
+                    className="w-full min-h-[46px] px-4 rounded-xl bg-[#1E5631] hover:bg-[#174627] disabled:opacity-60 text-white font-display font-extrabold text-sm shadow-neubas-sm active-press"
+                  >
+                    {googleBusy === "admin"
+                      ? "Abrindo Google..."
+                      : "Entrar com conta Google (Admin)"}
+                  </button>
+
+                  {isEmbeddedInAppBrowser() && (
+                    <p className="text-[11px] font-medium text-[#8A6417] bg-[#FFFBEB] border border-[#C89B3C]/40 rounded-lg px-2.5 py-2">
+                      Abra o site no Chrome ou Safari (fora do navegador do WhatsApp/Instagram) para usar o login Google.
+                    </p>
+                  )}
+
+                  {googleError?.scope === "admin" && (
+                    <div className="rounded-xl border border-[#B81D38]/35 bg-[#FFF5F5] p-3 text-xs font-medium text-[#B81D38] leading-relaxed space-y-2">
+                      <p>{googleError.message}</p>
+                      {googleError.needsAuthorizedDomain && getCurrentAuthHost() && (
+                        <a
+                          href={FIREBASE_AUTHORIZED_DOMAINS_URL}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#B81D38] text-white font-bold text-[11px]"
+                        >
+                          <span>
+                            Autorizar "{getCurrentAuthHost()}" no Firebase Console
+                          </span>
+                        </a>
+                      )}
+                    </div>
+                  )}
+                </div>
               )}
 
               <form onSubmit={handleVerifyStaff} className="space-y-2.5">

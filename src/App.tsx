@@ -449,7 +449,11 @@ export default function App() {
 
   // Subscribe to Firebase Authentication (strictly Google Sign-In; persistent across reloads & PWA restarts)
   useEffect(() => {
-    void consumeGoogleRedirectResult();
+    void consumeGoogleRedirectResult().then(({ error }) => {
+      if (error && !error.cancelled) {
+        showToast(error.message);
+      }
+    });
 
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
@@ -1142,43 +1146,56 @@ export default function App() {
     }
   };
 
-  const handleGoogleSignIn = async (
+  const handleGoogleSignIn = (
     openAdminIfAuthorized = false,
     forceAccountPicker = false
-  ): Promise<{ ok: boolean; error?: string }> => {
-    try {
-      const user = await signInWithGoogle({ forceAccountPicker });
-      const admin = checkIsFirebaseAdmin(user);
-      setIsFirebaseAdmin(admin);
-      if (admin) {
-        setIsStaffAuthenticated(true);
-        if (openAdminIfAuthorized) {
-          handleOpenAdmin();
+  ): Promise<{
+    ok: boolean;
+    error?: string;
+    needsAuthorizedDomain?: boolean;
+    hostname?: string;
+  }> => {
+    // Invoke signInWithGoogle synchronously before any await so mobile browsers preserve user gesture
+    return signInWithGoogle({ forceAccountPicker })
+      .then((user) => {
+        const admin = checkIsFirebaseAdmin(user);
+        setIsFirebaseAdmin(admin);
+        if (admin) {
+          setIsStaffAuthenticated(true);
+          if (openAdminIfAuthorized) {
+            handleOpenAdmin();
+          }
+          showToast(
+            `Bem-vinda, ${user.displayName?.split(" ")[0] || "equipe Neubas"}! Você continuará conectada neste aparelho.`
+          );
+          return { ok: true };
+        } else if (openAdminIfAuthorized) {
+          const msg = `A conta ${user.email || ""} não tem permissão de administradora. Entre com alissaarian@gmail.com ou use o código da equipe.`;
+          showToast(msg);
+          return { ok: false, error: msg };
+        } else {
+          showToast(
+            `Conectado com Google como ${user.displayName?.split(" ")[0] || user.email}!`
+          );
+          return { ok: true };
         }
-        showToast(
-          `Bem-vinda, ${user.displayName?.split(" ")[0] || "equipe Neubas"}! Você continuará conectada neste aparelho.`
-        );
-        return { ok: true };
-      } else if (openAdminIfAuthorized) {
-        const msg = `A conta ${user.email || ""} não tem permissão de administradora. Entre com alissaarian@gmail.com ou use o código da equipe.`;
-        showToast(msg);
-        return { ok: false, error: msg };
-      } else {
-        showToast(
-          `Conectado com Google como ${user.displayName?.split(" ")[0] || user.email}!`
-        );
-        return { ok: true };
-      }
-    } catch (err) {
-      const info = describeFirebaseAuthError(err);
-      if (info.code === "auth/redirect-started") {
-        return { ok: true };
-      }
-      if (!info.cancelled) {
-        showToast(info.message);
-      }
-      return { ok: false, error: info.cancelled ? undefined : info.message };
-    }
+      })
+      .catch((err) => {
+        const elapsedMs =
+          typeof err === "object" && err !== null && "__elapsedMs" in err
+            ? Number((err as { __elapsedMs?: unknown }).__elapsedMs)
+            : undefined;
+        const info = describeFirebaseAuthError(err, elapsedMs);
+        if (!info.cancelled) {
+          showToast(info.message);
+        }
+        return {
+          ok: false,
+          error: info.cancelled ? undefined : info.message,
+          needsAuthorizedDomain: info.needsAuthorizedDomain,
+          hostname: info.hostname,
+        };
+      });
   };
 
   const handleGoogleSignOut = async () => {
@@ -2023,12 +2040,8 @@ export default function App() {
             isStaffAuthenticated={isStaffAuthenticated}
             firebaseUser={firebaseUser}
             isFirebaseAdmin={isFirebaseAdmin}
-            onGoogleSignIn={async () => {
-              await handleGoogleSignIn(false);
-            }}
-            onGoogleAdminSignIn={async () => {
-              await handleGoogleSignIn(true);
-            }}
+            onGoogleSignIn={() => handleGoogleSignIn(false)}
+            onGoogleAdminSignIn={() => handleGoogleSignIn(true)}
             onGoogleSignOut={handleGoogleSignOut}
             onSaveCustomer={handleSaveCustomer}
             onLogoutCustomer={handleLogoutCustomer}
