@@ -1706,4 +1706,91 @@ export async function cleanupNeonMedia(
   }
 }
 
+export interface ImportWhatsAppOrderPayload {
+  code?: string;
+  customer: {
+    name: string;
+    email: string;
+    whatsapp: string;
+    cep: string;
+    number: string;
+    address: string;
+  };
+  items: {
+    title: string;
+    quantity: number;
+    unitPrice: number;
+    notes?: string;
+  }[];
+  subtotal: number;
+  shipping: number;
+  total: number;
+  deliveryZone: string;
+  deliveryMethod: string;
+  scheduledDate?: string;
+  scheduledWindow?: string;
+  payment: string;
+  paymentStatus: "pending" | "paid";
+  paymentUrl?: string;
+  orderStatus: OrderStatus;
+  whatsappSummary?: string;
+}
+
+export async function importWhatsAppOrderToNeon(
+  payload: ImportWhatsAppOrderPayload
+): Promise<{
+  ok: boolean;
+  action?: "created" | "updated";
+  customerAction?: "created" | "updated" | "linked_google";
+  order?: OrderRecord;
+  error?: string;
+}> {
+  const token = await resolveAdminBearerToken();
+  if (!token) {
+    return {
+      ok: false,
+      error: "Sessão de administradora expirada. Entre novamente no painel.",
+    };
+  }
+
+  try {
+    const res = await fetch("/api/admin/orders/import-whatsapp", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(payload),
+      cache: "no-store",
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      action?: "created" | "updated";
+      customerAction?: "created" | "updated" | "linked_google";
+      order?: OrderRecord;
+      error?: string;
+    };
+    if (!res.ok || !data.ok || !data.order) {
+      return {
+        ok: false,
+        error:
+          data.error ||
+          "Não foi possível salvar o pedido importado no banco Neon.",
+      };
+    }
+    return {
+      ok: true,
+      action: data.action,
+      customerAction: data.customerAction,
+      order: data.order,
+    };
+  } catch {
+    return {
+      ok: false,
+      error: "Sem conexão com o servidor para importar o pedido.",
+    };
+  }
+}
+
+
 

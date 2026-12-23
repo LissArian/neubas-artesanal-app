@@ -6,6 +6,7 @@ import {
   Clock,
   MapPin,
   MessageCircle,
+  MessageSquareText,
   PackageCheck,
   RefreshCw,
   RotateCcw,
@@ -23,6 +24,7 @@ import {
   isChristmasTargetDate,
 } from "../utils/deliverySchedule";
 import { CalendarConfirmModal } from "./CalendarConfirmModal";
+import { WhatsAppOrderImporter } from "./WhatsAppOrderImporter";
 
 type StatusFilter = "todos" | OrderStatus;
 
@@ -133,6 +135,7 @@ export function AdminOrdersManager({ onOpenCountChange }: AdminOrdersManagerProp
   const [cancelingCode, setCancelingCode] = useState<string | null>(null);
   const [cancelReasonDraft, setCancelReasonDraft] = useState("");
   const [feedback, setFeedback] = useState("");
+  const [importerOpen, setImporterOpen] = useState(false);
   const [calendarTargetOrder, setCalendarTargetOrder] =
     useState<OrderRecord | null>(null);
   const [syncedCalendarCodes, setSyncedCalendarCodes] = useState<string[]>(() => {
@@ -300,16 +303,47 @@ export function AdminOrdersManager({ onOpenCountChange }: AdminOrdersManagerProp
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void loadOrders()}
-          disabled={loading}
-          className="min-h-[44px] px-4 rounded-xl bg-[#FDFBF8] hover:bg-white border border-[#D8C9C1] shadow-neubas-sm active-press text-xs sm:text-sm font-bold text-[#432724] inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
-        >
-          <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
-          <span>{loading ? "Atualizando..." : "Atualizar lista"}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setImporterOpen((prev) => !prev)}
+            className="min-h-[44px] px-4 rounded-xl bg-[#B81D38] hover:bg-[#9E162E] text-white border-2 border-[#432724] shadow-neubas-sm active-press text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+          >
+            <MessageSquareText className="w-4 h-4" />
+            <span>{importerOpen ? "Ocultar importador" : "Importar do WhatsApp"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void loadOrders()}
+            disabled={loading}
+            className="min-h-[44px] px-4 rounded-xl bg-[#FDFBF8] hover:bg-white border border-[#D8C9C1] shadow-neubas-sm active-press text-xs sm:text-sm font-bold text-[#432724] inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
+            <span>{loading ? "Atualizando..." : "Atualizar lista"}</span>
+          </button>
+        </div>
       </div>
+
+      {importerOpen && (
+        <WhatsAppOrderImporter
+          onClose={() => setImporterOpen(false)}
+          onOrderImported={(imported) => {
+            setOrders((prev) => {
+              const exists = prev.some((o) => o.code === imported.code);
+              const next = exists
+                ? prev.map((o) => (o.code === imported.code ? imported : o))
+                : [imported, ...prev];
+              const openCount = next.filter((o) => {
+                const st = o.orderStatus ?? "novo";
+                return st === "novo" || st === "agendado" || st === "em_preparo";
+              }).length;
+              onOpenCountChange?.(openCount);
+              return next;
+            });
+          }}
+        />
+      )}
 
       {/* Filter Bar */}
       <div

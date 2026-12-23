@@ -2613,7 +2613,63 @@ export function createApiRouter(): Router {
         `,
         [fbUser.uid]
       );
-      const row = result.rows[0];
+      let row = result.rows[0];
+      if (!row && fbUser.emailVerified && fbUser.email) {
+        const byEmail = await pool.query<{
+          firebase_uid: string;
+          name: string;
+          email: string;
+          whatsapp: string;
+          cep: string;
+          number: string;
+          address: string;
+        }>(
+          `
+          SELECT firebase_uid, name, email, whatsapp, cep, number, address
+          FROM customer_profiles
+          WHERE LOWER(email) = LOWER($1)
+          ORDER BY updated_at DESC
+          LIMIT 1
+          `,
+          [fbUser.email]
+        );
+        const imported = byEmail.rows[0];
+        if (imported) {
+          row = imported;
+          // Auto-claim WhatsApp-imported profile & orders under the verified Google UID
+          await pool
+            .query(
+              `
+              INSERT INTO customer_profiles (firebase_uid, name, email, whatsapp, cep, number, address, updated_at)
+              VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+              ON CONFLICT (firebase_uid) DO NOTHING
+              `,
+              [
+                fbUser.uid,
+                imported.name,
+                fbUser.email,
+                imported.whatsapp,
+                imported.cep,
+                imported.number,
+                imported.address,
+              ]
+            )
+            .catch(() => {});
+          if (imported.firebase_uid.startsWith("wa:")) {
+            await pool
+              .query(`DELETE FROM customer_profiles WHERE firebase_uid = $1`, [
+                imported.firebase_uid,
+              ])
+              .catch(() => {});
+          }
+          await pool
+            .query(
+              `UPDATE orders SET firebase_uid = $1 WHERE (firebase_uid IS NULL OR firebase_uid LIKE 'wa:%') AND LOWER(customer_email) = LOWER($2)`,
+              [fbUser.uid, fbUser.email]
+            )
+            .catch(() => {});
+        }
+      }
       res.json({
         profile: row
           ? {
@@ -2709,6 +2765,8 @@ export function createApiRouter(): Router {
     try {
       await ensureSchema();
       const pool = getPool();
+      const verifiedEmail =
+        fbUser.emailVerified && fbUser.email ? fbUser.email.trim().toLowerCase() : "";
       const result = await pool.query<OrderDbRow>(
         `
         SELECT code, customer_name, customer_email, customer_whatsapp,
@@ -2719,10 +2777,11 @@ export function createApiRouter(): Router {
                status_updated_at, whatsapp_summary, items_json, created_at
         FROM orders
         WHERE firebase_uid = $1
+           OR ($2 <> '' AND LOWER(customer_email) = $2)
         ORDER BY created_at DESC
         LIMIT 25
         `,
-        [fbUser.uid]
+        [fbUser.uid, verifiedEmail]
       );
 
       res.json({ orders: result.rows.map(mapOrderDbRow) });
@@ -4748,6 +4807,293 @@ export function createApiRouter(): Router {
           ok: false,
           error: `${diag.title}. ${diag.hint}`,
           code: diag.code,
+        });
+      }
+    }
+  );
+
+  // Admin: Import an order received via WhatsApp text & auto-register/update customer profile
+  router.post(
+    "/admin/orders/import-whatsapp",
+    requireAdmin,
+    express.json({ limit: "64kb" }),
+    async (req: Request, res: Response) => {
+      if (!isDatabaseConfigured()) {
+        res.status(503).json({
+          ok: false,
+          error: "Banco Neon não configurado neste ambiente.",
+        });
+        return;
+      }
+
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const rawCode = cleanString(body.code, 32).toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+      const code =
+        rawCode && SAFE_ID_RE.test(rawCode)
+          ? rawCode
+          : `NB${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+
+      const customer = (body.customer ?? {}) as Record<string, unknown>;
+      const customerName = cleanString(customer.name, 120);
+      if (!customerName) {
+        res.status(400).json({ ok: false, error: "Informe o nome do cliente." });
+        return;
+      }
+      const customerEmail = cleanString(customer.email, 160).toLowerCase();
+      const customerWhatsapp = cleanString(customer.whatsapp, 40);
+      const customerCep = cleanString(customer.cep, 20);
+      const customerNumber = cleanString(customer.number, 40);
+      const customerAddress = cleanString(customer.address, 300);
+
+      const rawItems = Array.isArray(body.items) ? body.items : [];
+      const sanitizedItems: {
+        id: string;
+        kind: "product";
+        title: string;
+        subtitle?: string;
+        quantity: number;
+        unitPrice: number;
+      }[] = [];
+
+      for (let idx = 0; idx < rawItems.length && sanitizedItems.length < 60; idx++) {
+        const entry = rawItems[idx];
+        if (!entry || typeof entry !== "object") continue;
+        const obj = entry as Record<string, unknown>;
+        const title = cleanString(obj.title, 160);
+        const quantity = Math.max(1, Math.min(99, Math.floor(Number(obj.quantity) || 1)));
+        const unitPrice = Math.max(0, Math.round((Number(obj.unitPrice) || 0) * 100) / 100);
+        const notes = cleanString(obj.notes, 300);
+        if (!title) continue;
+        sanitizedItems.push({
+          id: `wa-item-${idx + 1}`,
+          kind: "product",
+          title,
+          subtitle: notes || undefined,
+          quantity,
+          unitPrice,
+        });
+      }
+
+      if (sanitizedItems.length === 0) {
+        res.status(400).json({ ok: false, error: "Inclua pelo menos 1 item no pedido." });
+        return;
+      }
+
+      const computedSubtotal =
+        Math.round(
+          sanitizedItems.reduce((sum, it) => sum + it.quantity * it.unitPrice, 0) * 100
+        ) / 100;
+      const shipping = Math.max(
+        0,
+        Math.min(1000, Math.round((Number(body.shipping) || 0) * 100) / 100)
+      );
+      const total =
+        computedSubtotal > 0
+          ? Math.round((computedSubtotal + shipping) * 100) / 100
+          : Math.max(0, Math.round((Number(body.total) || 0) * 100) / 100);
+
+      const deliveryZoneRaw = cleanString(body.deliveryZone, 24).toLowerCase();
+      const deliveryZone =
+        deliveryZoneRaw === "es" || deliveryZoneRaw === "brasil"
+          ? deliveryZoneRaw
+          : "pinheiros";
+      const deliveryMethod =
+        cleanString(body.deliveryMethod, 120) || "Importado do WhatsApp";
+      const scheduledDate = /^\d{4}-\d{2}-\d{2}$/.test(cleanString(body.scheduledDate, 16))
+        ? cleanString(body.scheduledDate, 16)
+        : null;
+      const scheduledWindow = cleanString(body.scheduledWindow, 120) || null;
+      const payment =
+        cleanString(body.payment, 80) || "InfinitePay (Pix ou Cartão online)";
+      const paymentStatus =
+        cleanString(body.paymentStatus, 24) === "paid" ? "paid" : "pending";
+      const paymentUrlRaw = cleanString(body.paymentUrl, 500);
+      const paymentUrl = paymentUrlRaw.startsWith("https://") ? paymentUrlRaw : null;
+      const orderStatusRaw = cleanString(body.orderStatus, 32);
+      const orderStatus = VALID_ORDER_STATUSES.has(orderStatusRaw)
+        ? orderStatusRaw
+        : "novo";
+      const whatsappSummary = cleanString(body.whatsappSummary, 4000);
+
+      try {
+        await ensureSchema();
+        const pool = getPool();
+
+        // 1. Auto-link or create customer profile in customer_profiles (by email or phone)
+        let linkedFirebaseUid: string | null = null;
+        let customerAction: "created" | "updated" | "linked_google" = "created";
+        const phoneDigits = customerWhatsapp.replace(/\D/g, "");
+
+        let existingCustomer: {
+          firebase_uid: string;
+          name: string;
+          email: string;
+          whatsapp: string;
+          cep: string;
+          number: string;
+          address: string;
+        } | undefined;
+
+        if (customerEmail) {
+          const r = await pool.query<typeof existingCustomer & object>(
+            `SELECT firebase_uid, name, email, whatsapp, cep, number, address
+             FROM customer_profiles
+             WHERE LOWER(email) = LOWER($1)
+             ORDER BY (CASE WHEN firebase_uid LIKE 'wa:%' THEN 1 ELSE 0 END) ASC, updated_at DESC
+             LIMIT 1`,
+            [customerEmail]
+          );
+          existingCustomer = r.rows[0];
+        }
+
+        if (!existingCustomer && phoneDigits.length >= 10) {
+          const r = await pool.query<typeof existingCustomer & object>(
+            `SELECT firebase_uid, name, email, whatsapp, cep, number, address
+             FROM customer_profiles
+             WHERE regexp_replace(whatsapp, '\\D', '', 'g') = $1
+             ORDER BY (CASE WHEN firebase_uid LIKE 'wa:%' THEN 1 ELSE 0 END) ASC, updated_at DESC
+             LIMIT 1`,
+            [phoneDigits]
+          );
+          existingCustomer = r.rows[0];
+        }
+
+        if (existingCustomer) {
+          linkedFirebaseUid = existingCustomer.firebase_uid;
+          customerAction = existingCustomer.firebase_uid.startsWith("wa:")
+            ? "updated"
+            : "linked_google";
+          await pool.query(
+            `
+            UPDATE customer_profiles
+            SET name = COALESCE(NULLIF($2, ''), name),
+                email = COALESCE(NULLIF($3, ''), email),
+                whatsapp = COALESCE(NULLIF($4, ''), whatsapp),
+                cep = COALESCE(NULLIF($5, ''), cep),
+                number = COALESCE(NULLIF($6, ''), number),
+                address = COALESCE(NULLIF($7, ''), address),
+                updated_at = now()
+            WHERE firebase_uid = $1
+            `,
+            [
+              existingCustomer.firebase_uid,
+              customerName,
+              customerEmail,
+              customerWhatsapp,
+              customerCep,
+              customerNumber,
+              customerAddress,
+            ]
+          );
+        } else if (customerEmail || phoneDigits.length >= 8) {
+          linkedFirebaseUid = customerEmail
+            ? `wa:${customerEmail}`
+            : `wa:tel:${phoneDigits}`;
+          customerAction = "created";
+          await pool.query(
+            `
+            INSERT INTO customer_profiles (firebase_uid, name, email, whatsapp, cep, number, address, updated_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+            ON CONFLICT (firebase_uid) DO UPDATE SET
+              name = EXCLUDED.name,
+              email = COALESCE(NULLIF(EXCLUDED.email, ''), customer_profiles.email),
+              whatsapp = COALESCE(NULLIF(EXCLUDED.whatsapp, ''), customer_profiles.whatsapp),
+              cep = COALESCE(NULLIF(EXCLUDED.cep, ''), customer_profiles.cep),
+              number = COALESCE(NULLIF(EXCLUDED.number, ''), customer_profiles.number),
+              address = COALESCE(NULLIF(EXCLUDED.address, ''), customer_profiles.address),
+              updated_at = now()
+            `,
+            [
+              linkedFirebaseUid,
+              customerName,
+              customerEmail,
+              customerWhatsapp,
+              customerCep,
+              customerNumber,
+              customerAddress,
+            ]
+          );
+        }
+
+        // 2. Insert or update order record
+        const existingOrderRes = await pool.query<{ code: string }>(
+          `SELECT code FROM orders WHERE UPPER(code) = $1 LIMIT 1`,
+          [code]
+        );
+        const action: "created" | "updated" =
+          existingOrderRes.rows.length > 0 ? "updated" : "created";
+
+        const savedOrderRes = await pool.query<OrderDbRow>(
+          `
+          INSERT INTO orders (
+            code, firebase_uid, customer_name, customer_email, customer_whatsapp,
+            customer_cep, customer_number, customer_address,
+            payment, subtotal, shipping, total, delivery_zone, delivery_method,
+            scheduled_date, scheduled_window, payment_status, payment_url,
+            order_status, whatsapp_summary, items_json
+          )
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+          ON CONFLICT (code) DO UPDATE SET
+            firebase_uid = COALESCE(orders.firebase_uid, EXCLUDED.firebase_uid),
+            customer_name = EXCLUDED.customer_name,
+            customer_email = COALESCE(NULLIF(EXCLUDED.customer_email, ''), orders.customer_email),
+            customer_whatsapp = COALESCE(NULLIF(EXCLUDED.customer_whatsapp, ''), orders.customer_whatsapp),
+            customer_cep = COALESCE(NULLIF(EXCLUDED.customer_cep, ''), orders.customer_cep),
+            customer_number = COALESCE(NULLIF(EXCLUDED.customer_number, ''), orders.customer_number),
+            customer_address = COALESCE(NULLIF(EXCLUDED.customer_address, ''), orders.customer_address),
+            payment = EXCLUDED.payment,
+            subtotal = EXCLUDED.subtotal,
+            shipping = EXCLUDED.shipping,
+            total = EXCLUDED.total,
+            delivery_zone = EXCLUDED.delivery_zone,
+            delivery_method = EXCLUDED.delivery_method,
+            scheduled_date = COALESCE(EXCLUDED.scheduled_date, orders.scheduled_date),
+            scheduled_window = COALESCE(EXCLUDED.scheduled_window, orders.scheduled_window),
+            payment_status = EXCLUDED.payment_status,
+            payment_url = COALESCE(EXCLUDED.payment_url, orders.payment_url),
+            order_status = EXCLUDED.order_status,
+            whatsapp_summary = COALESCE(NULLIF(EXCLUDED.whatsapp_summary, ''), orders.whatsapp_summary),
+            items_json = EXCLUDED.items_json,
+            status_updated_at = now()
+          RETURNING *
+          `,
+          [
+            code,
+            linkedFirebaseUid,
+            customerName,
+            customerEmail,
+            customerWhatsapp,
+            customerCep,
+            customerNumber,
+            customerAddress,
+            payment,
+            computedSubtotal,
+            shipping,
+            total,
+            deliveryZone,
+            deliveryMethod,
+            scheduledDate,
+            scheduledWindow,
+            paymentStatus,
+            paymentUrl,
+            orderStatus,
+            whatsappSummary,
+            JSON.stringify(sanitizedItems),
+          ]
+        );
+
+        res.status(action === "created" ? 201 : 200).json({
+          ok: true,
+          action,
+          customerAction,
+          order: mapOrderDbRow(savedOrderRes.rows[0]),
+        });
+      } catch (err) {
+        console.error("POST /api/admin/orders/import-whatsapp failed:", err);
+        const diag = classifyNeonError(err);
+        res.status(503).json({
+          ok: false,
+          error: `${diag.title}. ${diag.hint}`,
         });
       }
     }
