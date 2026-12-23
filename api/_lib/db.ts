@@ -33,6 +33,99 @@ export function isDatabaseConfigured(): boolean {
   return Boolean(getDatabaseUrl());
 }
 
+export function resetPool(): void {
+  const existing = globalThis.__neubasPgPool;
+  globalThis.__neubasPgPool = undefined;
+  globalThis.__neubasSchemaReady = undefined;
+  if (existing) {
+    void existing.end().catch(() => {
+      // ignore close errors on broken pool
+    });
+  }
+}
+
+export interface NeonErrorDiagnosis {
+  code:
+    | "auth_invalid"
+    | "quota_exceeded"
+    | "suspended"
+    | "timeout"
+    | "connection_error";
+  title: string;
+  hint: string;
+}
+
+export function classifyNeonError(err: unknown): NeonErrorDiagnosis {
+  const pgCode =
+    typeof err === "object" && err !== null && "code" in err
+      ? String((err as { code?: unknown }).code || "")
+      : "";
+  const msg = (err instanceof Error ? err.message : String(err || "")).toLowerCase();
+
+  if (
+    pgCode === "28P01" ||
+    pgCode === "28000" ||
+    msg.includes("password authentication failed") ||
+    msg.includes("authentication failed") ||
+    msg.includes("role ") && msg.includes("does not exist")
+  ) {
+    return {
+      code: "auth_invalid",
+      title: "Senha ou chave DATABASE_URL recusada pelo Neon",
+      hint: "Se você trocou a senha do banco no Neon, copie a nova Connection String no painel do Neon, atualize DATABASE_URL na Vercel (Settings → Environment Variables) e clique em Redeploy.",
+    };
+  }
+
+  if (
+    pgCode === "53100" ||
+    pgCode === "53200" ||
+    pgCode === "53300" ||
+    msg.includes("quota") ||
+    msg.includes("exceeded") ||
+    msg.includes("data transfer") ||
+    msg.includes("compute time") ||
+    msg.includes("storage limit") ||
+    msg.includes("project size") ||
+    msg.includes("disk full")
+  ) {
+    return {
+      code: "quota_exceeded",
+      title: "Limite do plano gratuito do Neon atingido",
+      hint: "Abra o painel do Neon (console.neon.tech) para conferir se o espaço (0,5 GB) ou as horas de uso mensais chegaram ao limite. Vídeos pesados consomem bastante espaço no banco.",
+    };
+  }
+
+  if (
+    msg.includes("endpoint is disabled") ||
+    msg.includes("suspended") ||
+    msg.includes("branch is not active")
+  ) {
+    return {
+      code: "suspended",
+      title: "Projeto ou endpoint do Neon está pausado",
+      hint: "Abra console.neon.tech e verifique se o projeto está ativo ou se precisa ser reativado.",
+    };
+  }
+
+  if (
+    msg.includes("timeout") ||
+    msg.includes("etimedout") ||
+    msg.includes("connection terminated")
+  ) {
+    return {
+      code: "timeout",
+      title: "O banco Neon demorou para acordar ou responder",
+      hint: "Clique em 'Verificar saúde do Neon' novamente em alguns segundos. Se continuar falhando, confira o status do projeto em console.neon.tech.",
+    };
+  }
+
+  return {
+    code: "connection_error",
+    title: "Falha de conexão com o banco Neon",
+    hint: "Confira no painel do Neon (console.neon.tech) se o projeto está ativo e se a variável DATABASE_URL na Vercel está atualizada.",
+  };
+}
+
 export function getPool(): Pool {
   const connectionString = getDatabaseUrl();
   if (!connectionString) {
@@ -51,6 +144,8 @@ export function getPool(): Pool {
 
     pool.on("error", (err) => {
       console.error("Unexpected error on idle Neon Postgres client:", err);
+      globalThis.__neubasPgPool = undefined;
+      globalThis.__neubasSchemaReady = undefined;
     });
 
     try {

@@ -26,6 +26,11 @@ import {
 } from "../services/neonApi";
 import type { AbandonedCartRecord, OwnerAlertConfig } from "../types/finance";
 import type { BrandSettings, ThemePaletteConfig } from "../types/neubas";
+import {
+  DEFAULT_GA4_MEASUREMENT_ID,
+  extractGa4MeasurementId,
+  readCookieConsent,
+} from "../utils/cookieConsent";
 
 function formatShortDateTime(iso: string): string {
   const d = new Date(iso);
@@ -618,9 +623,14 @@ export function PaletteAndAnalyticsManager({
   const [palette, setPalette] = useState<ThemePaletteConfig>(() =>
     resolveThemePalette(brand.themePalette)
   );
-  const [ga4Id, setGa4Id] = useState(brand.analytics?.ga4MeasurementId ?? "");
+  const [ga4Id, setGa4Id] = useState(
+    brand.analytics?.ga4MeasurementId === ""
+      ? ""
+      : brand.analytics?.ga4MeasurementId ?? DEFAULT_GA4_MEASUREMENT_ID
+  );
   const [savingPalette, setSavingPalette] = useState(false);
   const [savingGa4, setSavingGa4] = useState(false);
+  const [testingGa4, setTestingGa4] = useState(false);
   const [paletteSaved, setPaletteSaved] = useState(false);
   const [ga4Msg, setGa4Msg] = useState<{ kind: "ok" | "err"; text: string } | null>(
     null
@@ -631,7 +641,11 @@ export function PaletteAndAnalyticsManager({
   }, [brand.themePalette]);
 
   useEffect(() => {
-    setGa4Id(brand.analytics?.ga4MeasurementId ?? "");
+    setGa4Id(
+      brand.analytics?.ga4MeasurementId === ""
+        ? ""
+        : brand.analytics?.ga4MeasurementId ?? DEFAULT_GA4_MEASUREMENT_ID
+    );
   }, [brand.analytics?.ga4MeasurementId]);
 
   const applyPreset = (presetKey: keyof typeof THEME_PALETTE_PRESETS) => {
@@ -665,26 +679,77 @@ export function PaletteAndAnalyticsManager({
   const handleSaveGa4 = async (e: React.FormEvent) => {
     e.preventDefault();
     setGa4Msg(null);
-    const trimmed = ga4Id.trim().toUpperCase();
-    if (trimmed && !/^G-[A-Z0-9]{6,20}$/.test(trimmed)) {
+    const extracted = extractGa4MeasurementId(ga4Id);
+    if (extracted && !/^G-[A-Z0-9]{6,20}$/.test(extracted)) {
       setGa4Msg({
         kind: "err",
-        text: "Formato inválido. O ID do Google Analytics 4 começa com G- (ex.: G-AB12CD34EF).",
+        text: "Formato inválido. Cole o código G-XXXXXXXXXX (ou a tag HTML do Google que eu extraio o ID automaticamente).",
       });
       return;
     }
+    setGa4Id(extracted);
     setSavingGa4(true);
     await onUpdateBrand({
       ...brand,
-      analytics: { ga4MeasurementId: trimmed || undefined },
+      analytics: { ga4MeasurementId: extracted },
     });
     setSavingGa4(false);
     setGa4Msg({
       kind: "ok",
-      text: trimmed
-        ? `Google Analytics (${trimmed}) ativado em todo o site e aplicativo!`
-        : "Google Analytics removido. O contador interno de visualizações continua ativo.",
+      text: extracted
+        ? `Google Analytics (${extracted}) salvo e ativo no site e aplicativo! Não precisa colar a tag HTML manualmente.`
+        : "Google Analytics desativado. O contador interno de visualizações continua ativo.",
     });
+  };
+
+  const handleTestGa4 = () => {
+    setTestingGa4(true);
+    const extracted = extractGa4MeasurementId(ga4Id);
+    if (!/^G-[A-Z0-9]{6,20}$/.test(extracted)) {
+      setGa4Msg({
+        kind: "err",
+        text: "Digite e salve um código válido (ex.: G-1J8ZR8NT4J) antes de testar.",
+      });
+      setTestingGa4(false);
+      return;
+    }
+
+    const scriptLoaded = Boolean(
+      document.querySelector(
+        `script[src*="googletagmanager.com/gtag/js?id=${encodeURIComponent(extracted)}"]`
+      )
+    );
+    const win = window as unknown as {
+      dataLayer?: unknown[];
+      gtag?: (...args: unknown[]) => void;
+    };
+    const hasGtag = typeof win.gtag === "function" && Array.isArray(win.dataLayer);
+    const consent = readCookieConsent();
+
+    if (!scriptLoaded || !hasGtag) {
+      setGa4Msg({
+        kind: "err",
+        text: `A tag ${extracted} ainda não foi carregada nesta aba. Clique em "Salvar Google Analytics" primeiro e teste novamente.`,
+      });
+      setTestingGa4(false);
+      return;
+    }
+
+    win.gtag?.("event", "neubas_admin_tag_test", {
+      send_to: extracted,
+      debug_source: "admin_panel",
+    });
+
+    const consentNote =
+      consent === "accepted"
+        ? "Cookies aceitos neste aparelho — abra 'Relatórios → Tempo real' no Google Analytics que o acesso já aparece em até 30 segundos."
+        : "Neste aparelho os cookies de análise ainda não foram aceitos (LGPD). Para ver o seu acesso no Tempo Real do Google, clique em Aceitar cookies no cardzinho do site.";
+
+    setGa4Msg({
+      kind: "ok",
+      text: `Tag ${extracted} conectada e funcionando! ${consentNote}`,
+    });
+    setTestingGa4(false);
   };
 
   return (
@@ -859,7 +924,9 @@ export function PaletteAndAnalyticsManager({
             Google Analytics 4 (GA4)
           </h3>
           <p className="text-xs text-[#3b1f1c]/75 mt-0.5 leading-relaxed">
-            Cole o <strong>ID de Métrica (G-XXXXXXXXXX)</strong> do Google Analytics para acompanhar origem das visitas, cidades e funil de vendas no painel do Google. Além disso, o contador próprio da Neubas já fica ativo automaticamente na aba <strong>Financeiro</strong>.
+            No Google Analytics 4, configure o fluxo como <strong>Web (Site)</strong> para{" "}
+            <strong className="font-mono">www.neubas.com.br</strong> e cole abaixo apenas o{" "}
+            <strong>ID de Métrica (G-XXXXXXXXXX)</strong> — você não precisa colar a tag HTML manualmente, pois o site já instala o código oficial do Google com aviso de cookies (LGPD). Esse único código já mede site e app instalado.
           </p>
         </div>
 
@@ -868,7 +935,7 @@ export function PaletteAndAnalyticsManager({
             type="text"
             value={ga4Id}
             onChange={(e) => setGa4Id(e.target.value)}
-            placeholder="Ex.: G-AB12CD34EF"
+            placeholder="Ex.: G-1J8ZR8NT4J"
             className="flex-1 min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FAF7F7] px-3 text-sm font-mono uppercase"
           />
           <button
@@ -878,11 +945,19 @@ export function PaletteAndAnalyticsManager({
           >
             {savingGa4 ? "Salvando..." : "Salvar Google Analytics"}
           </button>
+          <button
+            type="button"
+            disabled={testingGa4}
+            onClick={handleTestGa4}
+            className="min-h-[44px] px-4 rounded-xl bg-white hover:bg-[#FAF7F5] text-[#3b1f1c] border-2 border-[#3b1f1c] active-press text-xs font-bold whitespace-nowrap"
+          >
+            {testingGa4 ? "Testando..." : "Testar tag agora"}
+          </button>
         </form>
 
         {ga4Msg && (
           <p
-            className={`text-xs font-bold ${
+            className={`text-xs font-bold leading-relaxed ${
               ga4Msg.kind === "ok" ? "text-[#1E5631]" : "text-[#B81D38]"
             }`}
           >

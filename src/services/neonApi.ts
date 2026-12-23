@@ -207,6 +207,94 @@ async function compressImageIfNeeded(file: File): Promise<Blob> {
   });
 }
 
+/**
+ * Converts any chosen icon image (PNG, JPG, WebP, ICO, BMP, SVG, or high-res Canva export)
+ * into a crisp, square 512x512 PNG ready for browser favicons, iOS/Android PWA icons, and Neon upload.
+ */
+export async function prepareAppIconFile(file: File): Promise<File> {
+  if (file.size <= 0) {
+    throw new Error("Arquivo vazio. Escolha outra imagem para o ícone.");
+  }
+
+  const lowerName = file.name.toLowerCase();
+  const isSvgOrIco =
+    file.type === "image/svg+xml" ||
+    file.type === "image/x-icon" ||
+    file.type === "image/vnd.microsoft.icon" ||
+    file.type === "image/bmp" ||
+    /\.(svg|ico|bmp)$/i.test(lowerName);
+
+  const rasterized = await new Promise<Blob | null>((resolve) => {
+    const img = new Image();
+    const objectUrl = URL.createObjectURL(file);
+    const timeout = window.setTimeout(() => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(null);
+    }, 10_000);
+
+    img.onload = () => {
+      window.clearTimeout(timeout);
+      URL.revokeObjectURL(objectUrl);
+      const naturalW = img.naturalWidth || img.width || 512;
+      const naturalH = img.naturalHeight || img.height || 512;
+      const targetSize = 512;
+
+      const canvas = document.createElement("canvas");
+      canvas.width = targetSize;
+      canvas.height = targetSize;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        resolve(null);
+        return;
+      }
+
+      // Preserve aspect ratio cleanly inside the 512x512 square (cover-crop if nearly square, contain if wide/tall)
+      const ratio = naturalW / naturalH;
+      if (ratio >= 0.8 && ratio <= 1.25) {
+        const side = Math.min(naturalW, naturalH);
+        const sx = (naturalW - side) / 2;
+        const sy = (naturalH - side) / 2;
+        ctx.drawImage(img, sx, sy, side, side, 0, 0, targetSize, targetSize);
+      } else {
+        const scale = Math.min(targetSize / naturalW, targetSize / naturalH);
+        const drawW = Math.round(naturalW * scale);
+        const drawH = Math.round(naturalH * scale);
+        const dx = Math.round((targetSize - drawW) / 2);
+        const dy = Math.round((targetSize - drawH) / 2);
+        ctx.drawImage(img, dx, dy, drawW, drawH);
+      }
+
+      canvas.toBlob(
+        (blob) => {
+          resolve(blob && blob.size > 0 ? blob : null);
+        },
+        "image/png"
+      );
+    };
+
+    img.onerror = () => {
+      window.clearTimeout(timeout);
+      URL.revokeObjectURL(objectUrl);
+      resolve(null);
+    };
+
+    img.src = objectUrl;
+  });
+
+  if (rasterized) {
+    const baseName = file.name.replace(/\.[^.]+$/, "") || "neubas-icon";
+    return new File([rasterized], `${baseName}.png`, { type: "image/png" });
+  }
+
+  if (isSvgOrIco) {
+    throw new Error(
+      "Não foi possível converter este arquivo para PNG. Exporte seu ícone em PNG ou JPG e tente novamente."
+    );
+  }
+
+  return file;
+}
+
 async function uploadChunkedToNeon(
   blob: Blob,
   mimeType: string,
@@ -476,6 +564,19 @@ export async function saveBrandToNeon(
     return { synced: false, error: "Sessão da equipe não autenticada." };
   }
 
+  // Never send local-only idb:// preview URLs to Neon (would fail server URL validation)
+  const payload: BrandSettings = {
+    ...brand,
+    logoUrl:
+      brand.logoUrl && brand.logoUrl.startsWith("idb://")
+        ? undefined
+        : brand.logoUrl,
+    appIconUrl:
+      brand.appIconUrl && brand.appIconUrl.startsWith("idb://")
+        ? undefined
+        : brand.appIconUrl,
+  };
+
   try {
     const res = await fetch("/api/admin/brand", {
       method: "PUT",
@@ -483,7 +584,7 @@ export async function saveBrandToNeon(
         Authorization: `Bearer ${bearerToken}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify(brand),
+      body: JSON.stringify(payload),
     });
 
     if (res.ok) {
@@ -1319,3 +1420,102 @@ export async function fetchAdminPdvToday(): Promise<AdminPdvTodaySummary> {
     };
   }
 }
+
+export interface NeonDiagnosticsResult {
+  ok: boolean;
+  configured?: boolean;
+  latencyMs?: number;
+  dbSizeMb?: number;
+  freeLimitMb?: number;
+  mediaSizeMb?: number;
+  counts?: {
+    products: number;
+    orders: number;
+    customers: number;
+    abandonedCarts: number;
+    mediaAssets: number;
+  };
+  code?: string;
+  title?: string;
+  hint?: string;
+  checkedAt?: string;
+}
+
+export async function fetchAdminNeonDiagnostics(): Promise<NeonDiagnosticsResult> {
+  const token = await resolveAdminBearerToken();
+  if (!token) {
+    return {
+      ok: false,
+      title: "Sessão expirada",
+      hint: "Entre novamente no painel de admin para verificar a saúde do banco Neon.",
+    };
+  }
+
+  try {
+    const res = await fetch("/api/admin/neon-diagnostics", {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+    const data = (await res.json().catch(() => ({}))) as NeonDiagnosticsResult;
+    if (!res.ok) {
+      return {
+        ok: false,
+        configured: data.configured,
+        latencyMs: data.latencyMs,
+        code: data.code,
+        title: data.title || "Falha ao conectar no banco Neon",
+        hint:
+          data.hint ||
+          "Confira o status do projeto no painel do Neon (console.neon.tech) e a variável DATABASE_URL na Vercel.",
+        checkedAt: data.checkedAt,
+      };
+    }
+    return data;
+  } catch {
+    return {
+      ok: false,
+      title: "Sem conexão com o servidor",
+      hint: "Verifique sua internet e tente novamente.",
+    };
+  }
+}
+
+export async function downloadAdminNeonBackup(): Promise<{
+  ok: boolean;
+  filename?: string;
+  error?: string;
+}> {
+  const token = await resolveAdminBearerToken();
+  if (!token) {
+    return { ok: false, error: "Sessão expirada. Entre novamente no painel." };
+  }
+
+  try {
+    const res = await fetch("/api/admin/backup-export", {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      return {
+        ok: false,
+        error: errData.error || "Não foi possível gerar o backup do Neon agora.",
+      };
+    }
+    const blob = await res.blob();
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const filename = `neubas-backup-neon-${dateStamp}.json`;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    return { ok: true, filename };
+  } catch {
+    return { ok: false, error: "Erro de conexão ao baixar o backup do Neon." };
+  }
+}
+

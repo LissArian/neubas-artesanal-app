@@ -12,12 +12,14 @@ import {
 } from "./auth.ts";
 import {
   type BrandRow,
+  classifyNeonError,
   ensureSchema,
   getPool,
   isDatabaseConfigured,
   mapBrandRow,
   mapProductRow,
   type ProductRow,
+  resetPool,
 } from "./db.ts";
 import {
   ALLOWED_MEDIA_MIMES,
@@ -1393,7 +1395,7 @@ export function createApiRouter(): Router {
     next();
   });
 
-  // Health & status check (minimal metadata only)
+  // Health & status check (minimal metadata only, with 1 automatic pool-reset retry)
   router.get("/health", async (_req: Request, res: Response) => {
     const dbConfigured = isDatabaseConfigured();
     if (!dbConfigured) {
@@ -1401,14 +1403,40 @@ export function createApiRouter(): Router {
       return;
     }
 
-    try {
+    const probe = async () => {
       await ensureSchema();
       const pool = getPool();
       await pool.query("SELECT 1");
+    };
+
+    try {
+      await probe();
       res.json({ ok: true, database: "neon" });
-    } catch (err) {
-      console.error("Neon health check failed:", err);
-      res.status(503).json({ ok: false, database: "error" });
+    } catch (firstErr) {
+      const firstDiag = classifyNeonError(firstErr);
+      if (firstDiag.code === "timeout" || firstDiag.code === "connection_error") {
+        resetPool();
+        try {
+          await probe();
+          res.json({ ok: true, database: "neon" });
+          return;
+        } catch (retryErr) {
+          console.error("Neon health check failed after retry:", retryErr);
+          const retryDiag = classifyNeonError(retryErr);
+          res.status(503).json({
+            ok: false,
+            database: "error",
+            reason: retryDiag.code,
+          });
+          return;
+        }
+      }
+      console.error("Neon health check failed:", firstErr);
+      res.status(503).json({
+        ok: false,
+        database: "error",
+        reason: firstDiag.code,
+      });
     }
   });
 
@@ -1419,7 +1447,7 @@ export function createApiRouter(): Router {
       "Cache-Control",
       forceFresh
         ? "no-store, max-age=0"
-        : "public, max-age=10, s-maxage=30, stale-while-revalidate=300"
+        : "public, max-age=5, s-maxage=10, stale-while-revalidate=30"
     );
 
     const envHandle = sanitizeInfinitePayHandle(process.env.INFINITEPAY_HANDLE);
@@ -1469,14 +1497,32 @@ export function createApiRouter(): Router {
   });
 
   // Dynamic App Icon for Installed Mobile PWA (Android Chrome, iOS Safari & favicon)
-  const serveDynamicAppIcon = async (_req: Request, res: Response) => {
+  const serveDynamicAppIcon = async (req: Request, res: Response) => {
+    const applyIconCacheHeaders = (etag: string) => {
+      res.setHeader("ETag", etag);
+      res.setHeader("Cache-Control", "public, max-age=0, must-revalidate");
+      res.setHeader("CDN-Cache-Control", "public, max-age=0, must-revalidate");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Content-Security-Policy", "default-src 'none'");
+    };
+
+    const isNotModified = (etag: string): boolean => {
+      const ifNoneMatch = req.headers["if-none-match"];
+      if (typeof ifNoneMatch === "string" && ifNoneMatch.trim() === etag) {
+        applyIconCacheHeaders(etag);
+        res.status(304).end();
+        return true;
+      }
+      return false;
+    };
+
     const sendFallback = async () => {
+      const fallbackTag = `"icon-fallback-v1"`;
+      if (isNotModified(fallbackTag)) return;
       const png = await readFallbackAppIconPng();
       if (png) {
         res.setHeader("Content-Type", "image/png");
-        res.setHeader("Cache-Control", "public, max-age=300, must-revalidate");
-        res.setHeader("X-Content-Type-Options", "nosniff");
-        res.setHeader("Content-Security-Policy", "default-src 'none'");
+        applyIconCacheHeaders(fallbackTag);
         res.status(200).end(png);
         return;
       }
@@ -1504,6 +1550,8 @@ export function createApiRouter(): Router {
       if (rawIconUrl.startsWith("/api/media/")) {
         const mediaId = rawIconUrl.slice("/api/media/".length).split("?")[0];
         if (isValidMediaId(mediaId)) {
+          const mediaTag = `"icon-media-${mediaId}"`;
+          if (isNotModified(mediaTag)) return;
           const meta = await readMediaMetadata(mediaId);
           if (
             meta &&
@@ -1514,9 +1562,7 @@ export function createApiRouter(): Router {
             const bytes = await readMediaByteRange(meta, 0, meta.byteSize - 1);
             if (bytes && bytes.length > 0) {
               res.setHeader("Content-Type", meta.mimeType);
-              res.setHeader("Cache-Control", "public, max-age=300, must-revalidate");
-              res.setHeader("X-Content-Type-Options", "nosniff");
-              res.setHeader("Content-Security-Policy", "default-src 'none'");
+              applyIconCacheHeaders(mediaTag);
               res.setHeader("Content-Length", String(bytes.length));
               res.status(200).end(bytes);
               return;
@@ -1534,6 +1580,14 @@ export function createApiRouter(): Router {
           !parsed.password &&
           ALLOWED_ICON_PROXY_HOSTS.has(parsed.hostname.toLowerCase())
         ) {
+          const urlHash = crypto
+            .createHash("sha1")
+            .update(parsed.toString())
+            .digest("hex")
+            .slice(0, 16);
+          const proxyTag = `"icon-url-${urlHash}"`;
+          if (isNotModified(proxyTag)) return;
+
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), 8000);
           try {
@@ -1551,9 +1605,7 @@ export function createApiRouter(): Router {
               if (arrayBuf.byteLength > 0 && arrayBuf.byteLength <= 4 * 1024 * 1024) {
                 const buf = Buffer.from(arrayBuf);
                 res.setHeader("Content-Type", contentType);
-                res.setHeader("Cache-Control", "public, max-age=300, must-revalidate");
-                res.setHeader("X-Content-Type-Options", "nosniff");
-                res.setHeader("Content-Security-Policy", "default-src 'none'");
+                applyIconCacheHeaders(proxyTag);
                 res.setHeader("Content-Length", String(buf.length));
                 res.status(200).end(buf);
                 return;
@@ -1699,7 +1751,8 @@ export function createApiRouter(): Router {
     };
 
     res.setHeader("Content-Type", "application/manifest+json; charset=utf-8");
-    res.setHeader("Cache-Control", "no-cache, must-revalidate");
+    res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+    res.setHeader("CDN-Cache-Control", "no-store");
     res.status(200).send(JSON.stringify(manifest, null, 2));
   });
 
@@ -2317,21 +2370,27 @@ export function createApiRouter(): Router {
       }
 
       const body = (req.body ?? {}) as Record<string, unknown>;
-      const logoUrl = body.logoUrl ? sanitizeMediaUrl(body.logoUrl, "image") : null;
-      const appIconUrl = body.appIconUrl
-        ? sanitizeMediaUrl(body.appIconUrl, "image")
-        : null;
+      const rawLogo =
+        typeof body.logoUrl === "string" && !body.logoUrl.startsWith("idb://")
+          ? body.logoUrl.trim()
+          : "";
+      const rawAppIcon =
+        typeof body.appIconUrl === "string" && !body.appIconUrl.startsWith("idb://")
+          ? body.appIconUrl.trim()
+          : "";
+      const logoUrl = rawLogo ? sanitizeMediaUrl(rawLogo, "image") : null;
+      const appIconUrl = rawAppIcon ? sanitizeMediaUrl(rawAppIcon, "image") : null;
       const brandName = cleanString(body.brandName, 80) || null;
       const rawHandle = cleanString(body.infinitePayHandle, 50);
       const infinitePayHandle = rawHandle
         ? sanitizeInfinitePayHandle(rawHandle)
         : null;
 
-      if (body.logoUrl && !logoUrl) {
+      if (rawLogo && !logoUrl) {
         res.status(400).json({ error: "URL da logo inválida." });
         return;
       }
-      if (body.appIconUrl && !appIconUrl) {
+      if (rawAppIcon && !appIconUrl) {
         res.status(400).json({ error: "URL do ícone inválida." });
         return;
       }
@@ -4305,6 +4364,171 @@ export function createApiRouter(): Router {
       } catch (err) {
         console.error("GET /api/admin/pdv/today failed:", err);
         res.status(500).json({ error: "Falha ao carregar resumo do PDV." });
+      }
+    }
+  );
+
+  // Admin: Neon Postgres real-time health, storage usage & safe error diagnostics
+  router.get(
+    "/admin/neon-diagnostics",
+    requireAdmin,
+    async (_req: Request, res: Response) => {
+      if (!isDatabaseConfigured()) {
+        res.status(503).json({
+          ok: false,
+          configured: false,
+          code: "unconfigured",
+          title: "DATABASE_URL não configurada",
+          hint: "Configure a variável DATABASE_URL com a string do Neon nas variáveis de ambiente da Vercel.",
+        });
+        return;
+      }
+
+      const started = Date.now();
+      try {
+        await ensureSchema();
+        const pool = getPool();
+        const [
+          sizeRes,
+          countsRes,
+          mediaRes,
+        ] = await Promise.all([
+          pool.query<{ db_bytes: string }>(
+            `SELECT pg_database_size(current_database())::text AS db_bytes`
+          ),
+          pool.query<{
+            products_cnt: string;
+            orders_cnt: string;
+            customers_cnt: string;
+            carts_cnt: string;
+          }>(
+            `
+            SELECT
+              (SELECT COUNT(*) FROM products)::text AS products_cnt,
+              (SELECT COUNT(*) FROM orders)::text AS orders_cnt,
+              (SELECT COUNT(*) FROM customer_profiles)::text AS customers_cnt,
+              (SELECT COUNT(*) FROM abandoned_carts)::text AS carts_cnt
+            `
+          ),
+          pool.query<{ media_cnt: string; media_bytes: string }>(
+            `
+            SELECT
+              COUNT(*)::text AS media_cnt,
+              COALESCE(SUM(byte_size), 0)::text AS media_bytes
+            FROM media_assets
+            WHERE ready = true
+            `
+          ),
+        ]);
+
+        const latencyMs = Date.now() - started;
+        const dbBytes = Number(sizeRes.rows[0]?.db_bytes || 0);
+        const mediaBytes = Number(mediaRes.rows[0]?.media_bytes || 0);
+        const c = countsRes.rows[0];
+
+        res.json({
+          ok: true,
+          configured: true,
+          latencyMs,
+          dbSizeMb: Math.round((dbBytes / (1024 * 1024)) * 10) / 10,
+          freeLimitMb: 512,
+          mediaSizeMb: Math.round((mediaBytes / (1024 * 1024)) * 10) / 10,
+          counts: {
+            products: Number(c?.products_cnt || 0),
+            orders: Number(c?.orders_cnt || 0),
+            customers: Number(c?.customers_cnt || 0),
+            abandonedCarts: Number(c?.carts_cnt || 0),
+            mediaAssets: Number(mediaRes.rows[0]?.media_cnt || 0),
+          },
+          checkedAt: new Date().toISOString(),
+        });
+      } catch (err) {
+        console.error("GET /api/admin/neon-diagnostics failed:", err);
+        const diag = classifyNeonError(err);
+        res.status(503).json({
+          ok: false,
+          configured: true,
+          latencyMs: Date.now() - started,
+          code: diag.code,
+          title: diag.title,
+          hint: diag.hint,
+          checkedAt: new Date().toISOString(),
+        });
+      }
+    }
+  );
+
+  // Admin: 1-click full JSON backup of Neon data (catalog, brand, orders, customers, pricing & finance)
+  router.get(
+    "/admin/backup-export",
+    requireAdmin,
+    async (_req: Request, res: Response) => {
+      if (!isDatabaseConfigured()) {
+        res.status(503).json({ error: "Banco Neon não configurado neste ambiente." });
+        return;
+      }
+
+      try {
+        await ensureSchema();
+        const pool = getPool();
+        const [
+          productsRes,
+          brandRes,
+          ordersRes,
+          customersRes,
+          cartsRes,
+          newsletterRes,
+          messagesRes,
+          adminStateRes,
+        ] = await Promise.all([
+          pool.query(`SELECT * FROM products ORDER BY sort_order ASC, created_at DESC`),
+          pool.query(`SELECT * FROM brand_settings`),
+          pool.query(`SELECT * FROM orders ORDER BY created_at DESC LIMIT 2000`),
+          pool.query(`SELECT * FROM customer_profiles ORDER BY updated_at DESC LIMIT 2000`),
+          pool.query(`SELECT * FROM abandoned_carts ORDER BY updated_at DESC LIMIT 500`),
+          pool.query(`SELECT * FROM newsletter_subscribers ORDER BY created_at DESC LIMIT 2000`),
+          pool.query(`SELECT * FROM contact_messages ORDER BY created_at DESC LIMIT 1000`),
+          pool.query(`SELECT key, payload_json, updated_at FROM neubas_admin_state`),
+        ]);
+
+        const backup = {
+          app: "Neubas Confeitaria Artesanal",
+          source: "neon-postgres",
+          exportedAt: new Date().toISOString(),
+          counts: {
+            products: productsRes.rows.length,
+            orders: ordersRes.rows.length,
+            customers: customersRes.rows.length,
+            abandonedCarts: cartsRes.rows.length,
+            newsletterSubscribers: newsletterRes.rows.length,
+            contactMessages: messagesRes.rows.length,
+            adminModules: adminStateRes.rows.length,
+          },
+          data: {
+            products: productsRes.rows,
+            brandSettings: brandRes.rows,
+            orders: ordersRes.rows,
+            customerProfiles: customersRes.rows,
+            abandonedCarts: cartsRes.rows,
+            newsletterSubscribers: newsletterRes.rows,
+            contactMessages: messagesRes.rows,
+            adminState: adminStateRes.rows,
+          },
+        };
+
+        const dateStamp = new Date().toISOString().slice(0, 10);
+        res.setHeader("Content-Type", "application/json; charset=utf-8");
+        res.setHeader(
+          "Content-Disposition",
+          `attachment; filename="neubas-backup-neon-${dateStamp}.json"`
+        );
+        res.status(200).send(JSON.stringify(backup, null, 2));
+      } catch (err) {
+        console.error("GET /api/admin/backup-export failed:", err);
+        const diag = classifyNeonError(err);
+        res.status(503).json({
+          error: `${diag.title}. ${diag.hint}`,
+        });
       }
     }
   );

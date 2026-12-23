@@ -36,6 +36,7 @@ import {
   ChristmasWreathBadge,
 } from "./components/ChristmasDecor";
 import { ClubNeubas } from "./components/ClubNeubas";
+import { CookieConsentBanner } from "./components/CookieConsentBanner";
 import {
   HowToBuyModal,
   LocationOnboardingModal,
@@ -46,6 +47,13 @@ import { OndeEstamosSection } from "./components/OndeEstamosSection";
 import { OfflineIndicator, PWAInstallButton } from "./components/PWAInstallButton";
 import { ReelsCarousel } from "./components/ReelsCarousel";
 import { buildWhatsAppUrl, formatBRL, STORAGE_KEYS } from "./config/neubasConfig";
+import {
+  applyGa4Consent,
+  type CookieConsentChoice,
+  DEFAULT_GA4_MEASUREMENT_ID,
+  readCookieConsent,
+  saveCookieConsent,
+} from "./utils/cookieConsent";
 import { isBeforeChristmasDeadline } from "./utils/deliverySchedule";
 import {
   BASKET_TIERS,
@@ -280,45 +288,91 @@ export default function App() {
     root.style.setProperty("--neubas-soft", activeThemePalette.softSurface);
   }, [activeThemePalette]);
 
-  // Inject Google Analytics 4 (GA4) cleanly when Measurement ID is configured
-  const ga4Id = brand.analytics?.ga4MeasurementId?.trim().toUpperCase() || "";
+  // LGPD Cookie Consent state ("accepted" | "rejected" | null)
+  const [cookieConsent, setCookieConsent] = useState<CookieConsentChoice | null>(
+    () => readCookieConsent()
+  );
+  const [cookiePrefsOpen, setCookiePrefsOpen] = useState(false);
+
+  // Inject / sync Google Analytics 4 (GA4) with strict LGPD Google Consent Mode v2
+  const configuredGa4 = brand.analytics?.ga4MeasurementId;
+  const ga4Id =
+    configuredGa4 === ""
+      ? ""
+      : configuredGa4?.trim().toUpperCase() || DEFAULT_GA4_MEASUREMENT_ID;
+
   useEffect(() => {
-    if (!/^G-[A-Z0-9]{6,20}$/.test(ga4Id)) return;
-    const scriptId = "neubas-ga4-gtag";
     const win = window as unknown as {
       dataLayer?: unknown[];
       gtag?: (...args: unknown[]) => void;
+      [key: string]: unknown;
     };
-    if (!document.getElementById(scriptId)) {
+
+    if (!/^G-[A-Z0-9]{6,20}$/.test(ga4Id)) {
+      win[`ga-disable-${DEFAULT_GA4_MEASUREMENT_ID}`] = true;
+      applyGa4Consent("rejected", DEFAULT_GA4_MEASUREMENT_ID);
+      return;
+    }
+
+    const existingScript = document.querySelector<HTMLScriptElement>(
+      `script[src*="googletagmanager.com/gtag/js?id=${encodeURIComponent(ga4Id)}"]`
+    );
+    if (!existingScript) {
       const s = document.createElement("script");
-      s.id = scriptId;
+      s.id = `neubas-ga4-gtag-${ga4Id}`;
       s.async = true;
       s.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(ga4Id)}`;
       document.head.appendChild(s);
-      win.dataLayer = win.dataLayer || [];
+    }
+
+    win.dataLayer = win.dataLayer || [];
+    if (typeof win.gtag !== "function") {
       win.gtag = function gtag(...args: unknown[]) {
         win.dataLayer?.push(args);
       };
       win.gtag("js", new Date());
     }
-    win.gtag?.("config", ga4Id, { send_page_view: false });
-  }, [ga4Id]);
 
-  // Track storefront views (built-in Neon counter + GA4 when enabled), ignoring /#/admin
+    applyGa4Consent(cookieConsent, ga4Id);
+
+    if (cookieConsent !== "rejected") {
+      win.gtag("config", ga4Id, {
+        send_page_view: false,
+        app_mode: isStandalonePwa ? "app_instalado" : "site_navegador",
+      });
+    }
+  }, [ga4Id, isStandalonePwa, cookieConsent]);
+
+  // Track storefront views (built-in Neon counter + GA4 only when visitor accepted cookies)
   useEffect(() => {
     if (isAdminRoute) return;
     const viewPath = `/${activeTab}`;
     void recordPageViewToNeon(viewPath);
-    if (/^G-[A-Z0-9]{6,20}$/.test(ga4Id)) {
+    if (cookieConsent === "accepted" && /^G-[A-Z0-9]{6,20}$/.test(ga4Id)) {
       const win = window as unknown as {
         gtag?: (...args: unknown[]) => void;
       };
       win.gtag?.("event", "page_view", {
         page_path: viewPath,
         page_title: `Neubas · ${activeTab}`,
+        app_mode: isStandalonePwa ? "app_instalado" : "site_navegador",
       });
     }
-  }, [activeTab, isAdminRoute, ga4Id]);
+  }, [activeTab, isAdminRoute, ga4Id, isStandalonePwa, cookieConsent]);
+
+  const handleAcceptCookies = useCallback(() => {
+    saveCookieConsent("accepted");
+    setCookieConsent("accepted");
+    setCookiePrefsOpen(false);
+    applyGa4Consent("accepted", ga4Id);
+  }, [ga4Id]);
+
+  const handleRejectCookies = useCallback(() => {
+    saveCookieConsent("rejected");
+    setCookieConsent("rejected");
+    setCookiePrefsOpen(false);
+    applyGa4Consent("rejected", ga4Id);
+  }, [ga4Id]);
 
   // Debounced abandoned-cart / active-bag sync for recovery in Admin Panel
   useEffect(() => {
@@ -628,19 +682,17 @@ export default function App() {
   }, [catalogLoaded, products, brand.brandName, activeInPersonEvents]);
 
   // Automatically pull fresh catalog/logo/prices when switching back to the app on mobile
+  // (skip while inside /#/admin so returning from the phone's gallery picker never overwrites a newly uploaded icon/logo)
   useEffect(() => {
     const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") {
+      if (document.visibilityState === "visible" && !isAdminRoute) {
         void refreshProducts();
-        if (isStaffAuthenticated) {
-          void refreshAdminCatalog();
-        }
       }
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () =>
       document.removeEventListener("visibilitychange", onVisibilityChange);
-  }, [isStaffAuthenticated, refreshProducts, refreshAdminCatalog]);
+  }, [isAdminRoute, refreshProducts]);
 
   // Listen to /#/admin hash navigation
   useEffect(() => {
@@ -1272,20 +1324,23 @@ export default function App() {
     showToast("Sessão da equipe encerrada.");
   };
 
-  const handleUpdateBrand = async (next: BrandSettings) => {
+  const handleUpdateBrand = async (
+    next: BrandSettings
+  ): Promise<{ ok: boolean; synced: boolean; error?: string }> => {
     setBrand(next);
     saveBrandSettings(next);
     const neonRes = await saveBrandToNeon(next);
     if (neonRes.synced) {
       setSheetsStatus((prev) => ({ ...prev, source: "neon" }));
       showToast("Configurações salvas no Neon para todos os aparelhos!");
-      return;
+      return { ok: true, synced: true };
     }
     if (neonRes.error && !neonRes.unconfigured) {
       showToast(neonRes.error);
-      return;
+      return { ok: false, synced: false, error: neonRes.error };
     }
     showToast("Configurações atualizadas localmente!");
+    return { ok: true, synced: false };
   };
 
   const handleCreateProduct = async (product: Product) => {
@@ -2130,6 +2185,13 @@ export default function App() {
                 >
                   Falar no WhatsApp
                 </a>
+                <button
+                  type="button"
+                  onClick={() => setCookiePrefsOpen(true)}
+                  className="text-[#432724]/70 hover:text-[#B81D38] transition-colors"
+                >
+                  Preferências de cookies
+                </button>
               </div>
             </div>
           </div>
@@ -2289,6 +2351,22 @@ export default function App() {
         onLocationDetected={handleSelectLocation}
         onClose={() => setCheckoutOpen(false)}
         onOrderCompleted={handleOrderCompleted}
+      />
+
+      {/* LGPD Cookie Consent Card */}
+      <CookieConsentBanner
+        visible={
+          !isAdminRoute &&
+          !locationModalOpen &&
+          !checkoutOpen &&
+          !bagOpen &&
+          (cookieConsent === null || cookiePrefsOpen)
+        }
+        currentChoice={cookieConsent}
+        hasFloatingBasketBar={showFloatingBasketBar}
+        onAccept={handleAcceptCookies}
+        onReject={handleRejectCookies}
+        onClose={() => setCookiePrefsOpen(false)}
       />
     </div>
   );

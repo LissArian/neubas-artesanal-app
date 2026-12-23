@@ -6,6 +6,8 @@ import {
   ClipboardList,
   Compass,
   Crown,
+  Database,
+  Download,
   ExternalLink,
   Eye,
   EyeOff,
@@ -48,8 +50,12 @@ import {
   useResolvedMedia,
 } from "../services/mediaStore";
 import {
+  downloadAdminNeonBackup,
+  fetchAdminNeonDiagnostics,
   type InfinitePayTestResult,
   loginAdminSession,
+  type NeonDiagnosticsResult,
+  prepareAppIconFile,
   resolveExternalMediaLink,
   testInfinitePayConnection,
   uploadMediaAsset,
@@ -116,7 +122,9 @@ interface AdminPanelProps {
   onUpdateProduct: (product: Product) => Promise<void>;
   onToggleVisibility: (product: Product) => Promise<void>;
   onDeleteProduct: (product: Product) => Promise<void>;
-  onUpdateBrand: (next: BrandSettings) => Promise<void>;
+  onUpdateBrand: (
+    next: BrandSettings
+  ) => Promise<{ ok?: boolean; synced?: boolean; error?: string } | void>;
   onRefreshFromSheets: () => Promise<void>;
 }
 
@@ -783,7 +791,9 @@ interface BrandIdentityManagerProps {
   isFirebaseAdmin?: boolean;
   firebaseUserEmail?: string;
   refreshing: boolean;
-  onUpdateBrand: (next: BrandSettings) => Promise<void>;
+  onUpdateBrand: (
+    next: BrandSettings
+  ) => Promise<{ ok?: boolean; synced?: boolean; error?: string } | void>;
   onGoogleSignIn?: (forceAccountPicker?: boolean) => Promise<{ ok: boolean; error?: string }>;
   onRefreshFromSheets: () => Promise<void>;
 }
@@ -798,9 +808,6 @@ function BrandIdentityManager({
   onGoogleSignIn,
   onRefreshFromSheets,
 }: BrandIdentityManagerProps) {
-  const logoInputRef = useRef<HTMLInputElement | null>(null);
-  const iconInputRef = useRef<HTMLInputElement | null>(null);
-
   const [logoUrlInput, setLogoUrlInput] = useState(
     isStoredMediaUrl(brand.logoUrl) ? "" : brand.logoUrl ?? ""
   );
@@ -816,6 +823,41 @@ function BrandIdentityManager({
     useState<InfinitePayTestResult | null>(null);
   const [uploading, setUploading] = useState<"logo" | "icon" | null>(null);
   const [brandError, setBrandError] = useState("");
+  const [logoStatus, setLogoStatus] = useState<{ type: "ok" | "error"; text: string } | null>(null);
+  const [iconStatus, setIconStatus] = useState<{ type: "ok" | "error"; text: string } | null>(null);
+  const [iconImgFailed, setIconImgFailed] = useState(false);
+  const [checkingNeon, setCheckingNeon] = useState(false);
+  const [neonDiag, setNeonDiag] = useState<NeonDiagnosticsResult | null>(null);
+  const [downloadingBackup, setDownloadingBackup] = useState(false);
+  const [backupMsg, setBackupMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(
+    null
+  );
+
+  const handleCheckNeonHealth = async () => {
+    setCheckingNeon(true);
+    setBackupMsg(null);
+    const res = await fetchAdminNeonDiagnostics();
+    setNeonDiag(res);
+    setCheckingNeon(false);
+  };
+
+  const handleDownloadBackup = async () => {
+    setDownloadingBackup(true);
+    setBackupMsg(null);
+    const res = await downloadAdminNeonBackup();
+    setDownloadingBackup(false);
+    if (res.ok) {
+      setBackupMsg({
+        kind: "ok",
+        text: `Backup salvo (${res.filename})! Guarde esse arquivo no seu computador ou Google Drive como cópia de segurança.`,
+      });
+    } else {
+      setBackupMsg({
+        kind: "err",
+        text: res.error || "Não foi possível baixar o backup agora.",
+      });
+    }
+  };
 
   useEffect(() => {
     setInfinitePayInput(brand.infinitePayHandle ?? "");
@@ -823,6 +865,10 @@ function BrandIdentityManager({
 
   const resolvedLogo = useResolvedMedia(brand.logoUrl);
   const resolvedIcon = useResolvedMedia(brand.appIconUrl);
+
+  useEffect(() => {
+    setIconImgFailed(false);
+  }, [resolvedIcon]);
 
   const handleSaveInfinitePay = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -835,11 +881,14 @@ function BrandIdentityManager({
       return;
     }
     setSavingHandle(true);
-    await onUpdateBrand({
+    const res = await onUpdateBrand({
       ...brand,
       infinitePayHandle: cleaned || undefined,
     });
     setSavingHandle(false);
+    if (res && res.ok === false && res.error) {
+      setBrandError(res.error);
+    }
   };
 
   const handleUploadBrandAsset = async (
@@ -850,47 +899,79 @@ function BrandIdentityManager({
     e.target.value = "";
     if (!file) return;
 
+    const setStatus = kind === "logo" ? setLogoStatus : setIconStatus;
     setBrandError("");
+    setStatus(null);
     setUploading(kind);
     try {
-      const uploaded = await uploadMediaAsset(file, "image");
+      // Automatically convert any chosen icon (PNG, JPG, WebP, ICO, BMP, SVG or high-res Canva export)
+      // into a crisp 512x512 PNG so favicons, iOS/Android PWA icons, and Neon upload always succeed.
+      const readyFile = kind === "icon" ? await prepareAppIconFile(file) : file;
+      const uploaded = await uploadMediaAsset(readyFile, "image");
       const previous = kind === "logo" ? brand.logoUrl : brand.appIconUrl;
       if (isIdbMediaUrl(previous)) {
         await deleteLocalMedia(previous);
       }
       if (kind === "logo") {
         setLogoUrlInput("");
-        await onUpdateBrand({ ...brand, logoUrl: uploaded.url });
+        const saveRes = await onUpdateBrand({ ...brand, logoUrl: uploaded.url });
+        if (saveRes && saveRes.ok === false && saveRes.error) {
+          setStatus({ type: "error", text: saveRes.error });
+        } else {
+          setStatus({
+            type: "ok",
+            text: uploaded.cloud
+              ? "Logo salva no Neon para todos os aparelhos!"
+              : "Logo salva neste aparelho!",
+          });
+        }
       } else {
         setIconUrlInput("");
-        await onUpdateBrand({ ...brand, appIconUrl: uploaded.url });
+        setIconImgFailed(false);
+        const saveRes = await onUpdateBrand({ ...brand, appIconUrl: uploaded.url });
+        if (saveRes && saveRes.ok === false && saveRes.error) {
+          setStatus({ type: "error", text: saveRes.error });
+        } else {
+          setStatus({
+            type: "ok",
+            text: uploaded.cloud
+              ? "Novo ícone 512×512 salvo no Neon com sucesso!"
+              : "Novo ícone salvo neste aparelho!",
+          });
+        }
       }
     } catch (err) {
-      setBrandError(
+      const msg =
         err instanceof Error
           ? err.message
-          : "Não foi possível salvar a imagem."
-      );
+          : "Não foi possível salvar a imagem. Tente outro arquivo PNG ou JPG.";
+      setStatus({ type: "error", text: msg });
+      setBrandError(msg);
     } finally {
       setUploading(null);
     }
   };
 
   const handleApplyBrandUrl = async (kind: "logo" | "icon") => {
+    const setStatus = kind === "logo" ? setLogoStatus : setIconStatus;
     setBrandError("");
+    setStatus(null);
     const raw = (kind === "logo" ? logoUrlInput : iconUrlInput).trim();
     if (!raw) {
-      setBrandError("Cole um link HTTPS válido (Google Drive, Google Fotos ou URL direta).");
+      setStatus({
+        type: "error",
+        text: "Cole um link HTTPS válido (Google Drive, Google Fotos ou URL direta).",
+      });
       return;
     }
     setUploading(kind);
     const resolved = await resolveExternalMediaLink(raw, "image");
     setUploading(null);
     if (!resolved.ok || !resolved.url) {
-      setBrandError(
+      const msg =
         resolved.error ||
-          "Link inválido. Use um endereço seguro começando com https:// (Google Drive, Google Fotos ou imagem direta)."
-      );
+        "Link inválido. Use um endereço seguro começando com https:// (Google Drive, Google Fotos ou imagem direta).";
+      setStatus({ type: "error", text: msg });
       return;
     }
     const previous = kind === "logo" ? brand.logoUrl : brand.appIconUrl;
@@ -899,15 +980,28 @@ function BrandIdentityManager({
     }
     if (kind === "logo") {
       setLogoUrlInput(resolved.url);
-      await onUpdateBrand({ ...brand, logoUrl: resolved.url });
+      const saveRes = await onUpdateBrand({ ...brand, logoUrl: resolved.url });
+      if (saveRes && saveRes.ok === false && saveRes.error) {
+        setStatus({ type: "error", text: saveRes.error });
+      } else {
+        setStatus({ type: "ok", text: "Logo atualizada com sucesso!" });
+      }
     } else {
       setIconUrlInput(resolved.url);
-      await onUpdateBrand({ ...brand, appIconUrl: resolved.url });
+      setIconImgFailed(false);
+      const saveRes = await onUpdateBrand({ ...brand, appIconUrl: resolved.url });
+      if (saveRes && saveRes.ok === false && saveRes.error) {
+        setStatus({ type: "error", text: saveRes.error });
+      } else {
+        setStatus({ type: "ok", text: "Novo ícone aplicado com sucesso!" });
+      }
     }
   };
 
   const handleClearBrandAsset = async (kind: "logo" | "icon") => {
+    const setStatus = kind === "logo" ? setLogoStatus : setIconStatus;
     setBrandError("");
+    setStatus(null);
     const previous = kind === "logo" ? brand.logoUrl : brand.appIconUrl;
     if (isIdbMediaUrl(previous)) {
       await deleteLocalMedia(previous);
@@ -977,24 +1071,23 @@ function BrandIdentityManager({
         </div>
 
         <div className="flex flex-col sm:flex-row gap-2">
-          <input
-            ref={logoInputRef}
-            type="file"
-            accept="image/*"
-            onChange={(e) => handleUploadBrandAsset("logo", e)}
-            className="hidden"
-          />
-          <button
-            type="button"
-            onClick={() => logoInputRef.current?.click()}
-            disabled={uploading === "logo"}
-            className="min-h-[44px] px-4 rounded-xl bg-[#B3243F] text-white border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+          <label
+            className={`min-h-[44px] px-4 rounded-xl bg-[#B3243F] text-white border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+              uploading === "logo" ? "opacity-60 pointer-events-none" : ""
+            }`}
           >
+            <input
+              type="file"
+              accept="image/*,.png,.jpg,.jpeg,.webp"
+              disabled={uploading === "logo"}
+              onChange={(e) => handleUploadBrandAsset("logo", e)}
+              className="sr-only"
+            />
             <Upload className="w-4 h-4" />
             <span>
               {uploading === "logo" ? "Salvando logo..." : "Subir logo (PNG ou JPG)"}
             </span>
-          </button>
+          </label>
 
           <div className="flex-1 flex gap-2">
             <input
@@ -1012,13 +1105,26 @@ function BrandIdentityManager({
             />
             <button
               type="button"
+              disabled={uploading === "logo"}
               onClick={() => handleApplyBrandUrl("logo")}
-              className="min-h-[44px] px-3.5 rounded-xl bg-white border-2 border-[#3b1f1c] text-xs font-bold active-press whitespace-nowrap"
+              className="min-h-[44px] px-3.5 rounded-xl bg-white border-2 border-[#3b1f1c] text-xs font-bold active-press whitespace-nowrap disabled:opacity-60"
             >
               Aplicar
             </button>
           </div>
         </div>
+
+        {logoStatus && (
+          <div
+            className={`rounded-xl border px-3 py-2 text-xs font-bold ${
+              logoStatus.type === "ok"
+                ? "border-[#1E5631]/35 bg-[#F2F8F4] text-[#1E5631]"
+                : "border-[#B3243F]/40 bg-[#FFF5F5] text-[#B3243F]"
+            }`}
+          >
+            {logoStatus.text}
+          </div>
+        )}
       </section>
 
       {/* 2. Ícone do Aplicativo (Favicon / Tela Inicial) */}
@@ -1048,11 +1154,12 @@ function BrandIdentityManager({
         <div className="rounded-xl border-2 border-[#3b1f1c] bg-[#FAF7F7] p-3.5 flex items-center gap-4">
           <div className="flex flex-col items-center gap-1 shrink-0">
             <div className="w-16 h-16 rounded-2xl border-[2.5px] border-[#3b1f1c] shadow-neubas-sm overflow-hidden bg-[#B3243F] flex items-center justify-center">
-              {resolvedIcon ? (
+              {resolvedIcon && !iconImgFailed ? (
                 <img
                   src={resolvedIcon}
                   alt="Prévia do ícone do aplicativo"
                   referrerPolicy="no-referrer"
+                  onError={() => setIconImgFailed(true)}
                   className="w-full h-full object-cover"
                 />
               ) : (
@@ -1074,30 +1181,29 @@ function BrandIdentityManager({
               </span>
             </p>
             <p>
-              Ao enviar ou colar um link, o ícone do site e da instalação no celular atualizam automaticamente. Se você já tinha o app instalado na tela inicial antes, basta remover o atalho antigo e instalar novamente para o celular mostrar o ícone novo.
+              Aceita PNG, JPG, WebP, ICO ou SVG — o app converte e ajusta automaticamente para 512×512 PNG. Se o app já estava instalado no celular, remova o atalho antigo e instale novamente para exibir o ícone novo.
             </p>
           </div>
         </div>
 
         <div className="flex flex-col sm:flex-row gap-2">
-          <input
-            ref={iconInputRef}
-            type="file"
-            accept="image/*"
-            onChange={(e) => handleUploadBrandAsset("icon", e)}
-            className="hidden"
-          />
-          <button
-            type="button"
-            onClick={() => iconInputRef.current?.click()}
-            disabled={uploading === "icon"}
-            className="min-h-[44px] px-4 rounded-xl bg-[#5A2A45] text-white border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+          <label
+            className={`min-h-[44px] px-4 rounded-xl bg-[#5A2A45] text-white border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+              uploading === "icon" ? "opacity-60 pointer-events-none" : ""
+            }`}
           >
+            <input
+              type="file"
+              accept="image/*,.png,.jpg,.jpeg,.webp,.ico,.svg"
+              disabled={uploading === "icon"}
+              onChange={(e) => handleUploadBrandAsset("icon", e)}
+              className="sr-only"
+            />
             <Upload className="w-4 h-4" />
             <span>
-              {uploading === "icon" ? "Salvando ícone..." : "Subir ícone do celular"}
+              {uploading === "icon" ? "Convertendo e salvando..." : "Subir novo ícone"}
             </span>
-          </button>
+          </label>
 
           <div className="flex-1 flex gap-2">
             <input
@@ -1115,13 +1221,26 @@ function BrandIdentityManager({
             />
             <button
               type="button"
+              disabled={uploading === "icon"}
               onClick={() => handleApplyBrandUrl("icon")}
-              className="min-h-[44px] px-3.5 rounded-xl bg-white border-2 border-[#3b1f1c] text-xs font-bold active-press whitespace-nowrap"
+              className="min-h-[44px] px-3.5 rounded-xl bg-white border-2 border-[#3b1f1c] text-xs font-bold active-press whitespace-nowrap disabled:opacity-60"
             >
               Aplicar
             </button>
           </div>
         </div>
+
+        {iconStatus && (
+          <div
+            className={`rounded-xl border px-3 py-2 text-xs font-bold ${
+              iconStatus.type === "ok"
+                ? "border-[#1E5631]/35 bg-[#F2F8F4] text-[#1E5631]"
+                : "border-[#B3243F]/40 bg-[#FFF5F5] text-[#B3243F]"
+            }`}
+          >
+            {iconStatus.text}
+          </div>
+        )}
       </section>
 
       {/* 3. InfinitePay (Pagamento Online Pix e Cartão) */}
@@ -1251,16 +1370,26 @@ function BrandIdentityManager({
       </section>
 
       {/* 3.5. Paleta Oficial & Sazonal + Google Analytics 4 */}
-      <PaletteAndAnalyticsManager brand={brand} onUpdateBrand={onUpdateBrand} />
+      <PaletteAndAnalyticsManager
+        brand={brand}
+        onUpdateBrand={async (next) => {
+          await onUpdateBrand(next);
+        }}
+      />
 
       {/* 3.6. Alertas Automáticos (Push, WhatsApp, Instagram/Webhook) */}
       <OwnerAlertsConfigCard />
 
       {/* 3.7. Frete para Pinheiros - ES, Correios & Decoração de Natal */}
-      <ShippingAndThemeManager brand={brand} onUpdateBrand={onUpdateBrand} />
+      <ShippingAndThemeManager
+        brand={brand}
+        onUpdateBrand={async (next) => {
+          await onUpdateBrand(next);
+        }}
+      />
 
-      {/* 4. Status do Banco Neon & Login Google */}
-      <section className="rounded-2xl border-2 border-[#3b1f1c] bg-white p-4 space-y-3">
+      {/* 4. Status do Banco Neon, Saúde & Backup Completo (Google Sheets desvinculado) */}
+      <section className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-white p-4 sm:p-5 shadow-neubas-sm space-y-3.5">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
           <div className="flex items-start gap-2.5">
             {sheetsStatus.source === "neon" ? (
@@ -1269,17 +1398,20 @@ function BrandIdentityManager({
               <WifiOff className="w-5 h-5 text-[#B3243F] shrink-0 mt-0.5" />
             )}
             <div className="text-xs text-[#3b1f1c]/85 space-y-0.5">
+              <p className="text-[11px] font-bold text-[#1E5631]">
+                Banco único · Google Sheets desvinculado
+              </p>
               <p className="font-bold text-sm text-[#3b1f1c]">
                 {sheetsStatus.source === "neon"
                   ? `Banco Neon conectado (${sheetsStatus.count} produtos)`
-                  : `Modo local ativo (${sheetsStatus.count} produtos)`}
+                  : `Banco Neon offline ou local (${sheetsStatus.count} produtos em cache)`}
               </p>
-              <p>
+              <p className="leading-relaxed">
                 {sheetsStatus.source === "neon"
                   ? isFirebaseAdmin
-                    ? `Conectada com Google (${firebaseUserEmail}). Todas as fotos, vídeos 4K, produtos e configurações salvam direto no banco Neon para celular e computador.`
-                    : "Todas as fotos, vídeos 4K, produtos e configurações salvam direto no banco Neon para celular e computador."
-                  : "No site publicado na Vercel com Neon conectado, todas as fotos, vídeos 4K e alterações sincronizam automaticamente em todos os aparelhos."}
+                    ? `Conectada com Google (${firebaseUserEmail}). Todos os produtos, pedidos, precificação, fotos e vídeos ficam salvos exclusivamente no banco Neon.`
+                    : "Todos os produtos, pedidos, precificação, fotos e vídeos ficam salvos exclusivamente no banco Neon."
+                  : "Enquanto o Neon não responde, o cardápio continua visível pelo cache local. Clique em Verificar saúde do Neon abaixo para ver o motivo exato."}
               </p>
             </div>
           </div>
@@ -1294,6 +1426,79 @@ function BrandIdentityManager({
             <span>Sincronizar agora</span>
           </button>
         </div>
+
+        {/* Saúde do Neon + Backup Completo em 1 clique */}
+        <div className="flex flex-wrap gap-2 pt-2 border-t border-[#3b1f1c]/15">
+          <button
+            type="button"
+            onClick={() => void handleCheckNeonHealth()}
+            disabled={checkingNeon}
+            className="min-h-[42px] px-3.5 rounded-xl bg-[#FAF7F5] hover:bg-[#F3ECE8] text-[#3b1f1c] border-2 border-[#3b1f1c] active-press text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Database className="w-3.5 h-3.5 text-[#1E5631]" />
+            <span>{checkingNeon ? "Verificando Neon..." : "Verificar saúde do Neon"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleDownloadBackup()}
+            disabled={downloadingBackup}
+            className="min-h-[42px] px-3.5 rounded-xl bg-[#1E5631] hover:bg-[#174627] text-white border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>
+              {downloadingBackup
+                ? "Gerando backup..."
+                : "Baixar backup completo (JSON)"}
+            </span>
+          </button>
+        </div>
+
+        {neonDiag && (
+          <div
+            className={`rounded-xl border-2 p-3 text-xs space-y-1.5 ${
+              neonDiag.ok
+                ? "border-[#1E5631] bg-[#1E5631]/5 text-[#3b1f1c]"
+                : "border-[#B3243F] bg-[#B3243F]/5 text-[#3b1f1c]"
+            }`}
+          >
+            {neonDiag.ok ? (
+              <>
+                <p className="font-bold text-[#1E5631]">
+                  Neon saudável e respondendo em {neonDiag.latencyMs ?? 0} ms
+                </p>
+                <p className="tabular-nums text-[#3b1f1c]/85">
+                  Espaço usado: <strong>{neonDiag.dbSizeMb ?? 0} MB</strong> de{" "}
+                  <strong>{neonDiag.freeLimitMb ?? 512} MB</strong> (mídias:{" "}
+                  {neonDiag.mediaSizeMb ?? 0} MB) ·{" "}
+                  {neonDiag.counts?.products ?? 0} produtos ·{" "}
+                  {neonDiag.counts?.orders ?? 0} pedidos ·{" "}
+                  {neonDiag.counts?.customers ?? 0} clientes ·{" "}
+                  {neonDiag.counts?.mediaAssets ?? 0} arquivos
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="font-bold text-[#B3243F]">
+                  {neonDiag.title || "Erro ao conectar no Neon"}
+                </p>
+                {neonDiag.hint && (
+                  <p className="text-[#3b1f1c]/85 leading-relaxed">{neonDiag.hint}</p>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
+        {backupMsg && (
+          <p
+            className={`text-xs font-bold leading-relaxed ${
+              backupMsg.kind === "ok" ? "text-[#1E5631]" : "text-[#B3243F]"
+            }`}
+          >
+            {backupMsg.text}
+          </p>
+        )}
 
         {!isFirebaseAdmin && onGoogleSignIn && (
           <div className="flex flex-wrap gap-2 pt-1 border-t border-[#3b1f1c]/15">
@@ -2026,7 +2231,9 @@ export function AdminPanel({
         <AdminHomeShowcase
           brand={brand}
           products={products}
-          onUpdateBrand={onUpdateBrand}
+          onUpdateBrand={async (next) => {
+            await onUpdateBrand(next);
+          }}
           onJumpToEditProduct={(product) => {
             setAdminSection("produtos");
             setProductSearch("");
@@ -2048,7 +2255,9 @@ export function AdminPanel({
       ) : adminSection === "clubes" ? (
         <ClubsAndBasketsManager
           brand={brand}
-          onUpdateBrand={onUpdateBrand}
+          onUpdateBrand={async (next) => {
+            await onUpdateBrand(next);
+          }}
         />
       ) : adminSection === "reels" ? (
         <div className="space-y-4">

@@ -193,10 +193,27 @@
   will-change: transform, opacity;
 }
 
+@keyframes cookieCardPop {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-cookie-card {
+  animation: cookieCardPop 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .reel-photo-zoom,
   .animate-bag-pop,
-  .animate-confetti {
+  .animate-confetti,
+  .animate-cookie-card {
     animation: none;
   }
 }

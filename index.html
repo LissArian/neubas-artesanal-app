@@ -3,6 +3,36 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <!-- Google tag (gtag.js) com Google Consent Mode v2 (LGPD: cookies analíticos desligados até aceite) -->
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag() {
+        window.dataLayer.push(arguments);
+      }
+      var neubasCookieConsent = null;
+      try {
+        neubasCookieConsent = window.localStorage.getItem("neubas_cookie_consent_v1");
+      } catch (e) {}
+      var neubasAnalyticsGranted = neubasCookieConsent === "accepted";
+      if (neubasCookieConsent === "rejected") {
+        window["ga-disable-G-1J8ZR8NT4J"] = true;
+      }
+      gtag("consent", "default", {
+        analytics_storage: neubasAnalyticsGranted ? "granted" : "denied",
+        ad_storage: "denied",
+        ad_user_data: "denied",
+        ad_personalization: "denied",
+        functionality_storage: "granted",
+        security_storage: "granted",
+      });
+      gtag("js", new Date());
+      gtag("config", "G-1J8ZR8NT4J", { send_page_view: false });
+    </script>
+    <script
+      id="neubas-ga4-gtag"
+      async
+      src="https://www.googletagmanager.com/gtag/js?id=G-1J8ZR8NT4J"
+    ></script>
     <title>Neubas — Confeitaria Artesanal Oficial | Pinheiros - ES</title>
     <meta
       name="description"
