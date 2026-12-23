@@ -389,9 +389,133 @@ async function uploadChunkedToNeon(
   return { url: completed.url, cloud: true };
 }
 
+export interface CloudinaryUploadConfigResponse {
+  configured: boolean;
+  mode?: "signed" | "unsigned";
+  cloudName?: string;
+  apiKey?: string;
+  timestamp?: number;
+  folder?: string;
+  signature?: string;
+  uploadPreset?: string;
+}
+
+export async function fetchCloudinaryUploadConfig(
+  explicitBearerToken?: string
+): Promise<CloudinaryUploadConfigResponse> {
+  const token = explicitBearerToken || (await resolveAdminBearerToken());
+  if (!token) return { configured: false };
+  try {
+    const res = await fetch("/api/admin/cloudinary-upload-config", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+    if (!res.ok) return { configured: false };
+    return (await res.json()) as CloudinaryUploadConfigResponse;
+  } catch {
+    return { configured: false };
+  }
+}
+
+function optimizeCloudinaryDeliveryUrl(
+  secureUrl: string,
+  kind: "image" | "video",
+  mimeType: string
+): string {
+  if (!secureUrl.includes("res.cloudinary.com") || !secureUrl.includes("/upload/")) {
+    return secureUrl;
+  }
+  const transform =
+    kind === "video"
+      ? "f_auto,q_auto:good,vc_auto"
+      : mimeType === "image/png"
+        ? "q_auto"
+        : "f_auto,q_auto";
+  return secureUrl.replace("/upload/", `/upload/${transform}/`);
+}
+
+function uploadDirectToCloudinary(
+  blob: Blob,
+  fileName: string,
+  kind: "image" | "video",
+  mimeType: string,
+  cfg: CloudinaryUploadConfigResponse,
+  onProgress?: (percent: number) => void
+): Promise<{ url: string; cloud: boolean }> {
+  return new Promise((resolve, reject) => {
+    if (!cfg.cloudName) {
+      reject(new Error("Cloud Name do Cloudinary não informado."));
+      return;
+    }
+
+    const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(
+      cfg.cloudName
+    )}/${kind}/upload`;
+    const formData = new FormData();
+    formData.append("file", blob, fileName || `neubas-${Date.now()}`);
+    if (cfg.folder) {
+      formData.append("folder", cfg.folder);
+    }
+
+    if (cfg.mode === "signed" && cfg.apiKey && cfg.timestamp && cfg.signature) {
+      formData.append("api_key", cfg.apiKey);
+      formData.append("timestamp", String(cfg.timestamp));
+      formData.append("signature", cfg.signature);
+    } else if (cfg.mode === "unsigned" && cfg.uploadPreset) {
+      formData.append("upload_preset", cfg.uploadPreset);
+    } else {
+      reject(new Error("Configuração do Cloudinary incompleta."));
+      return;
+    }
+
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", endpoint, true);
+
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0) {
+        const pct = Math.min(96, Math.max(5, Math.round((ev.loaded / ev.total) * 95)));
+        onProgress?.(pct);
+      }
+    };
+
+    xhr.onload = () => {
+      try {
+        const data = JSON.parse(xhr.responseText || "{}") as {
+          secure_url?: string;
+          error?: { message?: string };
+        };
+        if (xhr.status >= 200 && xhr.status < 300 && data.secure_url) {
+          onProgress?.(100);
+          resolve({
+            url: optimizeCloudinaryDeliveryUrl(data.secure_url, kind, mimeType),
+            cloud: true,
+          });
+          return;
+        }
+        reject(
+          new Error(
+            data.error?.message ||
+              "O Cloudinary recusou o envio. Confira o Cloud Name e o Upload Preset (Unsigned)."
+          )
+        );
+      } catch {
+        reject(new Error("Resposta inesperada do Cloudinary ao enviar arquivo."));
+      }
+    };
+
+    xhr.onerror = () => {
+      reject(new Error("Falha de rede ao enviar mídia para o Cloudinary."));
+    };
+
+    onProgress?.(5);
+    xhr.send(formData);
+  });
+}
+
 /**
- * Uploads any photo or 4K video directly into Neon Postgres (with chunked uploads & NO size limit!).
- * Falls back to local IndexedDB preview only if the Neon database is not configured in this environment.
+ * Uploads any photo or video directly to Cloudinary when configured (0 bytes in Neon Postgres!),
+ * or falls back cleanly to Neon Postgres chunked upload when Cloudinary is not configured yet.
  */
 export async function uploadMediaAsset(
   file: File,
@@ -414,6 +538,20 @@ export async function uploadMediaAsset(
     );
   }
 
+  // 1. Prefer Cloudinary direct upload whenever configured (keeps Neon Postgres ultra-light!)
+  const cloudinaryCfg = await fetchCloudinaryUploadConfig(bearerToken);
+  if (cloudinaryCfg.configured && cloudinaryCfg.cloudName) {
+    return await uploadDirectToCloudinary(
+      uploadBlob,
+      file.name,
+      kind,
+      mimeType,
+      cloudinaryCfg,
+      onProgress
+    );
+  }
+
+  // 2. Fallback: Neon Postgres upload
   try {
     if (uploadBlob.size <= SINGLE_SHOT_MAX_BYTES) {
       onProgress?.(25);
@@ -1518,4 +1656,54 @@ export async function downloadAdminNeonBackup(): Promise<{
     return { ok: false, error: "Erro de conexão ao baixar o backup do Neon." };
   }
 }
+
+export interface NeonMediaCleanupResult {
+  ok: boolean;
+  deletedCount?: number;
+  freedMb?: number;
+  remainingDbMb?: number;
+  code?: string;
+  error?: string;
+}
+
+export async function cleanupNeonMedia(
+  mode: "all_videos" | "unused_media"
+): Promise<NeonMediaCleanupResult> {
+  const token = await resolveAdminBearerToken();
+  if (!token) {
+    return {
+      ok: false,
+      error: "Sessão expirada. Entre novamente no painel de admin.",
+    };
+  }
+
+  try {
+    const res = await fetch("/api/admin/neon-cleanup-media", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ mode }),
+      cache: "no-store",
+    });
+    const data = (await res.json().catch(() => ({}))) as NeonMediaCleanupResult;
+    if (!res.ok) {
+      return {
+        ok: false,
+        code: data.code,
+        error:
+          data.error ||
+          "Não foi possível limpar os arquivos do Neon agora.",
+      };
+    }
+    return data;
+  } catch {
+    return {
+      ok: false,
+      error: "Sem conexão com o servidor para limpar os vídeos do Neon.",
+    };
+  }
+}
+
 

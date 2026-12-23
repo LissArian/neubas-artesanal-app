@@ -5,6 +5,7 @@ import type {
   AnalyticsConfig,
   BasketTier,
   BrandSettings,
+  CloudinaryConfig,
   ClubPlan,
   HomeShowcaseConfig,
   InPersonEvent,
@@ -496,6 +497,7 @@ export interface StoreConfigJson {
   homeShowcase?: HomeShowcaseConfig;
   themePalette?: ThemePaletteConfig;
   analytics?: AnalyticsConfig;
+  cloudinary?: CloudinaryConfig;
 }
 
 export interface BrandRow {
@@ -536,6 +538,10 @@ export function mapBrandRow(row?: BrandRow): BrandSettings {
     analytics:
       cfg.analytics && typeof cfg.analytics === "object"
         ? cfg.analytics
+        : undefined,
+    cloudinary:
+      cfg.cloudinary && typeof cfg.cloudinary === "object"
+        ? cfg.cloudinary
         : undefined,
   };
 }

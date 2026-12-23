@@ -89,7 +89,10 @@ const VALID_ORDER_STATUSES = new Set([
   "entregue",
   "cancelado",
 ]);
-const ALLOWED_ICON_PROXY_HOSTS = new Set(["lh3.googleusercontent.com"]);
+const ALLOWED_ICON_PROXY_HOSTS = new Set([
+  "lh3.googleusercontent.com",
+  "res.cloudinary.com",
+]);
 
 const VALID_PAYMENT_METHODS = new Set([
   "InfinitePay (Pix ou Cartão online)",
@@ -496,6 +499,16 @@ function sanitizeStoreConfig(body: Record<string, unknown>) {
     const rawGa4 = cleanString(an.ga4MeasurementId, 32).toUpperCase();
     out.analytics = {
       ga4MeasurementId: /^G-[A-Z0-9]{6,20}$/.test(rawGa4) ? rawGa4 : "",
+    };
+  }
+
+  if (body.cloudinary && typeof body.cloudinary === "object") {
+    const cl = body.cloudinary as Record<string, unknown>;
+    const rawCloudName = cleanString(cl.cloudName, 64).toLowerCase();
+    const rawPreset = cleanString(cl.uploadPreset, 64);
+    out.cloudinary = {
+      cloudName: /^[a-z0-9_-]{2,64}$/.test(rawCloudName) ? rawCloudName : "",
+      uploadPreset: /^[a-zA-Z0-9_-]{2,64}$/.test(rawPreset) ? rawPreset : "",
     };
   }
 
@@ -2869,23 +2882,28 @@ export function createApiRouter(): Router {
           .catch(() => {});
       }
 
-      // Fire automatic owner alert in background (non-blocking)
-      void dispatchOwnerAlert(
-        pool,
-        "new_order",
-        `Novo pedido Neubas #${code}`,
-        `Cliente: ${customerName}\nWhatsApp: ${cleanString(customer.whatsapp, 40) || "não informado"}\nTotal: R$ ${total.toFixed(2).replace(".", ",")}\nEntrega: ${deliveryMethod || "A combinar"}\nPagamento: ${payment}`,
-        {
-          orderCode: code,
-          customerName,
-          customerWhatsapp: cleanString(customer.whatsapp, 40),
-          total,
-          deliveryMethod,
-          payment,
-          scheduledDate,
-          scheduledWindow,
-        }
-      );
+      // Await owner alert (with 3.5s cap) so Vercel serverless never terminates it before delivery
+      await Promise.race([
+        dispatchOwnerAlert(
+          pool,
+          "new_order",
+          `Novo pedido Neubas #${code}`,
+          `Cliente: ${customerName}\nWhatsApp: ${cleanString(customer.whatsapp, 40) || "não informado"}\nTotal: R$ ${total.toFixed(2).replace(".", ",")}\nEntrega: ${deliveryMethod || "A combinar"}\nPagamento: ${payment}`,
+          {
+            orderCode: code,
+            customerName,
+            customerWhatsapp: cleanString(customer.whatsapp, 40),
+            total,
+            deliveryMethod,
+            payment,
+            scheduledDate,
+            scheduledWindow,
+          }
+        ).catch((alertErr) => {
+          console.error("Owner alert failed for order:", code, alertErr);
+        }),
+        new Promise((resolve) => setTimeout(resolve, 3500)),
+      ]);
 
       res.status(201).json({ ok: true, code, orderStatus: initialOrderStatus });
     } catch (err) {
@@ -3481,19 +3499,24 @@ export function createApiRouter(): Router {
             .slice(0, 5)
             .map((x) => `${x!.qty}x ${x!.title}`)
             .join(", ");
-          void dispatchOwnerAlert(
-            pool,
-            "checkout_lead",
-            "Cliente montando pedido na Neubas",
-            `Nome: ${customerName || "Visitante"}\nWhatsApp: ${customerWhatsapp}\nItens: ${itemListText}\nSubtotal: R$ ${subtotal.toFixed(2).replace(".", ",")}\n(Se não finalizar, você já tem o contato no painel!)`,
-            {
-              sessionId,
-              customerName,
-              customerWhatsapp,
-              subtotal,
-              items,
-            }
-          );
+          await Promise.race([
+            dispatchOwnerAlert(
+              pool,
+              "checkout_lead",
+              "Cliente montando pedido na Neubas",
+              `Nome: ${customerName || "Visitante"}\nWhatsApp: ${customerWhatsapp}\nItens: ${itemListText}\nSubtotal: R$ ${subtotal.toFixed(2).replace(".", ",")}\n(Se não finalizar, você já tem o contato no painel!)`,
+              {
+                sessionId,
+                customerName,
+                customerWhatsapp,
+                subtotal,
+                items,
+              }
+            ).catch((alertErr) => {
+              console.error("Owner alert failed for cart lead:", alertErr);
+            }),
+            new Promise((resolve) => setTimeout(resolve, 3000)),
+          ]);
         }
 
         res.status(200).json({ ok: true });
@@ -4528,6 +4551,203 @@ export function createApiRouter(): Router {
         const diag = classifyNeonError(err);
         res.status(503).json({
           error: `${diag.title}. ${diag.hint}`,
+        });
+      }
+    }
+  );
+
+  // Admin: Cloudinary direct upload config (supports server-signed env vars OR admin-saved unsigned preset)
+  router.post(
+    "/admin/cloudinary-upload-config",
+    requireAdmin,
+    async (_req: Request, res: Response) => {
+      const envCloudName = process.env.CLOUDINARY_CLOUD_NAME?.trim() || "";
+      const envApiKey = process.env.CLOUDINARY_API_KEY?.trim() || "";
+      const envApiSecret = process.env.CLOUDINARY_API_SECRET?.trim() || "";
+
+      if (envCloudName && envApiKey && envApiSecret) {
+        const timestamp = Math.floor(Date.now() / 1000);
+        const folder = "neubas";
+        const signatureBase = `folder=${folder}&timestamp=${timestamp}${envApiSecret}`;
+        const signature = crypto
+          .createHash("sha1")
+          .update(signatureBase)
+          .digest("hex");
+
+        res.json({
+          configured: true,
+          mode: "signed",
+          cloudName: envCloudName,
+          apiKey: envApiKey,
+          timestamp,
+          folder,
+          signature,
+        });
+        return;
+      }
+
+      if (isDatabaseConfigured()) {
+        try {
+          await ensureSchema();
+          const pool = getPool();
+          const brandRes = await pool.query<BrandRow>(
+            `SELECT logo_url, app_icon_url, brand_name, infinite_pay_handle, store_config_json FROM brand_settings WHERE id = 'default' LIMIT 1`
+          );
+          const brand = mapBrandRow(brandRes.rows[0]);
+          const cloudName = brand.cloudinary?.cloudName?.trim() || "";
+          const uploadPreset = brand.cloudinary?.uploadPreset?.trim() || "";
+          if (cloudName && uploadPreset) {
+            res.json({
+              configured: true,
+              mode: "unsigned",
+              cloudName,
+              uploadPreset,
+              folder: "neubas",
+            });
+            return;
+          }
+        } catch (err) {
+          console.error("POST /api/admin/cloudinary-upload-config failed:", err);
+        }
+      }
+
+      res.json({ configured: false });
+    }
+  );
+
+  // Admin: Free Neon storage space by deleting all videos or unreferenced media assets
+  router.post(
+    "/admin/neon-cleanup-media",
+    requireAdmin,
+    express.json({ limit: "16kb" }),
+    async (req: Request, res: Response) => {
+      if (!isDatabaseConfigured()) {
+        res.status(503).json({ error: "Banco Neon não configurado neste ambiente." });
+        return;
+      }
+
+      const mode =
+        req.body?.mode === "all_videos"
+          ? "all_videos"
+          : req.body?.mode === "unused_media"
+            ? "unused_media"
+            : null;
+
+      if (!mode) {
+        res.status(400).json({ error: "Modo de limpeza inválido." });
+        return;
+      }
+
+      try {
+        await ensureSchema();
+        const pool = getPool();
+        let deletedCount = 0;
+        let freedBytes = 0;
+
+        if (mode === "all_videos") {
+          const videosRes = await pool.query<{ id: string; byte_size: string }>(
+            `SELECT id, COALESCE(byte_size, 0)::text AS byte_size FROM media_assets WHERE mime_type LIKE 'video/%'`
+          );
+          const videoIds = videosRes.rows.map((r) => r.id);
+          freedBytes = videosRes.rows.reduce(
+            (sum, r) => sum + (Number(r.byte_size) || 0),
+            0
+          );
+
+          // Detach Neon video URLs from products (keep photos & external links intact)
+          await pool.query(
+            `UPDATE products SET video_url = NULL, updated_at = now() WHERE video_url LIKE '/api/media/%'`
+          );
+
+          if (videoIds.length > 0) {
+            const delRes = await pool.query(
+              `DELETE FROM media_assets WHERE mime_type LIKE 'video/%'`
+            );
+            deletedCount = delRes.rowCount ?? videoIds.length;
+          }
+        } else {
+          // unused_media: keep every /api/media/<uuid> currently referenced by products or brand_settings
+          const [prodUrlsRes, brandUrlsRes] = await Promise.all([
+            pool.query<{ image_url: string | null; video_url: string | null }>(
+              `SELECT image_url, video_url FROM products`
+            ),
+            pool.query<{
+              logo_url: string | null;
+              app_icon_url: string | null;
+              store_config_json: unknown;
+            }>(
+              `SELECT logo_url, app_icon_url, store_config_json FROM brand_settings`
+            ),
+          ]);
+
+          const usedIds = new Set<string>();
+          const collectFromText = (text: string | null | undefined) => {
+            if (!text) return;
+            const matches = text.matchAll(/\/api\/media\/([0-9a-f-]{36})/gi);
+            for (const m of matches) {
+              if (m[1]) usedIds.add(m[1].toLowerCase());
+            }
+          };
+
+          for (const row of prodUrlsRes.rows) {
+            collectFromText(row.image_url);
+            collectFromText(row.video_url);
+          }
+          for (const row of brandUrlsRes.rows) {
+            collectFromText(row.logo_url);
+            collectFromText(row.app_icon_url);
+            if (row.store_config_json) {
+              collectFromText(JSON.stringify(row.store_config_json));
+            }
+          }
+
+          const allMediaRes = await pool.query<{ id: string; byte_size: string }>(
+            `SELECT id, COALESCE(byte_size, 0)::text AS byte_size FROM media_assets`
+          );
+          const orphanIds: string[] = [];
+          for (const row of allMediaRes.rows) {
+            if (!usedIds.has(row.id.toLowerCase())) {
+              orphanIds.push(row.id);
+              freedBytes += Number(row.byte_size) || 0;
+            }
+          }
+
+          if (orphanIds.length > 0) {
+            const delRes = await pool.query(
+              `DELETE FROM media_assets WHERE id = ANY($1::text[])`,
+              [orphanIds]
+            );
+            deletedCount = delRes.rowCount ?? orphanIds.length;
+          }
+        }
+
+        // Best-effort VACUUM to reclaim space quickly (ignore if Neon restricts VACUUM inside transaction/role)
+        await pool.query(`VACUUM media_chunks`).catch(() => {});
+        await pool.query(`VACUUM media_assets`).catch(() => {});
+
+        const sizeRes = await pool
+          .query<{ db_bytes: string }>(
+            `SELECT pg_database_size(current_database())::text AS db_bytes`
+          )
+          .catch(() => ({ rows: [{ db_bytes: "0" }] }));
+        const remainingDbMb =
+          Math.round(((Number(sizeRes.rows[0]?.db_bytes || 0)) / (1024 * 1024)) * 10) /
+          10;
+
+        res.json({
+          ok: true,
+          mode,
+          deletedCount,
+          freedMb: Math.round((freedBytes / (1024 * 1024)) * 10) / 10,
+          remainingDbMb,
+        });
+      } catch (err) {
+        console.error("POST /api/admin/neon-cleanup-media failed:", err);
+        const diag = classifyNeonError(err);
+        res.status(503).json({
+          ok: false,
+          error: `${diag.title}. ${diag.hint}`,
+          code: diag.code,
         });
       }
     }

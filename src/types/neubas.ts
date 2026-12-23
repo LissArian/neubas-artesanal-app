@@ -163,6 +163,11 @@ export interface AnalyticsConfig {
   ga4MeasurementId?: string;
 }
 
+export interface CloudinaryConfig {
+  cloudName?: string;
+  uploadPreset?: string;
+}
+
 export interface BrandSettings {
   logoUrl?: string;
   appIconUrl?: string;
@@ -177,6 +182,7 @@ export interface BrandSettings {
   homeShowcase?: HomeShowcaseConfig;
   themePalette?: ThemePaletteConfig;
   analytics?: AnalyticsConfig;
+  cloudinary?: CloudinaryConfig;
 }
 
 export type DeliveryZone = "pinheiros" | "es" | "brasil";

@@ -451,21 +451,27 @@ export function CheckoutModal({
 
       let paymentUrl: string | undefined;
       if (form.payment === "InfinitePay (Pix ou Cartão online)") {
-        // The server rebuilds the charge from the stored order — only the
-        // order code is needed to generate the checkout link.
-        const linkRes = await createInfinitePayCheckoutLink({
-          orderCode: code,
-          customer: {
-            name: orderCustomer.name,
-            email: orderCustomer.email,
-            phone: orderCustomer.whatsapp,
-          },
-        });
+        if (!submitRes.synced) {
+          setInfinitePayNotice(
+            "O link de pagamento online está temporariamente indisponível. Envie seu pedido no WhatsApp abaixo para receber o Pix ou link InfinitePay direto com a Neubas."
+          );
+        } else {
+          // The server rebuilds the charge from the stored order — only the
+          // order code is needed to generate the checkout link.
+          const linkRes = await createInfinitePayCheckoutLink({
+            orderCode: code,
+            customer: {
+              name: orderCustomer.name,
+              email: orderCustomer.email,
+              phone: orderCustomer.whatsapp,
+            },
+          });
 
-        if (linkRes.ok && linkRes.url) {
-          paymentUrl = linkRes.url;
-        } else if (linkRes.error) {
-          setInfinitePayNotice(linkRes.error);
+          if (linkRes.ok && linkRes.url) {
+            paymentUrl = linkRes.url;
+          } else if (linkRes.error) {
+            setInfinitePayNotice(linkRes.error);
+          }
         }
       }
 

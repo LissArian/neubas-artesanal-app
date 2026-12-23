@@ -4,6 +4,7 @@ import {
   Calculator,
   CheckCircle2,
   ClipboardList,
+  Cloud,
   Compass,
   Crown,
   Database,
@@ -50,8 +51,10 @@ import {
   useResolvedMedia,
 } from "../services/mediaStore";
 import {
+  cleanupNeonMedia,
   downloadAdminNeonBackup,
   fetchAdminNeonDiagnostics,
+  fetchCloudinaryUploadConfig,
   type InfinitePayTestResult,
   loginAdminSession,
   type NeonDiagnosticsResult,
@@ -832,6 +835,115 @@ function BrandIdentityManager({
   const [backupMsg, setBackupMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(
     null
   );
+  const [confirmDeleteAllVideos, setConfirmDeleteAllVideos] = useState(false);
+  const [cleaningNeon, setCleaningNeon] = useState<"all_videos" | "unused_media" | null>(
+    null
+  );
+  const [cleanupMsg, setCleanupMsg] = useState<{
+    kind: "ok" | "err";
+    text: string;
+    showEmergencySql?: boolean;
+  } | null>(null);
+  const [cloudinaryCloudName, setCloudinaryCloudName] = useState(
+    brand.cloudinary?.cloudName ?? ""
+  );
+  const [cloudinaryPreset, setCloudinaryPreset] = useState(
+    brand.cloudinary?.uploadPreset ?? ""
+  );
+  const [savingCloudinary, setSavingCloudinary] = useState(false);
+  const [cloudinaryServerActive, setCloudinaryServerActive] = useState(false);
+  const [cloudinaryMsg, setCloudinaryMsg] = useState<{
+    kind: "ok" | "err";
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    setCloudinaryCloudName(brand.cloudinary?.cloudName ?? "");
+    setCloudinaryPreset(brand.cloudinary?.uploadPreset ?? "");
+  }, [brand.cloudinary?.cloudName, brand.cloudinary?.uploadPreset]);
+
+  useEffect(() => {
+    void fetchCloudinaryUploadConfig().then((cfg) => {
+      if (cfg.configured && cfg.mode === "signed") {
+        setCloudinaryServerActive(true);
+      }
+    });
+  }, []);
+
+  const handleSaveCloudinary = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCloudinaryMsg(null);
+    const cleanCloud = cloudinaryCloudName.trim().toLowerCase();
+    const cleanPreset = cloudinaryPreset.trim();
+    if ((cleanCloud && !cleanPreset) || (!cleanCloud && cleanPreset)) {
+      setCloudinaryMsg({
+        kind: "err",
+        text: "Preencha tanto o Cloud Name quanto o Upload Preset (Unsigned) do Cloudinary.",
+      });
+      return;
+    }
+    if (cleanCloud && !/^[a-z0-9_-]{2,64}$/.test(cleanCloud)) {
+      setCloudinaryMsg({
+        kind: "err",
+        text: "Cloud Name inválido. Copie apenas o nome curto que aparece no painel inicial do Cloudinary.",
+      });
+      return;
+    }
+    if (cleanPreset && !/^[a-zA-Z0-9_-]{2,64}$/.test(cleanPreset)) {
+      setCloudinaryMsg({
+        kind: "err",
+        text: "Upload Preset inválido. Use o nome do preset Unsigned criado no Cloudinary.",
+      });
+      return;
+    }
+    setSavingCloudinary(true);
+    const res = await onUpdateBrand({
+      ...brand,
+      cloudinary: {
+        cloudName: cleanCloud,
+        uploadPreset: cleanPreset,
+      },
+    });
+    setSavingCloudinary(false);
+    if (res && res.ok === false && res.error) {
+      setCloudinaryMsg({ kind: "err", text: res.error });
+      return;
+    }
+    setCloudinaryMsg({
+      kind: "ok",
+      text: cleanCloud
+        ? `Cloudinary (${cleanCloud}) ativado! Todos os novos vídeos e fotos serão salvos lá com compressão automática e 0 MB gastos no Neon.`
+        : "Cloudinary desconectado.",
+    });
+  };
+
+  const handleCleanupNeon = async (mode: "all_videos" | "unused_media") => {
+    setCleaningNeon(mode);
+    setCleanupMsg(null);
+    setConfirmDeleteAllVideos(false);
+    const res = await cleanupNeonMedia(mode);
+    setCleaningNeon(null);
+    if (res.ok) {
+      const label =
+        mode === "all_videos"
+          ? `${res.deletedCount ?? 0} vídeo(s) apagado(s)`
+          : `${res.deletedCount ?? 0} arquivo(s) antigo(s) removido(s)`;
+      setCleanupMsg({
+        kind: "ok",
+        text: `${label} com sucesso! Liberados cerca de ${res.freedMb ?? 0} MB (espaço atual do Neon: ${res.remainingDbMb ?? 0} MB de 512 MB).`,
+      });
+      void handleCheckNeonHealth();
+      void onRefreshFromSheets();
+    } else {
+      setCleanupMsg({
+        kind: "err",
+        text:
+          res.error ||
+          "Não foi possível apagar pelo botão porque o Neon está bloqueado no limite máximo.",
+        showEmergencySql: true,
+      });
+    }
+  };
 
   const handleCheckNeonHealth = async () => {
     setCheckingNeon(true);
@@ -1427,7 +1539,7 @@ function BrandIdentityManager({
           </button>
         </div>
 
-        {/* Saúde do Neon + Backup Completo em 1 clique */}
+        {/* Saúde do Neon, Limpeza de Vídeos & Backup Completo em 1 clique */}
         <div className="flex flex-wrap gap-2 pt-2 border-t border-[#3b1f1c]/15">
           <button
             type="button"
@@ -1437,6 +1549,34 @@ function BrandIdentityManager({
           >
             <Database className="w-3.5 h-3.5 text-[#1E5631]" />
             <span>{checkingNeon ? "Verificando Neon..." : "Verificar saúde do Neon"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleCleanupNeon("unused_media")}
+            disabled={cleaningNeon !== null}
+            className="min-h-[42px] px-3.5 rounded-xl bg-white hover:bg-[#FAF7F5] text-[#3b1f1c] border-2 border-[#3b1f1c] active-press text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Trash2 className="w-3.5 h-3.5 text-[#5A2A45]" />
+            <span>
+              {cleaningNeon === "unused_media"
+                ? "Limpando..."
+                : "Limpar mídias não usadas"}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setConfirmDeleteAllVideos(true)}
+            disabled={cleaningNeon !== null}
+            className="min-h-[42px] px-3.5 rounded-xl bg-[#B3243F] hover:bg-[#961B33] text-white border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>
+              {cleaningNeon === "all_videos"
+                ? "Apagando vídeos..."
+                : "Apagar TODOS os vídeos do Neon"}
+            </span>
           </button>
 
           <button
@@ -1453,6 +1593,55 @@ function BrandIdentityManager({
             </span>
           </button>
         </div>
+
+        {confirmDeleteAllVideos && (
+          <div className="rounded-xl border-2 border-[#B3243F] bg-[#B3243F]/5 p-3 text-xs space-y-2">
+            <p className="font-bold text-[#B3243F]">
+              Confirmar exclusão de todos os vídeos salvos no Neon?
+            </p>
+            <p className="text-[#3b1f1c]/85 leading-relaxed">
+              Isso apaga todos os vídeos que estão ocupando o espaço do Neon e libera centenas de MB na hora. Suas fotos, produtos, pedidos, clientes e precificação continuam intactos.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void handleCleanupNeon("all_videos")}
+                className="min-h-[40px] px-3.5 rounded-xl bg-[#B3243F] text-white border-2 border-[#3b1f1c] font-bold text-xs active-press whitespace-nowrap"
+              >
+                Sim, apagar todos os vídeos agora
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteAllVideos(false)}
+                className="min-h-[40px] px-3.5 rounded-xl bg-white text-[#3b1f1c] border-2 border-[#3b1f1c] font-bold text-xs active-press whitespace-nowrap"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        )}
+
+        {cleanupMsg && (
+          <div
+            className={`rounded-xl border-2 p-3 text-xs space-y-2 ${
+              cleanupMsg.kind === "ok"
+                ? "border-[#1E5631] bg-[#1E5631]/5 text-[#1E5631]"
+                : "border-[#B3243F] bg-[#B3243F]/5 text-[#B3243F]"
+            }`}
+          >
+            <p className="font-bold leading-relaxed">{cleanupMsg.text}</p>
+            {cleanupMsg.showEmergencySql && (
+              <div className="text-[#3b1f1c] space-y-1">
+                <p className="font-bold">
+                  Se o Neon travou em 100% do limite, rode esta linha uma vez em console.neon.tech → SQL Editor:
+                </p>
+                <code className="block rounded-lg bg-white border border-[#3b1f1c]/30 px-2.5 py-2 font-mono text-[11px] select-all">
+                  DELETE FROM media_assets WHERE mime_type LIKE &apos;video/%&apos;; UPDATE products SET video_url = NULL WHERE video_url LIKE &apos;/api/media/%&apos;;
+                </code>
+              </div>
+            )}
+          </div>
+        )}
 
         {neonDiag && (
           <div
@@ -1510,6 +1699,92 @@ function BrandIdentityManager({
               Entrar com conta Google de administradora
             </button>
           </div>
+        )}
+      </section>
+
+      {/* 5. Cloudinary — Vídeos e Fotos Grátis (25 GB/mês, sem cartão, 0 MB no Neon) */}
+      <section className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-white p-4 sm:p-5 shadow-neubas-sm space-y-3.5">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-bold text-[#1E5631] inline-flex items-center gap-1.5">
+              <Cloud className="w-3.5 h-3.5" />
+              <span>Armazenamento grátis de vídeos e fotos · Sem cartão</span>
+            </p>
+            <h3 className="font-display font-extrabold text-lg text-[#3b1f1c]">
+              Cloudinary (Vídeos leves + Neon sempre livre)
+            </h3>
+            <p className="text-xs text-[#3b1f1c]/75 mt-0.5 leading-relaxed">
+              Quando conectado, todo vídeo e foto que você subir no painel vai direto para o <strong>Cloudinary</strong> com compressão automática para abrir rápido no celular — sem gastar 1 MB do seu banco Neon.
+            </p>
+          </div>
+        </div>
+
+        {cloudinaryServerActive ? (
+          <div className="rounded-xl border-2 border-[#1E5631] bg-[#1E5631]/5 p-3 text-xs font-bold text-[#1E5631]">
+            Cloudinary conectado pelas chaves do servidor! Todos os envios já vão automaticamente para o Cloudinary.
+          </div>
+        ) : (
+          <>
+            <div className="rounded-xl border border-[#E7DCD6] bg-[#FAF7F5] p-3 text-xs text-[#3b1f1c]/85 space-y-1 leading-relaxed">
+              <p className="font-bold text-[#3b1f1c]">Como conectar em 1 minuto (sem cartão):</p>
+              <p>
+                1. Crie sua conta grátis em{" "}
+                <a
+                  href="https://cloudinary.com/users/register_free"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-bold text-[#B3243F] underline"
+                >
+                  cloudinary.com
+                </a>{" "}
+                e copie o <strong>Cloud Name</strong> do painel inicial.
+              </p>
+              <p>
+                2. No menu <strong>Settings → Upload → Upload presets → Add upload preset</strong>, mude <em>Signing Mode</em> para <strong>Unsigned</strong>, clique em Save e copie o nome do preset.
+              </p>
+              <p>3. Cole os dois campos abaixo e clique em Salvar — pronto!</p>
+            </div>
+
+            <form onSubmit={handleSaveCloudinary} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input
+                type="text"
+                value={cloudinaryCloudName}
+                onChange={(e) => setCloudinaryCloudName(e.target.value)}
+                placeholder="Cloud Name (ex.: dxyz123ab)"
+                className="min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FAF7F7] px-3 text-xs sm:text-sm font-mono"
+              />
+              <input
+                type="text"
+                value={cloudinaryPreset}
+                onChange={(e) => setCloudinaryPreset(e.target.value)}
+                placeholder="Upload Preset Unsigned (ex.: neubas_media)"
+                className="min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FAF7F7] px-3 text-xs sm:text-sm font-mono"
+              />
+              <button
+                type="submit"
+                disabled={savingCloudinary}
+                className="min-h-[44px] px-4 rounded-xl bg-[#1E5631] hover:bg-[#174627] text-white border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold whitespace-nowrap"
+              >
+                {savingCloudinary ? "Salvando..." : "Salvar Cloudinary"}
+              </button>
+            </form>
+
+            {brand.cloudinary?.cloudName && brand.cloudinary?.uploadPreset && !cloudinaryMsg && (
+              <p className="text-xs font-bold text-[#1E5631]">
+                Cloudinary ativo ({brand.cloudinary.cloudName}) — novos vídeos e fotos vão direto para lá!
+              </p>
+            )}
+
+            {cloudinaryMsg && (
+              <p
+                className={`text-xs font-bold leading-relaxed ${
+                  cloudinaryMsg.kind === "ok" ? "text-[#1E5631]" : "text-[#B3243F]"
+                }`}
+              >
+                {cloudinaryMsg.text}
+              </p>
+            )}
+          </>
         )}
       </section>
     </div>
