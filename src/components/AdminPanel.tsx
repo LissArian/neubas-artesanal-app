@@ -56,8 +56,10 @@ import {
   downloadAdminNeonBackup,
   fetchAdminNeonDiagnostics,
   fetchCloudinaryUploadConfig,
+  fetchNeonStoredImages,
   type InfinitePayTestResult,
   loginAdminSession,
+  migrateNeonImagesToCloudinary,
   type NeonDiagnosticsResult,
   prepareAppIconFile,
   resolveExternalMediaLink,
@@ -877,6 +879,20 @@ function BrandIdentityManager({
     kind: "ok" | "err";
     text: string;
   } | null>(null);
+  const [neonImagesInfo, setNeonImagesInfo] = useState<{
+    count: number;
+    totalMb: number;
+    loaded: boolean;
+  }>({ count: 0, totalMb: 0, loaded: false });
+  const [migratingImages, setMigratingImages] = useState<{
+    current: number;
+    total: number;
+    label: string;
+  } | null>(null);
+  const [migrateImagesMsg, setMigrateImagesMsg] = useState<{
+    kind: "ok" | "err";
+    text: string;
+  } | null>(null);
 
   useEffect(() => {
     setCloudinaryCloudName(brand.cloudinary?.cloudName ?? "");
@@ -906,7 +922,67 @@ function BrandIdentityManager({
         setCloudinaryServerActive(true);
       }
     });
+    void fetchNeonStoredImages().then((res) => {
+      if (res.ok) {
+        setNeonImagesInfo({
+          count: res.totalCount,
+          totalMb: res.totalMb,
+          loaded: true,
+        });
+      }
+    });
   }, []);
+
+  const handleMigrateNeonImagesToCloudinary = async () => {
+    setMigrateImagesMsg(null);
+    setMigratingImages({
+      current: 0,
+      total: Math.max(1, neonImagesInfo.count),
+      label: "Preparando transferência das fotos para o Cloudinary...",
+    });
+
+    const res = await migrateNeonImagesToCloudinary((prog) => {
+      setMigratingImages(prog);
+    });
+    setMigratingImages(null);
+
+    if (!res.ok) {
+      setMigrateImagesMsg({
+        kind: "err",
+        text: res.error || "Não foi possível mover as fotos para o Cloudinary.",
+      });
+      return;
+    }
+
+    if (res.totalCount === 0) {
+      setNeonImagesInfo({ count: 0, totalMb: 0, loaded: true });
+      setMigrateImagesMsg({
+        kind: "ok",
+        text: "Nenhuma foto antiga encontrada no Neon — seu banco já está 100% livre de imagens!",
+      });
+      return;
+    }
+
+    setMigrateImagesMsg({
+      kind: res.failedCount > 0 ? "err" : "ok",
+      text:
+        res.failedCount > 0
+          ? `${res.migratedCount} de ${res.totalCount} fotos movidas para o Cloudinary (${res.freedMb} MB liberados no Neon). ${res.failedCount} falharam — clique novamente para tentar o restante.`
+          : `Sucesso! ${res.migratedCount} foto(s) movida(s) para o Cloudinary e removida(s) do Neon (${res.freedMb} MB liberados). Agora o Neon fica só para o banco de dados!`,
+    });
+
+    const [updatedList] = await Promise.all([
+      fetchNeonStoredImages(),
+      onRefreshFromSheets?.(),
+    ]);
+    if (updatedList.ok) {
+      setNeonImagesInfo({
+        count: updatedList.totalCount,
+        totalMb: updatedList.totalMb,
+        loaded: true,
+      });
+    }
+  };
 
   const handleSaveCloudinary = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2037,6 +2113,85 @@ function BrandIdentityManager({
             )}
           </>
         )}
+
+        {/* 1-Click Migration: Move all existing Neon images to Cloudinary */}
+        <div className="pt-3 border-t border-[#E7DCD6] space-y-2.5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="text-xs text-[#3b1f1c]/85 space-y-0.5">
+              <p className="font-bold text-[#3b1f1c]">
+                Mover fotos antigas do Neon para o Cloudinary (Neon só para o banco)
+              </p>
+              <p>
+                {neonImagesInfo.loaded
+                  ? neonImagesInfo.count > 0
+                    ? `Existem ${neonImagesInfo.count} foto(s) salvas no Neon (${neonImagesInfo.totalMb} MB). Clique abaixo para transferir todas para o Cloudinary e apagar do Neon automaticamente.`
+                    : "Nenhuma foto salva dentro do Neon — seu banco já está 100% dedicado só aos dados da loja!"
+                  : "Transfere todas as fotos antigas de produtos, logo e ícone do banco Neon para o Cloudinary com 1 clique."}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={
+                Boolean(migratingImages) ||
+                (!cloudinaryServerActive &&
+                  (!brand.cloudinary?.cloudName || !brand.cloudinary?.uploadPreset)) ||
+                (neonImagesInfo.loaded && neonImagesInfo.count === 0)
+              }
+              onClick={() => void handleMigrateNeonImagesToCloudinary()}
+              className="min-h-[42px] px-4 rounded-xl bg-[#432724] hover:bg-[#2F1B18] disabled:opacity-50 text-white border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+            >
+              <Cloud className="w-4 h-4" />
+              <span>
+                {migratingImages
+                  ? `Movendo (${migratingImages.current}/${migratingImages.total})...`
+                  : neonImagesInfo.loaded && neonImagesInfo.count > 0
+                    ? `Mover ${neonImagesInfo.count} foto(s) para o Cloudinary`
+                    : "Mover fotos do Neon p/ Cloudinary"}
+              </span>
+            </button>
+          </div>
+
+          {!cloudinaryServerActive &&
+            (!brand.cloudinary?.cloudName || !brand.cloudinary?.uploadPreset) && (
+              <p className="text-[11px] font-bold text-[#9A6B16]">
+                Salve seu Cloud Name e Upload Preset acima para liberar a transferência automática das fotos.
+              </p>
+            )}
+
+          {migratingImages && (
+            <div className="space-y-1.5">
+              <p className="text-xs font-bold text-[#1E5631]">
+                {migratingImages.label}
+              </p>
+              <div className="w-full h-2 rounded-full bg-[#EFE6E0] overflow-hidden">
+                <div
+                  className="h-full bg-[#1E5631] transition-all duration-300"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      Math.round(
+                        (migratingImages.current / Math.max(1, migratingImages.total)) *
+                          100
+                      )
+                    )}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          {migrateImagesMsg && (
+            <p
+              className={`text-xs font-bold leading-relaxed ${
+                migrateImagesMsg.kind === "ok"
+                  ? "text-[#1E5631]"
+                  : "text-[#B3243F]"
+              }`}
+            >
+              {migrateImagesMsg.text}
+            </p>
+          )}
+        </div>
       </section>
     </div>
   );

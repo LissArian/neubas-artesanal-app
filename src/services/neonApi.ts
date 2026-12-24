@@ -1927,5 +1927,210 @@ export async function importWhatsAppOrderToNeon(
   }
 }
 
+export interface NeonStoredImageAsset {
+  id: string;
+  url: string;
+  mimeType: string;
+  byteSize: number;
+}
+
+export async function fetchNeonStoredImages(): Promise<{
+  ok: boolean;
+  images: NeonStoredImageAsset[];
+  totalCount: number;
+  totalMb: number;
+  error?: string;
+}> {
+  const token = await resolveAdminBearerToken();
+  if (!token) {
+    return {
+      ok: false,
+      images: [],
+      totalCount: 0,
+      totalMb: 0,
+      error: "Sessão de administradora não autenticada.",
+    };
+  }
+
+  try {
+    const res = await fetch(`/api/admin/neon-media-images?t=${Date.now()}`, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      images?: NeonStoredImageAsset[];
+      totalCount?: number;
+      totalMb?: number;
+      error?: string;
+    };
+    if (!res.ok || !data.ok) {
+      return {
+        ok: false,
+        images: [],
+        totalCount: 0,
+        totalMb: 0,
+        error: data.error || "Não foi possível consultar as imagens do Neon.",
+      };
+    }
+    return {
+      ok: true,
+      images: Array.isArray(data.images) ? data.images : [],
+      totalCount: data.totalCount ?? 0,
+      totalMb: data.totalMb ?? 0,
+    };
+  } catch {
+    return {
+      ok: false,
+      images: [],
+      totalCount: 0,
+      totalMb: 0,
+      error: "Sem conexão com o servidor Neon.",
+    };
+  }
+}
+
+export async function migrateNeonImagesToCloudinary(
+  onProgress?: (status: { current: number; total: number; label: string }) => void
+): Promise<{
+  ok: boolean;
+  migratedCount: number;
+  failedCount: number;
+  totalCount: number;
+  freedMb: number;
+  error?: string;
+}> {
+  const token = await resolveAdminBearerToken();
+  if (!token) {
+    return {
+      ok: false,
+      migratedCount: 0,
+      failedCount: 0,
+      totalCount: 0,
+      freedMb: 0,
+      error: "Sessão de administradora expirada. Entre novamente no painel.",
+    };
+  }
+
+  const cloudCfg = await fetchCloudinaryUploadConfig(token);
+  if (!cloudCfg.configured || !cloudCfg.cloudName) {
+    return {
+      ok: false,
+      migratedCount: 0,
+      failedCount: 0,
+      totalCount: 0,
+      freedMb: 0,
+      error:
+        "Configure primeiro o Cloud Name e o Upload Preset do Cloudinary acima antes de mover as fotos.",
+    };
+  }
+
+  const listRes = await fetchNeonStoredImages();
+  if (!listRes.ok) {
+    return {
+      ok: false,
+      migratedCount: 0,
+      failedCount: 0,
+      totalCount: 0,
+      freedMb: 0,
+      error: listRes.error || "Não foi possível listar as fotos salvas no Neon.",
+    };
+  }
+
+  const images = listRes.images;
+  if (images.length === 0) {
+    return {
+      ok: true,
+      migratedCount: 0,
+      failedCount: 0,
+      totalCount: 0,
+      freedMb: 0,
+    };
+  }
+
+  let migratedCount = 0;
+  let failedCount = 0;
+  let freedBytes = 0;
+
+  for (let i = 0; i < images.length; i++) {
+    const img = images[i];
+    onProgress?.({
+      current: i + 1,
+      total: images.length,
+      label: `Movendo foto ${i + 1} de ${images.length} para o Cloudinary...`,
+    });
+
+    try {
+      const blobRes = await fetch(img.url, { cache: "no-store" });
+      if (!blobRes.ok) {
+        failedCount += 1;
+        continue;
+      }
+      const blob = await blobRes.blob();
+      const mimeType = (img.mimeType || blob.type || "image/jpeg").toLowerCase();
+      const ext =
+        mimeType === "image/png"
+          ? "png"
+          : mimeType === "image/webp"
+            ? "webp"
+            : mimeType === "image/gif"
+              ? "gif"
+              : "jpg";
+
+      const activeCfg =
+        cloudCfg.mode === "signed" && i > 0 && i % 10 === 0
+          ? await fetchCloudinaryUploadConfig(token)
+          : cloudCfg;
+
+      const uploaded = await uploadDirectToCloudinary(
+        blob,
+        `neubas-${img.id}.${ext}`,
+        "image",
+        mimeType,
+        activeCfg
+      );
+
+      const replaceRes = await fetch("/api/admin/replace-media-url", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          oldUrl: img.url,
+          newUrl: uploaded.url,
+        }),
+      });
+
+      if (!replaceRes.ok) {
+        failedCount += 1;
+        continue;
+      }
+
+      migratedCount += 1;
+      freedBytes += img.byteSize;
+    } catch {
+      failedCount += 1;
+    }
+  }
+
+  if (migratedCount > 0) {
+    await cleanupNeonMedia("unused_media").catch(() => {});
+  }
+
+  return {
+    ok: migratedCount > 0 || failedCount === 0,
+    migratedCount,
+    failedCount,
+    totalCount: images.length,
+    freedMb: Math.round((freedBytes / (1024 * 1024)) * 10) / 10,
+    error:
+      migratedCount === 0 && failedCount > 0
+        ? "Não foi possível enviar as fotos para o Cloudinary. Confira se o Upload Preset está como Unsigned."
+        : undefined,
+  };
+}
+
 
 

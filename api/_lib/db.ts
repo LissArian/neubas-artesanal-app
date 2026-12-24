@@ -162,7 +162,7 @@ export function getPool(): Pool {
   return globalThis.__neubasPgPool;
 }
 
-const SCHEMA_READY_MIGRATION_ID = "2026_12_schema_fast_v3";
+const SCHEMA_READY_MIGRATION_ID = "2026_12_schema_fast_v4_orders_ext_pay";
 
 async function runSchemaAndSeed(): Promise<void> {
   const pool = getPool();

@@ -2547,11 +2547,10 @@ export function createApiRouter(): Router {
     const statusFilter =
       rawStatus && VALID_ORDER_STATUSES.has(rawStatus) ? rawStatus : null;
 
-    try {
-      await ensureSchema();
+    const runOrdersQuery = async () => {
       const pool = getPool();
-      const result = statusFilter
-        ? await pool.query<OrderDbRow>(
+      return statusFilter
+        ? pool.query<OrderDbRow>(
             `
             SELECT code, customer_name, customer_email, customer_whatsapp,
                    customer_cep, customer_number, customer_address,
@@ -2567,7 +2566,7 @@ export function createApiRouter(): Router {
             `,
             [statusFilter]
           )
-        : await pool.query<OrderDbRow>(
+        : pool.query<OrderDbRow>(
             `
             SELECT code, customer_name, customer_email, customer_whatsapp,
                    customer_cep, customer_number, customer_address,
@@ -2581,6 +2580,36 @@ export function createApiRouter(): Router {
             LIMIT 100
             `
           );
+    };
+
+    try {
+      await ensureSchema();
+      let result;
+      try {
+        result = await runOrdersQuery();
+      } catch (queryErr) {
+        const pgCode =
+          typeof queryErr === "object" && queryErr !== null && "code" in queryErr
+            ? String((queryErr as { code?: unknown }).code || "")
+            : "";
+        if (pgCode === "42703") {
+          const pool = getPool();
+          await pool.query(`
+            ALTER TABLE orders ADD COLUMN IF NOT EXISTS scheduled_date TEXT;
+            ALTER TABLE orders ADD COLUMN IF NOT EXISTS scheduled_window TEXT;
+            ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_status TEXT NOT NULL DEFAULT 'pending';
+            ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_url TEXT;
+            ALTER TABLE orders ADD COLUMN IF NOT EXISTS video_url TEXT;
+            ALTER TABLE orders ADD COLUMN IF NOT EXISTS external_payment_json JSONB;
+            ALTER TABLE orders ADD COLUMN IF NOT EXISTS order_status TEXT NOT NULL DEFAULT 'novo';
+            ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancel_reason TEXT;
+            ALTER TABLE orders ADD COLUMN IF NOT EXISTS status_updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+          `);
+          result = await runOrdersQuery();
+        } else {
+          throw queryErr;
+        }
+      }
 
       res.json({ orders: result.rows.map(mapOrderDbRow) });
     } catch (err) {
@@ -4927,8 +4956,8 @@ export function createApiRouter(): Router {
             }>(
               `SELECT logo_url, app_icon_url, store_config_json FROM brand_settings`
             ),
-            pool.query<{ video_url: string | null }>(
-              `SELECT video_url FROM orders WHERE video_url LIKE '/api/media/%'`
+            pool.query<{ video_url: string | null; external_payment_json: unknown }>(
+              `SELECT video_url, external_payment_json FROM orders WHERE video_url LIKE '/api/media/%' OR external_payment_json IS NOT NULL`
             ),
           ]);
 
@@ -4947,6 +4976,9 @@ export function createApiRouter(): Router {
           }
           for (const row of orderUrlsRes.rows) {
             collectFromText(row.video_url);
+            if (row.external_payment_json) {
+              collectFromText(JSON.stringify(row.external_payment_json));
+            }
           }
           for (const row of brandUrlsRes.rows) {
             collectFromText(row.logo_url);
@@ -5003,6 +5035,154 @@ export function createApiRouter(): Router {
           ok: false,
           error: `${diag.title}. ${diag.hint}`,
           code: diag.code,
+        });
+      }
+    }
+  );
+
+  // Admin: List image assets currently stored inside Neon media_assets (for 1-click Cloudinary migration)
+  router.get(
+    "/admin/neon-media-images",
+    requireAdmin,
+    async (_req: Request, res: Response) => {
+      if (!isDatabaseConfigured()) {
+        res.status(503).json({ error: "Banco Neon não configurado neste ambiente." });
+        return;
+      }
+
+      try {
+        await ensureSchema();
+        const pool = getPool();
+        const result = await pool.query<{
+          id: string;
+          mime_type: string;
+          byte_size: string;
+        }>(
+          `
+          SELECT id, mime_type, COALESCE(byte_size, 0)::text AS byte_size
+          FROM media_assets
+          WHERE mime_type LIKE 'image/%' AND ready = true
+          ORDER BY created_at ASC
+          `
+        );
+
+        const images = result.rows.map((row) => ({
+          id: row.id,
+          url: `/api/media/${row.id}`,
+          mimeType: row.mime_type,
+          byteSize: Number(row.byte_size) || 0,
+        }));
+        const totalBytes = images.reduce((sum, img) => sum + img.byteSize, 0);
+
+        res.json({
+          ok: true,
+          images,
+          totalCount: images.length,
+          totalMb: Math.round((totalBytes / (1024 * 1024)) * 10) / 10,
+        });
+      } catch (err) {
+        console.error("GET /api/admin/neon-media-images failed:", err);
+        res.status(500).json({
+          error: "Não foi possível listar as imagens salvas no Neon.",
+        });
+      }
+    }
+  );
+
+  // Admin: Replace a Neon /api/media/<uuid> reference with its new Cloudinary URL across all tables & delete Neon blob
+  router.post(
+    "/admin/replace-media-url",
+    requireAdmin,
+    express.json({ limit: "8kb" }),
+    async (req: Request, res: Response) => {
+      if (!isDatabaseConfigured()) {
+        res.status(503).json({ error: "Banco Neon não configurado neste ambiente." });
+        return;
+      }
+
+      const oldUrl = cleanString(req.body?.oldUrl, 120);
+      const newUrl = cleanString(req.body?.newUrl, 600);
+      const mediaMatch = oldUrl.match(
+        /^\/api\/media\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
+      );
+      if (!mediaMatch?.[1]) {
+        res.status(400).json({ error: "URL antiga de mídia Neon inválida." });
+        return;
+      }
+
+      let validNewUrl = "";
+      try {
+        const parsed = new URL(newUrl);
+        if (
+          parsed.protocol === "https:" &&
+          parsed.hostname.toLowerCase() === "res.cloudinary.com"
+        ) {
+          validNewUrl = parsed.toString();
+        }
+      } catch {
+        // invalid URL
+      }
+
+      if (!validNewUrl) {
+        res.status(400).json({ error: "URL nova do Cloudinary inválida." });
+        return;
+      }
+
+      const mediaId = mediaMatch[1];
+
+      try {
+        await ensureSchema();
+        const pool = getPool();
+
+        const [prodRes, brandLogoRes, brandIconRes] = await Promise.all([
+          pool.query(
+            `UPDATE products SET image_url = $2, updated_at = now() WHERE image_url = $1`,
+            [oldUrl, validNewUrl]
+          ),
+          pool.query(
+            `UPDATE brand_settings SET logo_url = $2, updated_at = now() WHERE logo_url = $1`,
+            [oldUrl, validNewUrl]
+          ),
+          pool.query(
+            `UPDATE brand_settings SET app_icon_url = $2, updated_at = now() WHERE app_icon_url = $1`,
+            [oldUrl, validNewUrl]
+          ),
+        ]);
+
+        // Also update any embedded references inside store_config_json or orders.external_payment_json
+        await pool.query(
+          `
+          UPDATE brand_settings
+          SET store_config_json = REPLACE(store_config_json::text, $1, $2)::jsonb,
+              updated_at = now()
+          WHERE store_config_json IS NOT NULL
+            AND store_config_json::text LIKE $3
+          `,
+          [oldUrl, validNewUrl, `%${oldUrl}%`]
+        );
+
+        await pool.query(
+          `
+          UPDATE orders
+          SET external_payment_json = REPLACE(external_payment_json::text, $1, $2)::jsonb
+          WHERE external_payment_json IS NOT NULL
+            AND external_payment_json::text LIKE $3
+          `,
+          [oldUrl, validNewUrl, `%${oldUrl}%`]
+        );
+
+        await pool.query(`DELETE FROM media_assets WHERE id = $1`, [mediaId]);
+
+        res.json({
+          ok: true,
+          replacedInProducts: prodRes.rowCount ?? 0,
+          replacedInBrand:
+            (brandLogoRes.rowCount ?? 0) + (brandIconRes.rowCount ?? 0),
+        });
+      } catch (err) {
+        console.error("POST /api/admin/replace-media-url failed:", err);
+        res.status(500).json({
+          error: "Não foi possível trocar a referência da imagem no Neon.",
         });
       }
     }
