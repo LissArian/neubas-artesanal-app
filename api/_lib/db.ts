@@ -10,6 +10,7 @@ import type {
   HomeShowcaseConfig,
   InPersonEvent,
   PackagingOption,
+  PixConfig,
   Product,
   ProductAvailability,
   ProductCategory,
@@ -299,6 +300,8 @@ async function runSchemaAndSeed(): Promise<void> {
       delivery_method TEXT,
       payment_status TEXT NOT NULL DEFAULT 'pending',
       payment_url TEXT,
+      video_url TEXT,
+      external_payment_json JSONB,
       order_status TEXT NOT NULL DEFAULT 'novo',
       cancel_reason TEXT,
       status_updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -315,6 +318,8 @@ async function runSchemaAndSeed(): Promise<void> {
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS scheduled_window TEXT;
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_status TEXT NOT NULL DEFAULT 'pending';
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_url TEXT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS video_url TEXT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS external_payment_json JSONB;
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS order_status TEXT NOT NULL DEFAULT 'novo';
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancel_reason TEXT;
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS status_updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
@@ -498,6 +503,8 @@ export interface StoreConfigJson {
   themePalette?: ThemePaletteConfig;
   analytics?: AnalyticsConfig;
   cloudinary?: CloudinaryConfig;
+  pixConfig?: PixConfig;
+  googleReviewUrl?: string;
 }
 
 export interface BrandRow {
@@ -542,6 +549,14 @@ export function mapBrandRow(row?: BrandRow): BrandSettings {
     cloudinary:
       cfg.cloudinary && typeof cfg.cloudinary === "object"
         ? cfg.cloudinary
+        : undefined,
+    pixConfig:
+      cfg.pixConfig && typeof cfg.pixConfig === "object"
+        ? cfg.pixConfig
+        : undefined,
+    googleReviewUrl:
+      typeof cfg.googleReviewUrl === "string" && cfg.googleReviewUrl.trim()
+        ? cfg.googleReviewUrl.trim()
         : undefined,
   };
 }

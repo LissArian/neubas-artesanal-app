@@ -1,4 +1,5 @@
 export const WHATSAPP_NUM = "5527997682682";
+export const DEFAULT_GOOGLE_REVIEW_URL = "https://g.page/r/CV1Dxqmq3AaKECE/review";
 
 export const FREE_SHIPPING_THRESHOLD = 120;
 export const STANDARD_SHIPPING_FEE = 14;
@@ -26,6 +27,21 @@ export function formatBRL(value: number): string {
     style: "currency",
     currency: "BRL",
   });
+}
+
+export function resolveGoogleReviewUrl(configured?: string): string {
+  const clean = (configured || "").trim();
+  return clean || DEFAULT_GOOGLE_REVIEW_URL;
+}
+
+export function buildOrderTrackingUrl(orderCode: string): string {
+  const origin =
+    typeof window !== "undefined" &&
+    window.location?.origin &&
+    !window.location.hostname.includes("localhost")
+      ? window.location.origin
+      : "https://www.neubas.com.br";
+  return `${origin}/?pedido=${encodeURIComponent(orderCode.trim())}`;
 }
 
 // Unambiguous alphabet (no I/L/O/0/1) for order codes read aloud on WhatsApp.

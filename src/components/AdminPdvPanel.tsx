@@ -9,6 +9,7 @@ import {
   Link2,
   MessageCircle,
   Minus,
+  Paperclip,
   Plus,
   QrCode,
   RefreshCw,
@@ -29,6 +30,10 @@ import {
 } from "../services/neonApi";
 import type { BrandSettings, OrderRecord, Product } from "../types/neubas";
 import { ProductMedia } from "./ArtisanalArtwork";
+import {
+  OrderPixAndExternalPaymentModal,
+  type PixModalTarget,
+} from "./OrderPixAndExternalPaymentModal";
 
 type PdvPaymentMethod =
   | "Pix presencial (PDV)"
@@ -48,6 +53,7 @@ interface PdvCartItem {
 interface AdminPdvPanelProps {
   products: Product[];
   brand: BrandSettings;
+  onUpdateBrand?: (next: BrandSettings) => Promise<unknown> | void;
 }
 
 const PDV_PAYMENT_OPTIONS: {
@@ -100,7 +106,15 @@ function buildReceiptWhatsAppLink(
   return `https://wa.me/?text=${encodeURIComponent(fullText)}`;
 }
 
-export function AdminPdvPanel({ products, brand }: AdminPdvPanelProps) {
+export function AdminPdvPanel({
+  products,
+  brand,
+  onUpdateBrand,
+}: AdminPdvPanelProps) {
+  const [pixModalState, setPixModalState] = useState<{
+    target: PixModalTarget;
+    tab: "pix_qr" | "external_payment";
+  } | null>(null);
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("Todos");
   const [cart, setCart] = useState<PdvCartItem[]>([]);
@@ -948,6 +962,28 @@ export function AdminPdvPanel({ products, brand }: AdminPdvPanelProps) {
             </p>
           )}
 
+          {payment === "Pix presencial (PDV)" && netTotal > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                setPixModalState({
+                  tab: "pix_qr",
+                  target: {
+                    code: `PDV${Date.now().toString(36).toUpperCase().slice(-5)}`,
+                    total: netTotal,
+                    customerName: customerName.trim() || "Cliente balcão",
+                    customerWhatsapp: customerWhatsapp.trim() || undefined,
+                    previewOnly: true,
+                  },
+                })
+              }
+              className="w-full min-h-[44px] px-4 rounded-xl bg-white hover:bg-[#FAF7F5] border-2 border-[#432724] text-[#432724] font-display font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-2 active-press"
+            >
+              <QrCode className="w-4 h-4 text-[#1E5631]" />
+              <span>Mostrar QR Code Pix na tela · {formatBRL(netTotal)}</span>
+            </button>
+          )}
+
           <button
             type="button"
             disabled={submitting || cart.length === 0}
@@ -1003,10 +1039,54 @@ export function AdminPdvPanel({ products, brand }: AdminPdvPanelProps) {
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <span className="font-display font-extrabold text-base text-[#1E5631] tabular-nums">
                     {formatBRL(sale.total)}
                   </span>
+                  {sale.paymentStatus !== "paid" && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPixModalState({
+                          tab: "pix_qr",
+                          target: {
+                            code: sale.code,
+                            total: sale.total,
+                            customerName: sale.customer.name,
+                            customerWhatsapp: sale.customer.whatsapp,
+                            paymentStatus: sale.paymentStatus,
+                            externalPayment: sale.externalPayment,
+                          },
+                        })
+                      }
+                      className="min-h-[34px] px-2.5 rounded-lg bg-[#1E5631] text-white font-bold inline-flex items-center gap-1"
+                    >
+                      <QrCode className="w-3.5 h-3.5" />
+                      <span>Pix QR</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPixModalState({
+                        tab: "external_payment",
+                        target: {
+                          code: sale.code,
+                          total: sale.total,
+                          customerName: sale.customer.name,
+                          customerWhatsapp: sale.customer.whatsapp,
+                          paymentStatus: sale.paymentStatus,
+                          externalPayment: sale.externalPayment,
+                        },
+                      })
+                    }
+                    className="min-h-[34px] px-2.5 rounded-lg bg-[#FDFBF8] hover:bg-white border border-[#D8C9C1] text-[#432724] font-bold inline-flex items-center gap-1"
+                  >
+                    <Paperclip className="w-3 h-3 text-[#B81D38]" />
+                    <span>
+                      {sale.externalPayment ? "Pgto anexado ✓" : "Anexar pgto"}
+                    </span>
+                  </button>
                   {sale.paymentUrl && sale.paymentStatus !== "paid" && (
                     <a
                       href={sale.paymentUrl}
@@ -1024,6 +1104,31 @@ export function AdminPdvPanel({ products, brand }: AdminPdvPanelProps) {
           </div>
         </section>
       )}
+
+      <OrderPixAndExternalPaymentModal
+        target={pixModalState?.target ?? null}
+        initialTab={pixModalState?.tab ?? "pix_qr"}
+        brand={brand}
+        onUpdateBrand={onUpdateBrand}
+        onOrderUpdated={(updated) => {
+          setRecentSales((prev) =>
+            prev.map((item) => (item.code === updated.code ? updated : item))
+          );
+          setPixModalState((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  target: {
+                    ...prev.target,
+                    paymentStatus: updated.paymentStatus,
+                    externalPayment: updated.externalPayment,
+                  },
+                }
+              : null
+          );
+        }}
+        onClose={() => setPixModalState(null)}
+      />
     </div>
   );
 }

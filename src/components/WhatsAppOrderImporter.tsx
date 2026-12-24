@@ -30,6 +30,10 @@ import {
 interface WhatsAppOrderImporterProps {
   onClose: () => void;
   onOrderImported: (order: OrderRecord) => void;
+  onOpenPixModal?: (
+    order: OrderRecord,
+    tab: "pix_qr" | "external_payment"
+  ) => void;
 }
 
 const PAYMENT_OPTIONS = [
@@ -43,6 +47,7 @@ const PAYMENT_OPTIONS = [
 export function WhatsAppOrderImporter({
   onClose,
   onOrderImported,
+  onOpenPixModal,
 }: WhatsAppOrderImporterProps) {
   const [rawText, setRawText] = useState("");
   const [draft, setDraft] = useState<ParsedWhatsAppOrder | null>(null);
@@ -454,6 +459,29 @@ export function WhatsAppOrderImporter({
           )}
 
           <div className="flex flex-wrap gap-2">
+            {onOpenPixModal && savedResult.order.paymentStatus !== "paid" && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onOpenPixModal(savedResult.order, "pix_qr")}
+                  className="min-h-[42px] px-4 rounded-xl bg-[#1E5631] hover:bg-[#174627] text-white border-2 border-[#432724] shadow-neubas-sm text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap active-press"
+                >
+                  <QrCode className="w-4 h-4" />
+                  <span>Gerar Pix (QR Code)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenPixModal(savedResult.order, "external_payment")
+                  }
+                  className="min-h-[42px] px-3.5 rounded-xl bg-white hover:bg-[#FDFBF8] border-2 border-[#432724] text-[#432724] text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap active-press"
+                >
+                  <CreditCard className="w-3.5 h-3.5 text-[#B81D38]" />
+                  <span>Anexar pgto externo</span>
+                </button>
+              </>
+            )}
+
             {savedResult.order.paymentStatus !== "paid" && !savedResult.paymentUrl && (
               <button
                 type="button"

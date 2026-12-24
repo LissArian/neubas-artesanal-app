@@ -1,11 +1,13 @@
 import {
   AlertTriangle,
+  ArrowRightLeft,
   BarChart3,
   Calculator,
   Check,
   CheckCircle2,
   ChefHat,
   Eye,
+  Link2,
   Package,
   Pencil,
   Plus,
@@ -13,9 +15,11 @@ import {
   Save,
   Search,
   ShoppingCart,
+  Store,
   Tag,
   Target,
   Trash2,
+  TrendingDown,
   TrendingUp,
   Truck,
   Wallet,
@@ -44,8 +48,161 @@ import type {
   PageViewStats,
   RecipeItem,
 } from "../types/finance";
+import type { Product } from "../types/neubas";
 
 const LOCAL_FINANCE_KEY = "neubas_admin_finance_backup_v1";
+const AUTO_SYNC_STORE_KEY = "neubas_pricing_autosync_store_v1";
+
+const MATCH_STOP_WORDS = new Set([
+  "de",
+  "da",
+  "do",
+  "das",
+  "dos",
+  "com",
+  "e",
+  "a",
+  "o",
+  "em",
+  "para",
+  "por",
+  "un",
+  "und",
+  "unid",
+  "unidade",
+  "unidades",
+  "c",
+  "na",
+  "no",
+  "artesanal",
+  "artesanais",
+  "neubas",
+]);
+
+function normalizeMatchText(text: string): string {
+  return String(text || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function tokenizeMatchText(text: string): string[] {
+  return normalizeMatchText(text)
+    .split(" ")
+    .filter((token) => token.length >= 2 && !MATCH_STOP_WORDS.has(token));
+}
+
+function findSuggestedProductForRecipe(
+  recipe: Pick<RecipeItem, "name" | "line">,
+  products: Product[]
+): Product | null {
+  if (!products.length) return null;
+  const recNorm = normalizeMatchText(recipe.name);
+  if (!recNorm) return null;
+  const recTokens = tokenizeMatchText(`${recipe.name} ${recipe.line}`);
+  const recNameTokens = tokenizeMatchText(recipe.name);
+
+  let bestProduct: Product | null = null;
+  let bestScore = 0;
+
+  for (const prod of products) {
+    const prodNorm = normalizeMatchText(prod.name);
+    if (!prodNorm) continue;
+
+    if (recNorm === prodNorm) {
+      return prod;
+    }
+
+    let score = 0;
+    if (recNorm.includes(prodNorm) || prodNorm.includes(recNorm)) {
+      const lenRatio =
+        Math.min(recNorm.length, prodNorm.length) /
+        Math.max(recNorm.length, prodNorm.length);
+      score = Math.max(score, 0.72 + lenRatio * 0.25);
+    }
+
+    const prodTokens = tokenizeMatchText(`${prod.name} ${prod.category}`);
+    const prodNameTokens = tokenizeMatchText(prod.name);
+    if (recNameTokens.length > 0 && prodNameTokens.length > 0) {
+      const prodSet = new Set(prodNameTokens);
+      let exactOverlap = 0;
+      let partialOverlap = 0;
+      for (const tok of recNameTokens) {
+        if (prodSet.has(tok)) {
+          exactOverlap += 1;
+        } else if (
+          prodNameTokens.some(
+            (pt) =>
+              (pt.length >= 4 && tok.length >= 4 && (pt.startsWith(tok) || tok.startsWith(pt)))
+          )
+        ) {
+          partialOverlap += 0.65;
+        }
+      }
+      const unionSize = new Set([...recNameTokens, ...prodNameTokens]).size;
+      const jaccard = unionSize > 0 ? (exactOverlap + partialOverlap) / unionSize : 0;
+      const coverage =
+        (exactOverlap + partialOverlap) /
+        Math.max(1, Math.min(recNameTokens.length, prodNameTokens.length));
+      score = Math.max(score, jaccard * 0.6 + coverage * 0.4);
+    }
+
+    // Slight bonus if category/line also shares tokens
+    if (score > 0.3 && recTokens.length > 0 && prodTokens.length > 0) {
+      const prodAllSet = new Set(prodTokens);
+      const sharedAll = recTokens.filter((t) => prodAllSet.has(t)).length;
+      score += Math.min(0.12, sharedAll * 0.03);
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestProduct = prod;
+    }
+  }
+
+  return bestScore >= 0.48 ? bestProduct : null;
+}
+
+interface RealStoreMetrics {
+  storePrice: number;
+  profit: number;
+  marginPercent: number;
+  status: "prejuizo" | "baixo" | "atencao" | "saudavel";
+}
+
+function computeRealStoreMetrics(
+  storePrice: number,
+  unitTotalCost: number
+): RealStoreMetrics {
+  const safePrice = Number(Math.max(0, storePrice).toFixed(2));
+  const profit = Number((safePrice - unitTotalCost).toFixed(2));
+  const marginPercent =
+    safePrice > 0 ? Number(((profit / safePrice) * 100).toFixed(1)) : -100;
+  let status: RealStoreMetrics["status"] = "saudavel";
+  if (profit < 0) status = "prejuizo";
+  else if (marginPercent < 55) status = "baixo";
+  else if (marginPercent < 68) status = "atencao";
+
+  return {
+    storePrice: safePrice,
+    profit,
+    marginPercent,
+    status,
+  };
+}
+
+function loadAutoSyncPref(): boolean {
+  try {
+    const raw = localStorage.getItem(AUTO_SYNC_STORE_KEY);
+    if (raw === null) return true;
+    return raw === "true";
+  } catch {
+    return true;
+  }
+}
 
 const INGREDIENT_CATEGORIES: IngredientCategory[] = [
   "Fazenda & Base",
@@ -115,6 +272,7 @@ interface RecipeDraft {
   id: string;
   name: string;
   line: string;
+  linkedProductId: string;
   yieldUnits: string;
   yieldLabel: string;
   packagingIngredientId: string;
@@ -131,7 +289,15 @@ interface RecipeDraft {
   ingredients: { ingredientId: string; qty: string }[];
 }
 
-export function AdminPricingFinance() {
+export interface AdminPricingFinanceProps {
+  products?: Product[];
+  onUpdateProduct?: (product: Product) => Promise<void>;
+}
+
+export function AdminPricingFinance({
+  products = [],
+  onUpdateProduct,
+}: AdminPricingFinanceProps = {}) {
   const [subTab, setSubTab] = useState<"receitas" | "estoque" | "financeiro">(
     "receitas"
   );
@@ -147,6 +313,17 @@ export function AdminPricingFinance() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+
+  // Storefront catalog price sync & profitability filter
+  const [autoSyncToStore, setAutoSyncToStore] = useState<boolean>(() =>
+    loadAutoSyncPref()
+  );
+  const [recipeHealthFilter, setRecipeHealthFilter] = useState<
+    "todos" | "prejuizo" | "margem_baixa" | "divergente" | "sem_vinculo"
+  >("todos");
+  const [syncingProductId, setSyncingProductId] = useState<string | null>(null);
+  const [syncingAllPrices, setSyncingAllPrices] = useState(false);
+  const [showUnlinkedCatalog, setShowUnlinkedCatalog] = useState(false);
 
   // Recipe search, global sticker tool & editing
   const [recipeSearch, setRecipeSearch] = useState("");
@@ -200,6 +377,7 @@ export function AdminPricingFinance() {
   const [newRec, setNewRec] = useState({
     name: "",
     line: "Cookies Artesanais",
+    linkedProductId: "",
     yieldUnits: "8",
     yieldLabel: "pacotinhos",
     packagingIngredientId: "ing-saco-p3",
@@ -226,7 +404,21 @@ export function AdminPricingFinance() {
 
   const showNotice = (msg: string) => {
     setNotice(msg);
-    window.setTimeout(() => setNotice(null), 3500);
+    window.setTimeout(() => setNotice(null), 4200);
+  };
+
+  const toggleAutoSyncToStore = (nextVal: boolean) => {
+    setAutoSyncToStore(nextVal);
+    try {
+      localStorage.setItem(AUTO_SYNC_STORE_KEY, String(nextVal));
+    } catch {
+      // ignore storage errors
+    }
+    showNotice(
+      nextVal
+        ? "Sincronização automática ativada: alterar o preço de uma receita vinculada atualiza o produto na loja na hora."
+        : "Modo simulação ativado: suas edições ficam só na precificação até você clicar em Aplicar na loja."
+    );
   };
 
   const loadAll = useCallback(async () => {
@@ -358,14 +550,127 @@ export function AdminPricingFinance() {
     });
   }, [state.ingredients, stockFilter, stockSearch]);
 
+  const productMap = useMemo(
+    () => new Map(products.map((p) => [p.id, p])),
+    [products]
+  );
+
+  const sortedCatalogProducts = useMemo(
+    () =>
+      [...products].sort((a, b) => a.name.localeCompare(b.name, "pt-BR")),
+    [products]
+  );
+
+  const recipeStoreAnalysisMap = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        linkedProduct: Product | null;
+        suggestedProduct: Product | null;
+        realMetrics: RealStoreMetrics | null;
+        suggestedMetrics: RealStoreMetrics | null;
+        hasPriceDiff: boolean;
+        unitTotalCost: number;
+      }
+    >();
+
+    for (const r of state.recipes) {
+      const calc = calculateRecipeMetrics(r, ingredientMap);
+      const linkedProduct = r.linkedProductId
+        ? productMap.get(r.linkedProductId) ?? null
+        : null;
+      const suggestedProduct = !linkedProduct
+        ? findSuggestedProductForRecipe(r, products)
+        : null;
+      const realMetrics = linkedProduct
+        ? computeRealStoreMetrics(linkedProduct.price, calc.unitTotalCost)
+        : null;
+      const suggestedMetrics =
+        !linkedProduct && suggestedProduct
+          ? computeRealStoreMetrics(suggestedProduct.price, calc.unitTotalCost)
+          : null;
+      const hasPriceDiff = Boolean(
+        linkedProduct && Math.abs(r.currentPrice - linkedProduct.price) >= 0.01
+      );
+
+      map.set(r.id, {
+        linkedProduct,
+        suggestedProduct,
+        realMetrics,
+        suggestedMetrics,
+        hasPriceDiff,
+        unitTotalCost: calc.unitTotalCost,
+      });
+    }
+    return map;
+  }, [state.recipes, ingredientMap, productMap, products]);
+
+  const storeHealthSummary = useMemo(() => {
+    let linkedCount = 0;
+    let lossCount = 0;
+    let lowMarginCount = 0;
+    let healthyCount = 0;
+    let divergentCount = 0;
+    let unlinkedRecipesCount = 0;
+    let autoLinkableCount = 0;
+    const linkedProductIds = new Set<string>();
+
+    for (const r of state.recipes) {
+      const info = recipeStoreAnalysisMap.get(r.id);
+      if (!info) continue;
+      if (info.linkedProduct && info.realMetrics) {
+        linkedCount += 1;
+        linkedProductIds.add(info.linkedProduct.id);
+        if (info.realMetrics.status === "prejuizo") lossCount += 1;
+        else if (info.realMetrics.status === "baixo") lowMarginCount += 1;
+        else healthyCount += 1;
+        if (info.hasPriceDiff) divergentCount += 1;
+      } else {
+        unlinkedRecipesCount += 1;
+        if (info.suggestedProduct) autoLinkableCount += 1;
+      }
+    }
+
+    const unlinkedCatalogProducts = sortedCatalogProducts.filter(
+      (p) => !linkedProductIds.has(p.id)
+    );
+
+    return {
+      linkedCount,
+      lossCount,
+      lowMarginCount,
+      healthyCount,
+      divergentCount,
+      unlinkedRecipesCount,
+      autoLinkableCount,
+      unlinkedCatalogProducts,
+    };
+  }, [state.recipes, recipeStoreAnalysisMap, sortedCatalogProducts]);
+
   const filteredRecipes = useMemo(() => {
     const q = recipeSearch.trim().toLowerCase();
-    if (!q) return state.recipes;
     return state.recipes.filter((r) => {
+      const info = recipeStoreAnalysisMap.get(r.id);
+      if (recipeHealthFilter === "prejuizo") {
+        const metrics = info?.realMetrics ?? info?.suggestedMetrics;
+        if (!metrics || metrics.status !== "prejuizo") return false;
+      } else if (recipeHealthFilter === "margem_baixa") {
+        const metrics = info?.realMetrics ?? info?.suggestedMetrics;
+        if (!metrics || (metrics.status !== "baixo" && metrics.status !== "prejuizo")) {
+          return false;
+        }
+      } else if (recipeHealthFilter === "divergente") {
+        if (!info?.hasPriceDiff) return false;
+      } else if (recipeHealthFilter === "sem_vinculo") {
+        if (info?.linkedProduct) return false;
+      }
+
+      if (!q) return true;
       if (
         r.name.toLowerCase().includes(q) ||
         r.line.toLowerCase().includes(q) ||
-        (r.notes || "").toLowerCase().includes(q)
+        (r.notes || "").toLowerCase().includes(q) ||
+        (info?.linkedProduct?.name.toLowerCase().includes(q) ?? false)
       ) {
         return true;
       }
@@ -374,7 +679,13 @@ export function AdminPricingFinance() {
         return ing ? ing.name.toLowerCase().includes(q) : false;
       });
     });
-  }, [state.recipes, recipeSearch, ingredientMap]);
+  }, [
+    state.recipes,
+    recipeSearch,
+    recipeHealthFilter,
+    recipeStoreAnalysisMap,
+    ingredientMap,
+  ]);
 
   const financeSummary = useMemo(() => {
     let manualSales = 0;
@@ -642,15 +953,193 @@ export function AdminPricingFinance() {
     );
   };
 
-  const handleUpdateRecipePrice = async (id: string, nextPrice: number) => {
+  const syncPriceToStoreProduct = async (
+    product: Product,
+    nextPrice: number
+  ): Promise<boolean> => {
+    if (!onUpdateProduct) return false;
     const safePrice = Number(Math.max(0, nextPrice).toFixed(2));
+    setSyncingProductId(product.id);
+    try {
+      await onUpdateProduct({
+        ...product,
+        price: safePrice,
+      });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      setSyncingProductId(null);
+    }
+  };
+
+  const handleUpdateRecipePrice = async (
+    id: string,
+    nextPrice: number,
+    options?: { forceSyncStore?: boolean; skipStoreSync?: boolean }
+  ) => {
+    const safePrice = Number(Math.max(0, nextPrice).toFixed(2));
+    const targetRecipe = state.recipes.find((r) => r.id === id);
+    const linkedProduct = targetRecipe?.linkedProductId
+      ? productMap.get(targetRecipe.linkedProductId) ?? null
+      : null;
+
     const nextRecipes = state.recipes.map((r) =>
       r.id === id ? { ...r, currentPrice: safePrice } : r
     );
+
+    const shouldSyncStore =
+      Boolean(linkedProduct && onUpdateProduct) &&
+      !options?.skipStoreSync &&
+      (options?.forceSyncStore ?? autoSyncToStore);
+
+    if (shouldSyncStore && linkedProduct) {
+      await persist({ ...state, recipes: nextRecipes });
+      const synced = await syncPriceToStoreProduct(linkedProduct, safePrice);
+      showNotice(
+        synced
+          ? `Preço de "${linkedProduct.name}" atualizado na loja para ${formatBRL(safePrice)}!`
+          : `Preço salvo na precificação (${formatBRL(safePrice)}), mas não foi possível atualizar o catálogo agora.`
+      );
+      return;
+    }
+
     await persist(
       { ...state, recipes: nextRecipes },
-      "Preço da receita atualizado!"
+      linkedProduct
+        ? `Simulação atualizada para ${formatBRL(safePrice)} (clique em "Aplicar na loja" para mudar o produto real).`
+        : "Preço da receita atualizado!"
     );
+  };
+
+  const handleApplyRecipePriceToStore = async (
+    recipe: RecipeItem,
+    product: Product
+  ) => {
+    if (!onUpdateProduct) return;
+    const safePrice = Number(Math.max(0, recipe.currentPrice).toFixed(2));
+    const synced = await syncPriceToStoreProduct(product, safePrice);
+    showNotice(
+      synced
+        ? `Preço real de "${product.name}" na loja atualizado para ${formatBRL(safePrice)}!`
+        : `Erro ao atualizar "${product.name}" na loja. Tente novamente.`
+    );
+  };
+
+  const handlePullStorePriceToRecipe = async (
+    recipe: RecipeItem,
+    product: Product
+  ) => {
+    await handleUpdateRecipePrice(recipe.id, product.price, {
+      skipStoreSync: true,
+    });
+    showNotice(
+      `Preço real da loja (${formatBRL(product.price)}) puxado para a ficha "${recipe.name}".`
+    );
+  };
+
+  const handleLinkRecipeToProduct = async (
+    recipeId: string,
+    productId: string,
+    pullPriceIfConfirmed?: boolean
+  ) => {
+    const product = productId ? productMap.get(productId) ?? null : null;
+    const nextRecipes = state.recipes.map((r) => {
+      if (r.id !== recipeId) return r;
+      return {
+        ...r,
+        linkedProductId: product ? product.id : undefined,
+        currentPrice:
+          pullPriceIfConfirmed && product ? product.price : r.currentPrice,
+      };
+    });
+    await persist(
+      { ...state, recipes: nextRecipes },
+      product
+        ? `Receita vinculada ao produto "${product.name}" (${formatBRL(product.price)} na loja)!`
+        : "Vínculo com produto da loja removido."
+    );
+  };
+
+  const handleAutoLinkAllSuggested = async () => {
+    let linkedNow = 0;
+    const nextRecipes = state.recipes.map((r) => {
+      if (r.linkedProductId && productMap.has(r.linkedProductId)) return r;
+      const suggested = findSuggestedProductForRecipe(r, products);
+      if (!suggested) return r;
+      linkedNow += 1;
+      return {
+        ...r,
+        linkedProductId: suggested.id,
+      };
+    });
+
+    if (linkedNow === 0) {
+      showNotice("Nenhuma nova correspondência automática encontrada.");
+      return;
+    }
+
+    await persist(
+      { ...state, recipes: nextRecipes },
+      `${linkedNow} receita(s) vinculada(s) automaticamente aos produtos reais da loja!`
+    );
+  };
+
+  const handleSyncAllDivergentPrices = async () => {
+    if (!onUpdateProduct) return;
+    const toSync: { recipe: RecipeItem; product: Product }[] = [];
+    for (const r of state.recipes) {
+      const info = recipeStoreAnalysisMap.get(r.id);
+      if (info?.linkedProduct && info.hasPriceDiff) {
+        toSync.push({ recipe: r, product: info.linkedProduct });
+      }
+    }
+    if (toSync.length === 0) return;
+
+    setSyncingAllPrices(true);
+    let updatedCount = 0;
+    try {
+      for (const item of toSync) {
+        const safePrice = Number(Math.max(0, item.recipe.currentPrice).toFixed(2));
+        await onUpdateProduct({
+          ...item.product,
+          price: safePrice,
+        });
+        updatedCount += 1;
+      }
+      showNotice(
+        `${updatedCount} produto(s) atualizado(s) na loja com os preços da precificação!`
+      );
+    } catch {
+      showNotice(
+        `Atualizados ${updatedCount} de ${toSync.length} produtos. Tente novamente para o restante.`
+      );
+    } finally {
+      setSyncingAllPrices(false);
+    }
+  };
+
+  const handleStartRecipeFromProduct = (product: Product) => {
+    setNewRec({
+      name: product.name,
+      line: product.category || "Confeitaria",
+      linkedProductId: product.id,
+      yieldUnits: "8",
+      yieldLabel: "unidades",
+      packagingIngredientId: "ing-saco-p3",
+      packagingQtyPerUnit: "1",
+      stickerUnitCost: globalStickerPrice || "0.30",
+      stickerQtyPerUnit: "1",
+      extraPackagingCost: "0.00",
+      indirectPercent: "12",
+      currentPrice: Number(product.price || 0).toFixed(2),
+      notes: "",
+      isCraftHourly: false,
+      laborHours: "2",
+      hourlyRate: "20",
+    });
+    setShowNewRecipe(true);
+    setShowUnlinkedCatalog(false);
   };
 
   const handleQuickPatchRecipe = async (
@@ -697,6 +1186,7 @@ export function AdminPricingFinance() {
       id: recipe.id,
       name: recipe.name,
       line: recipe.line,
+      linkedProductId: recipe.linkedProductId ?? "",
       yieldUnits: String(recipe.yieldUnits),
       yieldLabel: recipe.yieldLabel,
       packagingIngredientId: recipe.packagingIngredientId ?? "",
@@ -726,6 +1216,7 @@ export function AdminPricingFinance() {
       id: draft.id,
       name: draft.name.trim() || base?.name || "Receita",
       line: draft.line.trim() || "Confeitaria",
+      linkedProductId: draft.linkedProductId || undefined,
       yieldUnits: Math.max(0.1, parseNum(draft.yieldUnits, 1)),
       yieldLabel: draft.yieldLabel.trim() || "unidades",
       packagingIngredientId: pkgId,
@@ -766,13 +1257,36 @@ export function AdminPricingFinance() {
   const handleSaveRecipeDraft = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!recipeDraft || !recipeDraft.name.trim()) return;
+    const prevRecipe = state.recipes.find((r) => r.id === recipeDraft.id);
+    const updatedRecipe = buildRecipeFromDraft(recipeDraft, prevRecipe);
     const nextRecipes = state.recipes.map((r) =>
-      r.id === recipeDraft.id ? buildRecipeFromDraft(recipeDraft, r) : r
+      r.id === recipeDraft.id ? updatedRecipe : r
     );
-    await persist(
-      { ...state, recipes: nextRecipes },
-      `Receita "${recipeDraft.name.trim()}" atualizada!`
-    );
+
+    const linkedProduct = updatedRecipe.linkedProductId
+      ? productMap.get(updatedRecipe.linkedProductId) ?? null
+      : null;
+    const priceChangedFromStore =
+      linkedProduct &&
+      Math.abs(updatedRecipe.currentPrice - linkedProduct.price) >= 0.01;
+
+    if (autoSyncToStore && linkedProduct && priceChangedFromStore && onUpdateProduct) {
+      await persist({ ...state, recipes: nextRecipes });
+      const synced = await syncPriceToStoreProduct(
+        linkedProduct,
+        updatedRecipe.currentPrice
+      );
+      showNotice(
+        synced
+          ? `Receita salva e preço de "${linkedProduct.name}" atualizado na loja para ${formatBRL(updatedRecipe.currentPrice)}!`
+          : `Receita "${updatedRecipe.name}" salva!`
+      );
+    } else {
+      await persist(
+        { ...state, recipes: nextRecipes },
+        `Receita "${recipeDraft.name.trim()}" atualizada!`
+      );
+    }
     setEditingRecipeId(null);
     setRecipeDraft(null);
   };
@@ -781,10 +1295,12 @@ export function AdminPricingFinance() {
     e.preventDefault();
     if (!newRec.name.trim()) return;
     const pkgId = newRec.packagingIngredientId || undefined;
+    const linkedId = newRec.linkedProductId || undefined;
     const created: RecipeItem = {
       id: `rec-${Date.now().toString(36)}`,
       name: newRec.name.trim(),
       line: newRec.line.trim() || "Confeitaria",
+      linkedProductId: linkedId,
       yieldUnits: Math.max(0.5, parseNum(newRec.yieldUnits, 1)),
       yieldLabel: newRec.yieldLabel.trim() || "unidades",
       packagingIngredientId: pkgId,
@@ -818,14 +1334,35 @@ export function AdminPricingFinance() {
       notes: newRec.notes.trim() || undefined,
     };
 
-    await persist(
-      { ...state, recipes: [created, ...state.recipes] },
-      `Receita "${created.name}" adicionada à calculadora!`
-    );
+    const linkedProduct = linkedId ? productMap.get(linkedId) ?? null : null;
+    if (
+      autoSyncToStore &&
+      linkedProduct &&
+      onUpdateProduct &&
+      Math.abs(created.currentPrice - linkedProduct.price) >= 0.01
+    ) {
+      await persist({ ...state, recipes: [created, ...state.recipes] });
+      const synced = await syncPriceToStoreProduct(
+        linkedProduct,
+        created.currentPrice
+      );
+      showNotice(
+        synced
+          ? `Receita "${created.name}" criada e preço de "${linkedProduct.name}" atualizado na loja para ${formatBRL(created.currentPrice)}!`
+          : `Receita "${created.name}" adicionada à calculadora!`
+      );
+    } else {
+      await persist(
+        { ...state, recipes: [created, ...state.recipes] },
+        `Receita "${created.name}" adicionada à calculadora!`
+      );
+    }
+
     setShowNewRecipe(false);
     setNewRec({
       name: "",
       line: "Cookies Artesanais",
+      linkedProductId: "",
       yieldUnits: "8",
       yieldLabel: "pacotinhos",
       packagingIngredientId: "ing-saco-p3",
@@ -984,6 +1521,33 @@ export function AdminPricingFinance() {
               </button>
             </div>
 
+            {/* Auto-Sync Storefront Price Switch */}
+            <div className="pt-2.5 border-t border-[#E7DCD6] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+              <div className="flex items-start sm:items-center gap-2 text-[#432724]">
+                <Store className="w-4 h-4 text-[#1E5631] shrink-0 mt-0.5 sm:mt-0" />
+                <span>
+                  <strong>Atualizar preço real na loja automaticamente:</strong>{" "}
+                  {autoSyncToStore
+                    ? "ao mudar o preço ou clicar numa faixa de uma receita vinculada, o produto real na loja muda na hora."
+                    : "desligado (modo simulação) — você testa valores aqui e só altera a loja quando clicar em Aplicar na loja."}
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoSyncToStore}
+                onClick={() => toggleAutoSyncToStore(!autoSyncToStore)}
+                className={`min-h-[36px] px-3.5 rounded-xl border text-xs font-bold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-colors active-press ${
+                  autoSyncToStore
+                    ? "border-[#1E5631] bg-[#1E5631] text-white"
+                    : "border-[#D8C9C1] bg-[#FAF7F5] text-[#432724]"
+                }`}
+              >
+                <ArrowRightLeft className="w-3.5 h-3.5" />
+                <span>{autoSyncToStore ? "Sincronia automática: LIGADA" : "Modo simulação (manual)"}</span>
+              </button>
+            </div>
+
             {/* Global Sticker Cost Quick Bar */}
             <div className="pt-2.5 border-t border-[#E7DCD6] flex flex-wrap items-center justify-between gap-2.5 text-xs">
               <div className="flex items-center gap-2 text-[#432724]">
@@ -1019,6 +1583,200 @@ export function AdminPricingFinance() {
             </div>
           </div>
 
+          {/* Live Storefront Profitability Overview Card */}
+          {products.length > 0 && (
+            <div className="rounded-2xl border border-[#E7DCD6] bg-white p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-[11px] font-bold text-[#1E5631] inline-flex items-center gap-1.5">
+                    <Store className="w-3.5 h-3.5" />
+                    <span>Raio-X do Lucro Real na Loja</span>
+                  </p>
+                  <p className="text-xs text-[#432724]/75">
+                    Comparando o custo real (CTU) com o <strong>preço real</strong> que está publicado no seu cardápio agora ({storeHealthSummary.linkedCount} de {state.recipes.length} receitas vinculadas).
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {storeHealthSummary.autoLinkableCount > 0 && (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => void handleAutoLinkAllSuggested()}
+                      className="min-h-[36px] px-3 rounded-xl bg-[#1E5631] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap active-press"
+                    >
+                      <Link2 className="w-3.5 h-3.5" />
+                      <span>
+                        Vincular {storeHealthSummary.autoLinkableCount} automaticamente
+                      </span>
+                    </button>
+                  )}
+
+                  {storeHealthSummary.divergentCount > 0 && onUpdateProduct && (
+                    <button
+                      type="button"
+                      disabled={syncingAllPrices}
+                      onClick={() => void handleSyncAllDivergentPrices()}
+                      className="min-h-[36px] px-3 rounded-xl bg-[#B81D38] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap active-press"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${syncingAllPrices ? "animate-spin" : ""}`}
+                      />
+                      <span>
+                        {syncingAllPrices
+                          ? "Atualizando loja..."
+                          : `Aplicar ${storeHealthSummary.divergentCount} preço(s) na loja`}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setRecipeHealthFilter("todos")}
+                  className={`rounded-xl border p-2.5 text-left transition-colors ${
+                    recipeHealthFilter === "todos"
+                      ? "border-[#432724] bg-[#432724] text-white"
+                      : "border-[#E7DCD6] bg-[#FAF7F5] text-[#432724] hover:border-[#432724]/50"
+                  }`}
+                >
+                  <span className="block text-[11px] opacity-80">Todas as receitas</span>
+                  <strong className="font-display text-base tabular-nums">
+                    {state.recipes.length}
+                  </strong>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setRecipeHealthFilter((f) =>
+                      f === "prejuizo" ? "todos" : "prejuizo"
+                    )
+                  }
+                  className={`rounded-xl border p-2.5 text-left transition-colors ${
+                    recipeHealthFilter === "prejuizo"
+                      ? "border-[#B81D38] bg-[#B81D38] text-white"
+                      : storeHealthSummary.lossCount > 0
+                        ? "border-[#B81D38]/40 bg-[#B81D38]/8 text-[#B81D38]"
+                        : "border-[#E7DCD6] bg-[#FAF7F5] text-[#432724]"
+                  }`}
+                >
+                  <span className="block text-[11px] font-bold">Em prejuízo na loja</span>
+                  <strong className="font-display text-base tabular-nums">
+                    {storeHealthSummary.lossCount}
+                  </strong>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setRecipeHealthFilter((f) =>
+                      f === "margem_baixa" ? "todos" : "margem_baixa"
+                    )
+                  }
+                  className={`rounded-xl border p-2.5 text-left transition-colors ${
+                    recipeHealthFilter === "margem_baixa"
+                      ? "border-[#9A6B16] bg-[#9A6B16] text-white"
+                      : storeHealthSummary.lowMarginCount > 0
+                        ? "border-[#C89B3C]/50 bg-[#FFFBEB] text-[#9A6B16]"
+                        : "border-[#E7DCD6] bg-[#FAF7F5] text-[#432724]"
+                  }`}
+                >
+                  <span className="block text-[11px] font-bold">Margem &lt; 55%</span>
+                  <strong className="font-display text-base tabular-nums">
+                    {storeHealthSummary.lowMarginCount}
+                  </strong>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setRecipeHealthFilter((f) =>
+                      f === "divergente" ? "todos" : "divergente"
+                    )
+                  }
+                  className={`rounded-xl border p-2.5 text-left transition-colors ${
+                    recipeHealthFilter === "divergente"
+                      ? "border-[#5A2A45] bg-[#5A2A45] text-white"
+                      : storeHealthSummary.divergentCount > 0
+                        ? "border-[#5A2A45]/35 bg-[#5A2A45]/8 text-[#5A2A45]"
+                        : "border-[#E7DCD6] bg-[#FAF7F5] text-[#432724]"
+                  }`}
+                >
+                  <span className="block text-[11px] font-bold">Preço diferente na loja</span>
+                  <strong className="font-display text-base tabular-nums">
+                    {storeHealthSummary.divergentCount}
+                  </strong>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setRecipeHealthFilter((f) =>
+                      f === "sem_vinculo" ? "todos" : "sem_vinculo"
+                    )
+                  }
+                  className={`col-span-2 sm:col-span-1 rounded-xl border p-2.5 text-left transition-colors ${
+                    recipeHealthFilter === "sem_vinculo"
+                      ? "border-[#432724] bg-[#432724] text-white"
+                      : "border-[#E7DCD6] bg-[#FAF7F5] text-[#432724]"
+                  }`}
+                >
+                  <span className="block text-[11px] font-bold">Sem vínculo</span>
+                  <strong className="font-display text-base tabular-nums">
+                    {storeHealthSummary.unlinkedRecipesCount}
+                  </strong>
+                </button>
+              </div>
+
+              {storeHealthSummary.unlinkedCatalogProducts.length > 0 && (
+                <div className="pt-2 border-t border-[#E7DCD6]">
+                  <button
+                    type="button"
+                    onClick={() => setShowUnlinkedCatalog((v) => !v)}
+                    className="text-xs font-bold text-[#5A2A45] hover:underline inline-flex items-center gap-1.5"
+                  >
+                    <Store className="w-3.5 h-3.5" />
+                    <span>
+                      {showUnlinkedCatalog ? "Ocultar" : "Ver"}{" "}
+                      {storeHealthSummary.unlinkedCatalogProducts.length} produto(s) da loja ainda sem ficha de precificação
+                    </span>
+                  </button>
+
+                  {showUnlinkedCatalog && (
+                    <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {storeHealthSummary.unlinkedCatalogProducts.map((prod) => (
+                        <div
+                          key={prod.id}
+                          className="rounded-xl border border-[#E7DCD6] bg-[#FAF7F5] px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-bold text-[#432724] truncate">
+                              {prod.name}
+                            </p>
+                            <p className="text-[11px] text-[#432724]/70 tabular-nums">
+                              Na loja: <strong>{formatBRL(prod.price)}</strong>
+                              {prod.visible === false ? " · (Oculto)" : ""}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleStartRecipeFromProduct(prod)}
+                            className="min-h-[32px] px-2.5 rounded-lg bg-[#B81D38] text-white text-[11px] font-bold whitespace-nowrap shrink-0 active-press"
+                          >
+                            + Precificar
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Recipe Search Bar */}
           <div className="relative">
             <Search className="w-4 h-4 text-[#432724]/45 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1026,7 +1784,7 @@ export function AdminPricingFinance() {
               type="search"
               value={recipeSearch}
               onChange={(e) => setRecipeSearch(e.target.value)}
-              placeholder="Buscar receita, linha ou ingrediente (ex.: cookie, bolo, mascavo, marmita)..."
+              placeholder="Buscar receita, produto da loja, linha ou ingrediente..."
               className="w-full min-h-[42px] rounded-xl border border-[#D8C9C1] bg-white pl-10 pr-3 text-sm text-[#432724]"
             />
           </div>
@@ -1040,6 +1798,43 @@ export function AdminPricingFinance() {
                 Cadastrar nova receita na calculadora
               </h4>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {sortedCatalogProducts.length > 0 && (
+                  <label className="sm:col-span-2 space-y-1 text-xs">
+                    <span className="font-bold text-[#1E5631] inline-flex items-center gap-1.5">
+                      <Store className="w-3.5 h-3.5" />
+                      <span>Vincular a um produto real da loja (opcional)</span>
+                    </span>
+                    <select
+                      value={newRec.linkedProductId}
+                      onChange={(e) => {
+                        const prodId = e.target.value;
+                        const prod = prodId ? productMap.get(prodId) : undefined;
+                        setNewRec((prev) => ({
+                          ...prev,
+                          linkedProductId: prodId,
+                          name:
+                            prod && !prev.name.trim() ? prod.name : prev.name,
+                          line:
+                            prod && prev.line === "Cookies Artesanais"
+                              ? prod.category || prev.line
+                              : prev.line,
+                          currentPrice: prod
+                            ? Number(prod.price || 0).toFixed(2)
+                            : prev.currentPrice,
+                        }));
+                      }}
+                      className="w-full min-h-[42px] rounded-xl border border-[#1E5631]/40 bg-[#F2F8F4]/50 px-3 text-xs font-bold text-[#432724]"
+                    >
+                      <option value="">Sem vínculo com produto da loja por enquanto</option>
+                      {sortedCatalogProducts.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} — {formatBRL(p.price)} na loja
+                          {p.visible === false ? " (Oculto)" : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <input
                   type="text"
                   required
@@ -1271,6 +2066,25 @@ export function AdminPricingFinance() {
           )}
 
           <div className="grid grid-cols-1 gap-3.5">
+            {filteredRecipes.length === 0 && (
+              <div className="rounded-2xl border border-[#E7DCD6] bg-white p-6 text-center space-y-2">
+                <p className="font-display font-extrabold text-sm text-[#432724]">
+                  {recipeHealthFilter === "prejuizo"
+                    ? "Boa notícia: nenhuma receita vinculada está dando prejuízo na loja!"
+                    : "Nenhuma receita encontrada com esse filtro."}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRecipeHealthFilter("todos");
+                    setRecipeSearch("");
+                  }}
+                  className="min-h-[36px] px-4 rounded-xl bg-[#432724] text-white text-xs font-bold"
+                >
+                  Mostrar todas as receitas
+                </button>
+              </div>
+            )}
             {filteredRecipes.map((recipe) => {
               const isEditingThis =
                 editingRecipeId === recipe.id && recipeDraft !== null;
@@ -1281,6 +2095,30 @@ export function AdminPricingFinance() {
                 liveRecipeForCalc,
                 ingredientMap
               );
+              const storeInfo = recipeStoreAnalysisMap.get(recipe.id);
+              const linkedProduct = liveRecipeForCalc.linkedProductId
+                ? productMap.get(liveRecipeForCalc.linkedProductId) ?? null
+                : null;
+              const suggestedProduct = !linkedProduct
+                ? storeInfo?.suggestedProduct ?? null
+                : null;
+              const liveRealMetrics = linkedProduct
+                ? computeRealStoreMetrics(linkedProduct.price, calc.unitTotalCost)
+                : null;
+              const suggestedMetrics =
+                !linkedProduct && suggestedProduct
+                  ? computeRealStoreMetrics(
+                      suggestedProduct.price,
+                      calc.unitTotalCost
+                    )
+                  : null;
+              const hasPriceDiff = Boolean(
+                linkedProduct &&
+                  Math.abs(liveRecipeForCalc.currentPrice - linkedProduct.price) >=
+                    0.01
+              );
+              const isSyncingThisProduct =
+                Boolean(linkedProduct) && syncingProductId === linkedProduct?.id;
               const statusColors =
                 calc.safetyStatus === "verde"
                   ? "text-[#1E5631] bg-[#F2F8F4] border-[#1E5631]/25"
@@ -1294,7 +2132,9 @@ export function AdminPricingFinance() {
                   className={`rounded-2xl border bg-white p-4 shadow-neubas-sm space-y-3 ${
                     isEditingThis
                       ? "border-2 border-[#B81D38]"
-                      : "border-[#E7DCD6]"
+                      : liveRealMetrics?.status === "prejuizo"
+                        ? "border-2 border-[#B81D38]/75"
+                        : "border-[#E7DCD6]"
                   }`}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
@@ -1317,7 +2157,9 @@ export function AdminPricingFinance() {
                       {!isEditingThis && (
                         <div className="text-right">
                           <span className="block text-[10px] font-bold text-[#432724]/65">
-                            Preço atual (editável)
+                            {linkedProduct && autoSyncToStore
+                              ? "Preço (atualiza loja)"
+                              : "Preço simulado"}
                           </span>
                           <input
                             type="number"
@@ -1325,6 +2167,11 @@ export function AdminPricingFinance() {
                             min="0"
                             key={`${recipe.id}-${recipe.currentPrice}`}
                             defaultValue={recipe.currentPrice}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.currentTarget.blur();
+                              }
+                            }}
                             onBlur={(e) => {
                               const val = parseNum(e.target.value, -1);
                               if (val >= 0 && val !== recipe.currentPrice) {
@@ -1387,6 +2234,233 @@ export function AdminPricingFinance() {
                     </div>
                   </div>
 
+                  {/* Storefront Real Product Link & Live Profit / Loss Panel */}
+                  {sortedCatalogProducts.length > 0 && !isEditingThis && (
+                    <div
+                      className={`rounded-xl border p-3 space-y-2.5 text-xs ${
+                        liveRealMetrics?.status === "prejuizo"
+                          ? "border-[#B81D38]/55 bg-[#B81D38]/6"
+                          : liveRealMetrics?.status === "baixo"
+                            ? "border-[#C89B3C]/55 bg-[#FFFBEB]"
+                            : linkedProduct
+                              ? "border-[#1E5631]/30 bg-[#F2F8F4]/70"
+                              : "border-dashed border-[#D8C9C1] bg-[#FAF7F5]/70"
+                      }`}
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <label className="flex-1 flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2 min-w-0">
+                          <span className="text-[11px] font-bold text-[#432724] inline-flex items-center gap-1.5 whitespace-nowrap">
+                            <Store className="w-3.5 h-3.5 text-[#1E5631] shrink-0" />
+                            <span>Produto real na loja:</span>
+                          </span>
+                          <select
+                            value={recipe.linkedProductId ?? ""}
+                            onChange={(e) =>
+                              void handleLinkRecipeToProduct(
+                                recipe.id,
+                                e.target.value
+                              )
+                            }
+                            aria-label={`Produto da loja vinculado à receita ${recipe.name}`}
+                            className="flex-1 min-w-0 min-h-[36px] rounded-lg border border-[#D8C9C1] bg-white px-2.5 text-xs font-bold text-[#432724]"
+                          >
+                            <option value="">
+                              Não vinculado (selecione o produto do cardápio)
+                            </option>
+                            {sortedCatalogProducts.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name} — {formatBRL(p.price)} na loja
+                                {p.visible === false ? " (Oculto)" : ""}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+
+                      {/* Linked Product: Real Storefront Profit / Loss Readout */}
+                      {linkedProduct && liveRealMetrics && (
+                        <div className="space-y-2">
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                            <div className="rounded-lg bg-white/90 border border-[#E7DCD6] px-2.5 py-2">
+                              <span className="block text-[10px] font-bold text-[#432724]/70">
+                                Preço REAL na loja
+                              </span>
+                              <strong className="font-display text-sm sm:text-base text-[#432724] tabular-nums">
+                                {formatBRL(liveRealMetrics.storePrice)}
+                              </strong>
+                              {linkedProduct.visible === false && (
+                                <span className="block text-[10px] font-bold text-[#9A6B16]">
+                                  Produto oculto
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="rounded-lg bg-white/90 border border-[#E7DCD6] px-2.5 py-2">
+                              <span className="block text-[10px] font-bold text-[#432724]/70">
+                                Custo real (CTU)
+                              </span>
+                              <strong className="font-display text-sm sm:text-base text-[#432724] tabular-nums">
+                                {formatBRL(calc.unitTotalCost)}
+                              </strong>
+                            </div>
+
+                            <div
+                              className={`rounded-lg border px-2.5 py-2 ${
+                                liveRealMetrics.profit < 0
+                                  ? "bg-[#B81D38] text-white border-[#B81D38]"
+                                  : liveRealMetrics.status === "baixo"
+                                    ? "bg-white border-[#C89B3C]/60 text-[#9A6B16]"
+                                    : "bg-white border-[#1E5631]/30 text-[#1E5631]"
+                              }`}
+                            >
+                              <span className="block text-[10px] font-bold opacity-90">
+                                {liveRealMetrics.profit < 0
+                                  ? "PREJUÍZO real na loja"
+                                  : "Lucro REAL na loja"}
+                              </span>
+                              <strong className="font-display text-sm sm:text-base tabular-nums inline-flex items-center gap-1">
+                                {liveRealMetrics.profit < 0 ? (
+                                  <TrendingDown className="w-3.5 h-3.5 shrink-0" />
+                                ) : (
+                                  <TrendingUp className="w-3.5 h-3.5 shrink-0" />
+                                )}
+                                <span>
+                                  {liveRealMetrics.profit >= 0 ? "+" : ""}
+                                  {formatBRL(liveRealMetrics.profit)}/un.
+                                </span>
+                              </strong>
+                            </div>
+
+                            <div
+                              className={`rounded-lg border px-2.5 py-2 ${
+                                liveRealMetrics.status === "prejuizo"
+                                  ? "bg-[#B81D38]/12 border-[#B81D38]/40 text-[#B81D38]"
+                                  : liveRealMetrics.status === "baixo"
+                                    ? "bg-white border-[#C89B3C]/60 text-[#9A6B16]"
+                                    : "bg-white border-[#1E5631]/30 text-[#1E5631]"
+                              }`}
+                            >
+                              <span className="block text-[10px] font-bold">
+                                Margem REAL na loja
+                              </span>
+                              <strong className="font-display text-sm sm:text-base tabular-nums">
+                                {liveRealMetrics.marginPercent.toFixed(1)}%
+                              </strong>
+                              <span className="block text-[10px] font-bold">
+                                {liveRealMetrics.status === "prejuizo"
+                                  ? "Pagando p/ vender!"
+                                  : liveRealMetrics.status === "baixo"
+                                    ? "Abaixo do seguro"
+                                    : liveRealMetrics.status === "atencao"
+                                      ? "Margem razoável"
+                                      : "Lucro saudável"}
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Price Divergence Sync Controls */}
+                          {hasPriceDiff ? (
+                            <div className="rounded-lg border border-[#B81D38]/35 bg-white px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                              <p className="text-[11px] text-[#432724]">
+                                Na precificação está{" "}
+                                <strong className="text-[#B81D38] tabular-nums">
+                                  {formatBRL(recipe.currentPrice)}
+                                </strong>
+                                , mas na loja ainda está{" "}
+                                <strong className="tabular-nums">
+                                  {formatBRL(linkedProduct.price)}
+                                </strong>
+                                .
+                              </p>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {onUpdateProduct && (
+                                  <button
+                                    type="button"
+                                    disabled={isSyncingThisProduct}
+                                    onClick={() =>
+                                      void handleApplyRecipePriceToStore(
+                                        recipe,
+                                        linkedProduct
+                                      )
+                                    }
+                                    className="min-h-[34px] px-3 rounded-lg bg-[#B81D38] text-white text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap active-press"
+                                  >
+                                    <Store className="w-3.5 h-3.5" />
+                                    <span>
+                                      {isSyncingThisProduct
+                                        ? "Aplicando..."
+                                        : `Aplicar ${formatBRL(recipe.currentPrice)} na loja`}
+                                    </span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handlePullStorePriceToRecipe(
+                                      recipe,
+                                      linkedProduct
+                                    )
+                                  }
+                                  className="min-h-[34px] px-2.5 rounded-lg border border-[#D8C9C1] bg-[#FAF7F5] text-[#432724] text-[11px] font-bold whitespace-nowrap active-press"
+                                >
+                                  Usar {formatBRL(linkedProduct.price)} da loja
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <p className="text-[11px] font-bold text-[#1E5631] inline-flex items-center gap-1.5">
+                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                              <span>
+                                Preço sincronizado com o cardápio real da loja ({formatBRL(linkedProduct.price)}).
+                              </span>
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Unlinked Recipe: Auto-Matched Suggestion Preview */}
+                      {!linkedProduct && suggestedProduct && suggestedMetrics && (
+                        <div className="rounded-lg border border-[#1E5631]/25 bg-white px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div className="space-y-0.5">
+                            <p className="text-[11px] font-bold text-[#432724]">
+                              Encontramos na loja:{" "}
+                              <span className="text-[#1E5631]">
+                                {suggestedProduct.name}
+                              </span>{" "}
+                              ({formatBRL(suggestedProduct.price)})
+                            </p>
+                            <p
+                              className={`text-[11px] font-bold tabular-nums ${
+                                suggestedMetrics.profit < 0
+                                  ? "text-[#B81D38]"
+                                  : suggestedMetrics.status === "baixo"
+                                    ? "text-[#9A6B16]"
+                                    : "text-[#1E5631]"
+                              }`}
+                            >
+                              {suggestedMetrics.profit < 0
+                                ? `Alerta: no preço atual da loja, dá PREJUÍZO de ${formatBRL(suggestedMetrics.profit)}/un.`
+                                : `No preço atual da loja: lucro real de +${formatBRL(suggestedMetrics.profit)}/un. (${suggestedMetrics.marginPercent.toFixed(1)}%)`}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleLinkRecipeToProduct(
+                                recipe.id,
+                                suggestedProduct.id
+                              )
+                            }
+                            className="min-h-[34px] px-3 rounded-lg bg-[#1E5631] text-white text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 active-press"
+                          >
+                            <Link2 className="w-3.5 h-3.5" />
+                            <span>Vincular agora</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {/* Full Inline Recipe Editor */}
                   {isEditingThis && recipeDraft && (
                     <form
@@ -1394,6 +2468,32 @@ export function AdminPricingFinance() {
                       className="rounded-xl border border-[#E7DCD6] bg-[#FAF7F5] p-3.5 space-y-3"
                     >
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                        {sortedCatalogProducts.length > 0 && (
+                          <label className="sm:col-span-2 lg:col-span-3 space-y-1">
+                            <span className="font-bold text-[#1E5631] inline-flex items-center gap-1.5">
+                              <Store className="w-3.5 h-3.5" />
+                              <span>Produto real vinculado na loja</span>
+                            </span>
+                            <select
+                              value={recipeDraft.linkedProductId}
+                              onChange={(e) =>
+                                setRecipeDraft({
+                                  ...recipeDraft,
+                                  linkedProductId: e.target.value,
+                                })
+                              }
+                              className="w-full min-h-[38px] rounded-lg border border-[#1E5631]/40 bg-white px-2.5 text-xs font-bold text-[#432724]"
+                            >
+                              <option value="">Sem vínculo com produto da loja</option>
+                              {sortedCatalogProducts.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.name} — {formatBRL(p.price)} na loja
+                                  {p.visible === false ? " (Oculto)" : ""}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
                         <label className="sm:col-span-2 space-y-1">
                           <span className="font-bold text-[#432724]">
                             Nome da receita
@@ -1958,60 +3058,72 @@ export function AdminPricingFinance() {
                     </div>
                   )}
 
-                  {/* Cost, Profit & Margin Row */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                    <div className="rounded-xl bg-[#FAF7F5] border border-[#E7DCD6] p-2.5">
-                      <span className="text-[11px] text-[#432724]/70 block">
-                        CTU Real (c/ emb. + adesivo)
-                      </span>
-                      <strong className="font-display text-base text-[#432724] tabular-nums">
-                        {formatBRL(calc.unitTotalCost)}
-                      </strong>
-                    </div>
+                  {/* Cost, Profit & Margin Row (Simulator / Target Price) */}
+                  <div className="space-y-1.5">
+                    {linkedProduct && hasPriceDiff && (
+                      <p className="text-[11px] font-bold text-[#5A2A45]">
+                        Simulação com o preço da precificação ({formatBRL(liveRecipeForCalc.currentPrice)}):
+                      </p>
+                    )}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                      <div className="rounded-xl bg-[#FAF7F5] border border-[#E7DCD6] p-2.5">
+                        <span className="text-[11px] text-[#432724]/70 block">
+                          CTU Real (c/ emb. + adesivo)
+                        </span>
+                        <strong className="font-display text-base text-[#432724] tabular-nums">
+                          {formatBRL(calc.unitTotalCost)}
+                        </strong>
+                      </div>
 
-                    <div className="rounded-xl bg-[#FAF7F5] border border-[#E7DCD6] p-2.5">
-                      <span className="text-[11px] text-[#432724]/70 block">
-                        Lucro / unidade
-                      </span>
-                      <strong
-                        className={`font-display text-base tabular-nums ${
-                          calc.unitProfit >= 0 ? "text-[#1E5631]" : "text-[#B81D38]"
-                        }`}
-                      >
-                        {formatBRL(calc.unitProfit)}
-                      </strong>
-                    </div>
-
-                    <div className={`rounded-xl border p-2.5 ${statusColors}`}>
-                      <span className="text-[11px] block font-bold">
-                        Margem Bruta
-                      </span>
-                      <strong className="font-display text-base tabular-nums">
-                        {calc.marginPercent.toFixed(1)}%
-                      </strong>
-                    </div>
-
-                    <div className="rounded-xl bg-[#FAF7F5] border border-[#E7DCD6] p-2.5">
-                      <span className="text-[11px] text-[#432724]/70 block">
-                        Dá para fazer agora
-                      </span>
-                      {calc.possibleBatches !== null ? (
+                      <div className="rounded-xl bg-[#FAF7F5] border border-[#E7DCD6] p-2.5">
+                        <span className="text-[11px] text-[#432724]/70 block">
+                          {linkedProduct && hasPriceDiff
+                            ? "Lucro simulado / un."
+                            : "Lucro / unidade"}
+                        </span>
                         <strong
-                          className={`font-display text-sm tabular-nums ${
-                            calc.possibleBatches > 0
-                              ? "text-[#1E5631]"
-                              : "text-[#B81D38]"
+                          className={`font-display text-base tabular-nums ${
+                            calc.unitProfit >= 0 ? "text-[#1E5631]" : "text-[#B81D38]"
                           }`}
                         >
-                          {calc.possibleBatches > 0
-                            ? `${calc.possibleBatches} fornada(s) · ${calc.possibleUnits} un.`
-                            : "0 (falta insumo)"}
+                          {calc.unitProfit >= 0 ? "+" : ""}
+                          {formatBRL(calc.unitProfit)}
                         </strong>
-                      ) : (
-                        <strong className="text-xs text-[#432724]/70">
-                          Por hora artesanal
+                      </div>
+
+                      <div className={`rounded-xl border p-2.5 ${statusColors}`}>
+                        <span className="text-[11px] block font-bold">
+                          {linkedProduct && hasPriceDiff
+                            ? "Margem simulada"
+                            : "Margem Bruta"}
+                        </span>
+                        <strong className="font-display text-base tabular-nums">
+                          {calc.marginPercent.toFixed(1)}%
                         </strong>
-                      )}
+                      </div>
+
+                      <div className="rounded-xl bg-[#FAF7F5] border border-[#E7DCD6] p-2.5">
+                        <span className="text-[11px] text-[#432724]/70 block">
+                          Dá para fazer agora
+                        </span>
+                        {calc.possibleBatches !== null ? (
+                          <strong
+                            className={`font-display text-sm tabular-nums ${
+                              calc.possibleBatches > 0
+                                ? "text-[#1E5631]"
+                                : "text-[#B81D38]"
+                            }`}
+                          >
+                            {calc.possibleBatches > 0
+                              ? `${calc.possibleBatches} fornada(s) · ${calc.possibleUnits} un.`
+                              : "0 (falta insumo)"}
+                          </strong>
+                        ) : (
+                          <strong className="text-xs text-[#432724]/70">
+                            Por hora artesanal
+                          </strong>
+                        )}
+                      </div>
                     </div>
                   </div>
 

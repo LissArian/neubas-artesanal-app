@@ -3,6 +3,7 @@ import {
   Calendar,
   CheckCircle2,
   ChevronRight,
+  ExternalLink,
   KeyRound,
   LogOut,
   Mail,
@@ -12,12 +13,17 @@ import {
   Search,
   Send,
   ShieldCheck,
+  Star,
   Truck,
   User,
 } from "lucide-react";
 import type { User as FirebaseUser } from "firebase/auth";
-import { useState } from "react";
-import { buildWhatsAppUrl, formatBRL } from "../config/neubasConfig";
+import { useEffect, useState } from "react";
+import {
+  buildWhatsAppUrl,
+  formatBRL,
+  resolveGoogleReviewUrl,
+} from "../config/neubasConfig";
 import {
   FIREBASE_AUTHORIZED_DOMAINS_URL,
   getCurrentAuthHost,
@@ -158,6 +164,8 @@ interface AccountAndPagesProps {
   customer: CustomerProfile | null;
   orders: OrderRecord[];
   shippingConfig?: ShippingConfig;
+  googleReviewUrl?: string;
+  initialTrackCode?: string;
   isStaffAuthenticated: boolean;
   firebaseUser?: FirebaseUser | null;
   isFirebaseAdmin?: boolean;
@@ -186,6 +194,8 @@ export function AccountAndPages({
   customer,
   orders,
   shippingConfig,
+  googleReviewUrl,
+  initialTrackCode,
   isStaffAuthenticated,
   firebaseUser,
   isFirebaseAdmin,
@@ -200,6 +210,7 @@ export function AccountAndPages({
   onToast,
 }: AccountAndPagesProps) {
   const resolvedShipping = resolveShippingConfig(shippingConfig);
+  const activeGoogleReviewUrl = resolveGoogleReviewUrl(googleReviewUrl);
   const [subPage, setSubPage] = useState<AccountSubPage>("main");
   const [editingProfile, setEditingProfile] = useState(!customer);
   const [googleBusy, setGoogleBusy] = useState<"customer" | "admin" | null>(null);
@@ -251,10 +262,15 @@ export function AccountAndPages({
   const [contactSent, setContactSent] = useState(false);
 
   // Live In-App Order Tracking by code
-  const [trackCodeInput, setTrackCodeInput] = useState(orders[0]?.code ?? "");
+  const [trackCodeInput, setTrackCodeInput] = useState(
+    initialTrackCode || orders[0]?.code || ""
+  );
   const [trackingBusy, setTrackingBusy] = useState(false);
   const [trackingError, setTrackingError] = useState("");
   const [trackedResult, setTrackedResult] = useState<TrackedOrderStatus | null>(null);
+  const [liveStatusByCode, setLiveStatusByCode] = useState<
+    Record<string, OrderStatus>
+  >({});
 
   const handleTrackOrder = async (codeOverride?: string) => {
     const query = (codeOverride ?? trackCodeInput).trim();
@@ -272,7 +288,18 @@ export function AccountAndPages({
       return;
     }
     setTrackedResult(res.tracking);
+    setLiveStatusByCode((prev) => ({
+      ...prev,
+      [res.tracking!.code]: res.tracking!.orderStatus,
+    }));
   };
+
+  useEffect(() => {
+    if (!initialTrackCode) return;
+    setTrackCodeInput(initialTrackCode);
+    void handleTrackOrder(initialTrackCode);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialTrackCode]);
 
   const handleSaveProfile = (e: React.FormEvent) => {
     e.preventDefault();
@@ -885,6 +912,37 @@ export function AccountAndPages({
                 })}
               </div>
             )}
+
+            {trackedResult.orderStatus === "entregue" && activeGoogleReviewUrl && (
+              <div className="mt-2 rounded-xl border-2 border-[#C89B3C] bg-[#FFFBEB] p-3.5 space-y-2.5">
+                <div className="flex items-center gap-1" aria-label="5 estrelas">
+                  {[0, 1, 2, 3, 4].map((idx) => (
+                    <Star
+                      key={idx}
+                      className="w-4 h-4 fill-[#C89B3C] text-[#C89B3C]"
+                    />
+                  ))}
+                </div>
+                <div className="space-y-0.5">
+                  <p className="font-display font-extrabold text-sm text-[#3b1f1c]">
+                    Pedido entregue! Conta pra gente o que você achou?
+                  </p>
+                  <p className="text-xs text-[#3b1f1c]/80 leading-relaxed">
+                    Sua avaliação no Google Meu Negócio ajuda muito nossa confeitaria artesanal em Pinheiros!
+                  </p>
+                </div>
+                <a
+                  href={activeGoogleReviewUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full min-h-[44px] px-4 rounded-xl bg-[#C89B3C] hover:bg-[#B2852C] text-[#3b1f1c] border-2 border-[#3b1f1c] shadow-neubas-sm font-display font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-2 active-press"
+                >
+                  <Star className="w-4 h-4 fill-[#3b1f1c]" />
+                  <span>Avaliar a Neubas no Google</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              </div>
+            )}
           </div>
         )}
       </section>
@@ -900,16 +958,18 @@ export function AccountAndPages({
           </div>
           <div className="space-y-2.5">
             {orders.slice(0, 5).map((ord) => {
-              const statusLabel = getOrderStatusLabel(ord.orderStatus);
+              const effectiveStatus =
+                liveStatusByCode[ord.code] ?? ord.orderStatus;
+              const statusLabel = getOrderStatusLabel(effectiveStatus);
               const statusColor =
-                ord.orderStatus === "cancelado"
+                effectiveStatus === "cancelado"
                   ? "text-[#7A6B66]"
-                  : ord.orderStatus === "entregue" ||
-                      ord.orderStatus === "saiu_entrega" ||
-                      ord.orderStatus === "agendado"
+                  : effectiveStatus === "entregue" ||
+                      effectiveStatus === "saiu_entrega" ||
+                      effectiveStatus === "agendado"
                     ? "text-[#1E5631]"
                     : "text-[#B81D38]";
-              const activeIdx = getTrackingStepIndex(ord.orderStatus);
+              const activeIdx = getTrackingStepIndex(effectiveStatus);
               return (
                 <div
                   key={ord.code}
@@ -922,7 +982,7 @@ export function AccountAndPages({
                       </p>
                       <p className={`font-bold mt-0.5 ${statusColor}`}>
                         {statusLabel}
-                        {ord.orderStatus === "cancelado" && ord.cancelReason
+                        {effectiveStatus === "cancelado" && ord.cancelReason
                           ? ` · ${ord.cancelReason}`
                           : ""}
                       </p>
@@ -959,12 +1019,12 @@ export function AccountAndPages({
                     </div>
                   </div>
 
-                  {ord.orderStatus !== "cancelado" && (
+                  {effectiveStatus !== "cancelado" && (
                     <div className="grid grid-cols-4 gap-1 pt-1">
                       {TRACKING_STEPS.map((step, idx) => {
                         const reached = idx <= activeIdx;
                         const label =
-                          idx === 0 && ord.orderStatus !== "agendado"
+                          idx === 0 && effectiveStatus !== "agendado"
                             ? "Recebido"
                             : step.label;
                         return (
@@ -985,6 +1045,19 @@ export function AccountAndPages({
                         );
                       })}
                     </div>
+                  )}
+
+                  {effectiveStatus === "entregue" && activeGoogleReviewUrl && (
+                    <a
+                      href={activeGoogleReviewUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-1.5 w-full min-h-[40px] px-3 rounded-xl bg-[#FFFBEB] hover:bg-[#FEF3C7] border-2 border-[#C89B3C] text-[#3b1f1c] font-extrabold text-xs inline-flex items-center justify-center gap-1.5 active-press"
+                    >
+                      <Star className="w-4 h-4 fill-[#C89B3C] text-[#C89B3C]" />
+                      <span>Gostou do pedido? Avalie a Neubas no Google</span>
+                      <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                    </a>
                   )}
                 </div>
               );

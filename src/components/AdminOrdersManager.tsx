@@ -12,13 +12,21 @@ import {
   MessageCircle,
   MessageSquareText,
   PackageCheck,
+  Paperclip,
   QrCode,
+  Receipt,
   RefreshCw,
   RotateCcw,
+  Star,
   Truck,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { buildWhatsAppUrl, formatBRL } from "../config/neubasConfig";
+import {
+  buildOrderTrackingUrl,
+  buildWhatsAppUrl,
+  formatBRL,
+  resolveGoogleReviewUrl,
+} from "../config/neubasConfig";
 import type { CalendarEventDraft } from "../firebase";
 import {
   createInfinitePayCheckoutLink,
@@ -26,7 +34,7 @@ import {
   updateAdminOrderPaymentStatus,
   updateAdminOrderStatus,
 } from "../services/neonApi";
-import type { OrderRecord, OrderStatus } from "../types/neubas";
+import type { BrandSettings, OrderRecord, OrderStatus } from "../types/neubas";
 import {
   formatDateYmdPtBr,
   getTomorrowYmd,
@@ -34,6 +42,10 @@ import {
   isChristmasTargetDate,
 } from "../utils/deliverySchedule";
 import { CalendarConfirmModal } from "./CalendarConfirmModal";
+import {
+  OrderPixAndExternalPaymentModal,
+  type PixModalTarget,
+} from "./OrderPixAndExternalPaymentModal";
 import { WhatsAppOrderImporter } from "./WhatsAppOrderImporter";
 
 type StatusFilter = "todos" | OrderStatus;
@@ -95,7 +107,31 @@ const QUICK_CANCEL_REASONS = [
   "Pagamento não confirmado",
 ];
 
-function buildCustomerWhatsAppHref(order: OrderRecord, status: OrderStatus): string | null {
+function buildDeliveredReviewMessage(
+  order: OrderRecord,
+  googleReviewUrl: string
+): string {
+  const firstName = (order.customer.name || "").trim().split(" ")[0] || "olá";
+  const orderLink = buildOrderTrackingUrl(order.code);
+  const lines = [
+    `Olá ${firstName}! Confirmamos a entrega do seu pedido *${order.code}*. Esperamos que você ame cada pedacinho!`,
+  ];
+  if (googleReviewUrl) {
+    lines.push(
+      "",
+      "Se puder tirar 1 minutinho para avaliar a Neubas no Google, ajuda demais o nosso trabalho artesanal:",
+      googleReviewUrl
+    );
+  }
+  lines.push("", `Acompanhe seu pedido: ${orderLink}`);
+  return lines.join("\n");
+}
+
+function buildCustomerWhatsAppHref(
+  order: OrderRecord,
+  status: OrderStatus,
+  googleReviewUrl: string
+): string | null {
   const digits = (order.customer.whatsapp || "").replace(/\D/g, "");
   if (digits.length < 10) return null;
   const fullNumber = digits.startsWith("55") ? digits : `55${digits}`;
@@ -109,7 +145,7 @@ function buildCustomerWhatsAppHref(order: OrderRecord, status: OrderStatus): str
   } else if (status === "saiu_entrega") {
     text = `Olá ${firstName}! Seu pedido ${order.code} acabou de sair para entrega! (Prazo estimado: 40 min a 1 hora).`;
   } else if (status === "entregue") {
-    text = `Olá ${firstName}! Confirmamos a entrega do pedido ${order.code}. Esperamos que goste muito!`;
+    text = buildDeliveredReviewMessage(order, googleReviewUrl);
   } else if (status === "cancelado") {
     text = `Olá ${firstName}, aqui é da Neubas. Precisamos cancelar o pedido ${order.code}${
       order.cancelReason ? ` (${order.cancelReason})` : ""
@@ -147,9 +183,15 @@ function formatOrderDateTime(iso: string): string {
 
 interface AdminOrdersManagerProps {
   onOpenCountChange?: (openCount: number) => void;
+  brand?: BrandSettings;
+  onUpdateBrand?: (next: BrandSettings) => Promise<unknown> | void;
 }
 
-export function AdminOrdersManager({ onOpenCountChange }: AdminOrdersManagerProps) {
+export function AdminOrdersManager({
+  onOpenCountChange,
+  brand = {},
+  onUpdateBrand,
+}: AdminOrdersManagerProps) {
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -158,10 +200,17 @@ export function AdminOrdersManager({ onOpenCountChange }: AdminOrdersManagerProp
   const [updatingCode, setUpdatingCode] = useState<string | null>(null);
   const [billingCode, setBillingCode] = useState<string | null>(null);
   const [copiedLinkCode, setCopiedLinkCode] = useState<string | null>(null);
+  const [copiedReviewCode, setCopiedReviewCode] = useState<string | null>(null);
+  const [copiedTrackCode, setCopiedTrackCode] = useState<string | null>(null);
   const [cancelingCode, setCancelingCode] = useState<string | null>(null);
   const [cancelReasonDraft, setCancelReasonDraft] = useState("");
   const [feedback, setFeedback] = useState("");
+  const activeGoogleReviewUrl = resolveGoogleReviewUrl(brand.googleReviewUrl);
   const [importerOpen, setImporterOpen] = useState(false);
+  const [pixModalState, setPixModalState] = useState<{
+    target: PixModalTarget;
+    tab: "pix_qr" | "external_payment";
+  } | null>(null);
   const [calendarTargetOrder, setCalendarTargetOrder] =
     useState<OrderRecord | null>(null);
   const [syncedCalendarCodes, setSyncedCalendarCodes] = useState<string[]>(() => {
@@ -304,7 +353,9 @@ export function AdminOrdersManager({ onOpenCountChange }: AdminOrdersManagerProp
     setFeedback(
       nextStatus === "cancelado"
         ? `Pedido ${order.code} cancelado.`
-        : `Pedido ${order.code} atualizado para "${STATUS_META[nextStatus].label}".`
+        : nextStatus === "entregue"
+          ? `Pedido ${order.code} marcado como Entregue! O link de avaliação no Google já está pronto para enviar ao cliente.`
+          : `Pedido ${order.code} atualizado para "${STATUS_META[nextStatus].label}".`
     );
   };
 
@@ -375,6 +426,32 @@ export function AdminOrdersManager({ onOpenCountChange }: AdminOrdersManagerProp
     }
   };
 
+  const handleCopyReviewMessage = async (order: OrderRecord) => {
+    try {
+      await navigator.clipboard.writeText(
+        buildDeliveredReviewMessage(order, activeGoogleReviewUrl)
+      );
+      setCopiedReviewCode(order.code);
+      window.setTimeout(() => {
+        setCopiedReviewCode((curr) => (curr === order.code ? null : curr));
+      }, 2400);
+    } catch {
+      setError("Não foi possível copiar a mensagem automaticamente.");
+    }
+  };
+
+  const handleCopyOrderTrackingLink = async (order: OrderRecord) => {
+    try {
+      await navigator.clipboard.writeText(buildOrderTrackingUrl(order.code));
+      setCopiedTrackCode(order.code);
+      window.setTimeout(() => {
+        setCopiedTrackCode((curr) => (curr === order.code ? null : curr));
+      }, 2400);
+    } catch {
+      setError("Não foi possível copiar o link do pedido automaticamente.");
+    }
+  };
+
   return (
     <div className="space-y-4">
       {/* Header Summary + Refresh */}
@@ -421,6 +498,19 @@ export function AdminOrdersManager({ onOpenCountChange }: AdminOrdersManagerProp
       {importerOpen && (
         <WhatsAppOrderImporter
           onClose={() => setImporterOpen(false)}
+          onOpenPixModal={(order, tab) =>
+            setPixModalState({
+              tab,
+              target: {
+                code: order.code,
+                total: order.total,
+                customerName: order.customer.name,
+                customerWhatsapp: order.customer.whatsapp,
+                paymentStatus: order.paymentStatus,
+                externalPayment: order.externalPayment,
+              },
+            })
+          }
           onOrderImported={(imported) => {
             setOrders((prev) => {
               const exists = prev.some((o) => o.code === imported.code);
@@ -519,7 +609,11 @@ export function AdminOrdersManager({ onOpenCountChange }: AdminOrdersManagerProp
             const meta = STATUS_META[status];
             const isBusy = updatingCode === order.code;
             const isCanceling = cancelingCode === order.code;
-            const waHref = buildCustomerWhatsAppHref(order, status);
+            const waHref = buildCustomerWhatsAppHref(
+              order,
+              status,
+              activeGoogleReviewUrl
+            );
 
             return (
               <article
@@ -677,16 +771,71 @@ export function AdminOrdersManager({ onOpenCountChange }: AdminOrdersManagerProp
                   </ul>
                 </div>
 
-                {/* Instant Pix / InfinitePay Billing Bar for Unpaid Orders */}
+                {/* Attached External Payment Receipt Card */}
+                {order.externalPayment && (
+                  <div className="rounded-xl border border-[#1E5631]/35 bg-[#F2F8F4] p-3 flex flex-wrap items-start justify-between gap-2.5">
+                    <div className="space-y-1 text-xs text-[#432724] min-w-0">
+                      <p className="font-extrabold text-[#1E5631] inline-flex items-center gap-1.5">
+                        <Receipt className="w-4 h-4 shrink-0" />
+                        <span>
+                          Pagamento externo anexado · {order.externalPayment.source} (
+                          {formatBRL(order.externalPayment.amount)})
+                        </span>
+                      </p>
+                      <p className="text-[11px] text-[#432724]/75">
+                        Registrado em {formatOrderDateTime(order.externalPayment.paidAt)}
+                        {order.externalPayment.reference
+                          ? ` · Ref./NSU: ${order.externalPayment.reference}`
+                          : ""}
+                      </p>
+                      {order.externalPayment.notes && (
+                        <p className="text-[11px] text-[#432724]/80 italic">
+                          {order.externalPayment.notes}
+                        </p>
+                      )}
+                      {order.externalPayment.receiptUrl && (
+                        <a
+                          href={order.externalPayment.receiptUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1E5631] underline"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                          <span>Ver comprovante anexado</span>
+                        </a>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPixModalState({
+                          tab: "external_payment",
+                          target: {
+                            code: order.code,
+                            total: order.total,
+                            customerName: order.customer.name,
+                            customerWhatsapp: order.customer.whatsapp,
+                            paymentStatus: order.paymentStatus,
+                            externalPayment: order.externalPayment,
+                          },
+                        })
+                      }
+                      className="min-h-[34px] px-3 rounded-lg bg-white hover:bg-[#FAF7F5] border border-[#1E5631]/35 text-[11px] font-bold text-[#432724] whitespace-nowrap"
+                    >
+                      Editar pagamento
+                    </button>
+                  </div>
+                )}
+
+                {/* Instant Pix QR Code, InfinitePay Link & External Payment Bar */}
                 {status !== "cancelado" && order.paymentStatus !== "paid" && (
                   <div className="rounded-xl border border-[#1E5631]/30 bg-[#F2F8F4] p-3 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="text-xs font-extrabold text-[#1E5631] inline-flex items-center gap-1.5">
                         <QrCode className="w-4 h-4 shrink-0" />
                         <span>
-                          {order.paymentUrl
-                            ? `Cobrança Pix / InfinitePay pronta (${formatBRL(order.total)})`
-                            : `Faturar pedido agora para cobrar no Pix (${formatBRL(order.total)})`}
+                          Cobrar no Pix ou anexar pagamento feito fora do app ({formatBRL(order.total)})
                         </span>
                       </p>
                       <button
@@ -696,23 +845,65 @@ export function AdminOrdersManager({ onOpenCountChange }: AdminOrdersManagerProp
                         className="min-h-[36px] px-3 rounded-lg bg-white hover:bg-[#FAF7F5] border border-[#1E5631]/40 text-xs font-bold text-[#1E5631] inline-flex items-center gap-1.5 whitespace-nowrap active-press"
                       >
                         <CreditCard className="w-3.5 h-3.5" />
-                        <span>{isBusy ? "Confirmando..." : "Confirmar Pix pago"}</span>
+                        <span>{isBusy ? "Confirmando..." : "Marcar pago rápido"}</span>
                       </button>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPixModalState({
+                            tab: "pix_qr",
+                            target: {
+                              code: order.code,
+                              total: order.total,
+                              customerName: order.customer.name,
+                              customerWhatsapp: order.customer.whatsapp,
+                              paymentStatus: order.paymentStatus,
+                              externalPayment: order.externalPayment,
+                            },
+                          })
+                        }
+                        className="min-h-[40px] px-4 rounded-xl bg-[#1E5631] hover:bg-[#174627] text-white border-2 border-[#432724] shadow-neubas-sm text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap active-press"
+                      >
+                        <QrCode className="w-4 h-4" />
+                        <span>Gerar Pix (QR Code)</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPixModalState({
+                            tab: "external_payment",
+                            target: {
+                              code: order.code,
+                              total: order.total,
+                              customerName: order.customer.name,
+                              customerWhatsapp: order.customer.whatsapp,
+                              paymentStatus: order.paymentStatus,
+                              externalPayment: order.externalPayment,
+                            },
+                          })
+                        }
+                        className="min-h-[40px] px-3.5 rounded-xl bg-white hover:bg-[#FDFBF8] border-2 border-[#432724] text-[#432724] text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap active-press"
+                      >
+                        <Paperclip className="w-3.5 h-3.5 text-[#B81D38]" />
+                        <span>Anexar pgto externo</span>
+                      </button>
+
                       {!order.paymentUrl ? (
                         <button
                           type="button"
                           disabled={billingCode === order.code}
                           onClick={() => void handleBillOrderPix(order)}
-                          className="min-h-[40px] px-4 rounded-xl bg-[#B81D38] hover:bg-[#9E162E] disabled:opacity-55 text-white border-2 border-[#432724] shadow-neubas-sm text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap active-press"
+                          className="min-h-[40px] px-3.5 rounded-xl bg-[#B81D38] hover:bg-[#9E162E] disabled:opacity-55 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap active-press"
                         >
-                          <QrCode className="w-4 h-4" />
+                          <CreditCard className="w-3.5 h-3.5" />
                           <span>
                             {billingCode === order.code
-                              ? "Gerando cobrança Pix..."
-                              : "Faturar e gerar cobrança Pix"}
+                              ? "Gerando link..."
+                              : "Link InfinitePay"}
                           </span>
                         </button>
                       ) : (
@@ -721,15 +912,15 @@ export function AdminOrdersManager({ onOpenCountChange }: AdminOrdersManagerProp
                             href={buildCustomerPixChargeWhatsAppHref(order, order.paymentUrl)}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="min-h-[40px] px-3.5 rounded-xl bg-[#1E5631] hover:bg-[#174627] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap active-press"
+                            className="min-h-[40px] px-3.5 rounded-xl bg-[#432724] hover:bg-[#321B19] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap active-press"
                           >
                             <ExternalLink className="w-3.5 h-3.5" />
-                            <span>Enviar cobrança Pix no WhatsApp</span>
+                            <span>Enviar link InfinitePay</span>
                           </a>
                           <button
                             type="button"
                             onClick={() => void handleCopyOrderLink(order)}
-                            className="min-h-[40px] px-3.5 rounded-xl bg-white hover:bg-[#FDFBF8] border border-[#432724] text-[#432724] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap active-press"
+                            className="min-h-[40px] px-3 rounded-xl bg-white hover:bg-[#FDFBF8] border border-[#D8C9C1] text-[#432724] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap active-press"
                           >
                             {copiedLinkCode === order.code ? (
                               <Check className="w-3.5 h-3.5 text-[#1E5631]" />
@@ -738,24 +929,43 @@ export function AdminOrdersManager({ onOpenCountChange }: AdminOrdersManagerProp
                             )}
                             <span>
                               {copiedLinkCode === order.code
-                                ? "Link copiado!"
-                                : "Copiar link Pix"}
+                                ? "Copiado!"
+                                : "Copiar link"}
                             </span>
                           </button>
-                          <a
-                            href={order.paymentUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="min-h-[40px] px-3.5 rounded-xl bg-[#432724] hover:bg-[#321B19] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap active-press"
-                          >
-                            <QrCode className="w-3.5 h-3.5" />
-                            <span>Abrir QR / Link</span>
-                          </a>
                         </>
                       )}
                     </div>
                   </div>
                 )}
+
+                {/* Subtle button to attach external receipt on already-paid orders */}
+                {status !== "cancelado" &&
+                  order.paymentStatus === "paid" &&
+                  !order.externalPayment && (
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPixModalState({
+                            tab: "external_payment",
+                            target: {
+                              code: order.code,
+                              total: order.total,
+                              customerName: order.customer.name,
+                              customerWhatsapp: order.customer.whatsapp,
+                              paymentStatus: order.paymentStatus,
+                              externalPayment: order.externalPayment,
+                            },
+                          })
+                        }
+                        className="min-h-[34px] px-3 rounded-lg bg-[#FAF7F5] hover:bg-[#EFE6E0] border border-[#D8C9C1] text-[11px] font-bold text-[#432724] inline-flex items-center gap-1.5"
+                      >
+                        <Paperclip className="w-3.5 h-3.5 text-[#1E5631]" />
+                        <span>Anexar comprovante / pagamento externo</span>
+                      </button>
+                    </div>
+                  )}
 
                 {/* Cancellation Reason Banner */}
                 {status === "cancelado" && (
@@ -815,6 +1025,73 @@ export function AdminOrdersManager({ onOpenCountChange }: AdminOrdersManagerProp
                         className="min-h-[44px] px-4 rounded-xl bg-white border border-[#D8C9C1] text-xs sm:text-sm font-bold text-[#432724] active-press"
                       >
                         Voltar
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Post-delivery Google Meu Negócio Review Box */}
+                {status === "entregue" && activeGoogleReviewUrl && (
+                  <div className="rounded-xl border border-[#C89B3C]/65 bg-[#FFFBEB] p-3.5 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="space-y-0.5">
+                        <p className="text-xs font-extrabold text-[#3b1f1c] inline-flex items-center gap-1.5">
+                          <Star className="w-4 h-4 fill-[#C89B3C] text-[#C89B3C]" />
+                          <span>Pedido entregue · Pedir avaliação no Google Meu Negócio</span>
+                        </p>
+                        <p className="text-[11px] text-[#432724]/80">
+                          A mensagem já vai com a confirmação do pedido <strong>{order.code}</strong>, o link de avaliação no Google e o link do pedido.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {waHref ? (
+                        <a
+                          href={waHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="min-h-[40px] px-3.5 rounded-xl bg-[#C89B3C] hover:bg-[#B2852C] text-[#3b1f1c] border border-[#3b1f1c] font-display font-extrabold text-xs inline-flex items-center gap-1.5 shadow-neubas-sm active-press whitespace-nowrap"
+                        >
+                          <Star className="w-3.5 h-3.5 fill-[#3b1f1c]" />
+                          <span>Enviar avaliação no WhatsApp</span>
+                        </a>
+                      ) : null}
+
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyReviewMessage(order)}
+                        className="min-h-[40px] px-3 rounded-xl bg-white hover:bg-[#FDFBF8] border border-[#D8C9C1] text-xs font-bold text-[#432724] inline-flex items-center gap-1.5 active-press whitespace-nowrap"
+                      >
+                        {copiedReviewCode === order.code ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-[#1E5631]" />
+                            <span className="text-[#1E5631]">Mensagem copiada!</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>Copiar mensagem + link Google</span>
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyOrderTrackingLink(order)}
+                        className="min-h-[40px] px-3 rounded-xl bg-white hover:bg-[#FDFBF8] border border-[#D8C9C1] text-xs font-bold text-[#432724] inline-flex items-center gap-1.5 active-press whitespace-nowrap"
+                      >
+                        {copiedTrackCode === order.code ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-[#1E5631]" />
+                            <span className="text-[#1E5631]">Link do pedido copiado!</span>
+                          </>
+                        ) : (
+                          <>
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            <span>Copiar link do pedido</span>
+                          </>
+                        )}
                       </button>
                     </div>
                   </div>
@@ -921,7 +1198,11 @@ export function AdminOrdersManager({ onOpenCountChange }: AdminOrdersManagerProp
                       className="min-h-[44px] px-3.5 rounded-xl bg-[#F2F8F4] hover:bg-[#E4F2E9] border border-[#1E5631]/30 text-xs sm:text-sm font-bold text-[#1E5631] inline-flex items-center gap-1.5 active-press whitespace-nowrap sm:ml-auto"
                     >
                       <MessageCircle className="w-4 h-4" />
-                      <span>Avisar no WhatsApp</span>
+                      <span>
+                        {status === "entregue"
+                          ? "Avisar e pedir avaliação"
+                          : "Avisar no WhatsApp"}
+                      </span>
                     </a>
                   )}
                 </div>
@@ -930,6 +1211,36 @@ export function AdminOrdersManager({ onOpenCountChange }: AdminOrdersManagerProp
           })}
         </div>
       )}
+
+      <OrderPixAndExternalPaymentModal
+        target={pixModalState?.target ?? null}
+        initialTab={pixModalState?.tab ?? "pix_qr"}
+        brand={brand}
+        onUpdateBrand={onUpdateBrand}
+        onOrderUpdated={(updated) => {
+          setOrders((prev) =>
+            prev.map((item) => (item.code === updated.code ? updated : item))
+          );
+          setPixModalState((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  target: {
+                    ...prev.target,
+                    paymentStatus: updated.paymentStatus,
+                    externalPayment: updated.externalPayment,
+                  },
+                }
+              : null
+          );
+          setFeedback(
+            updated.externalPayment
+              ? `Pagamento externo (${updated.externalPayment.source}) anexado ao pedido ${updated.code}!`
+              : `Pedido ${updated.code} atualizado.`
+          );
+        }}
+        onClose={() => setPixModalState(null)}
+      />
 
       <CalendarConfirmModal
         isOpen={Boolean(calendarTargetOrder)}

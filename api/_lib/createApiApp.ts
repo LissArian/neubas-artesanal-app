@@ -132,12 +132,30 @@ interface OrderDbRow {
   scheduled_window?: string | null;
   payment_status: string | null;
   payment_url: string | null;
+  video_url?: string | null;
+  external_payment_json?: unknown;
   order_status: string | null;
   cancel_reason: string | null;
   status_updated_at: Date | string | null;
   whatsapp_summary: string;
   items_json: unknown;
   created_at: Date | string;
+}
+
+function sanitizeOrderVideoUrl(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim().slice(0, 1000);
+  if (!trimmed) return null;
+  if (trimmed.startsWith("/api/media/")) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.toString();
+    }
+  } catch {
+    // invalid URL
+  }
+  return null;
 }
 
 function mapOrderDbRow(r: OrderDbRow) {
@@ -167,6 +185,11 @@ function mapOrderDbRow(r: OrderDbRow) {
     scheduledWindow: r.scheduled_window || undefined,
     paymentStatus: r.payment_status || undefined,
     paymentUrl: r.payment_url || undefined,
+    videoUrl: r.video_url || undefined,
+    externalPayment:
+      r.external_payment_json && typeof r.external_payment_json === "object"
+        ? r.external_payment_json
+        : undefined,
     orderStatus,
     cancelReason: r.cancel_reason || undefined,
     statusUpdatedAt:
@@ -510,6 +533,38 @@ function sanitizeStoreConfig(body: Record<string, unknown>) {
       cloudName: /^[a-z0-9_-]{2,64}$/.test(rawCloudName) ? rawCloudName : "",
       uploadPreset: /^[a-zA-Z0-9_-]{2,64}$/.test(rawPreset) ? rawPreset : "",
     };
+  }
+
+  if (body.pixConfig && typeof body.pixConfig === "object") {
+    const px = body.pixConfig as Record<string, unknown>;
+    const pixKey = cleanString(px.pixKey, 120);
+    const merchantName = cleanString(px.merchantName, 40) || "Neubas Confeitaria";
+    const merchantCity = cleanString(px.merchantCity, 30) || "Pinheiros";
+    out.pixConfig = {
+      pixKey,
+      merchantName,
+      merchantCity,
+    };
+  }
+
+  if (typeof body.googleReviewUrl === "string") {
+    const rawReviewUrl = cleanString(body.googleReviewUrl, 500);
+    if (!rawReviewUrl) {
+      out.googleReviewUrl = "";
+    } else {
+      try {
+        const parsed = new URL(
+          /^https?:\/\//i.test(rawReviewUrl)
+            ? rawReviewUrl
+            : `https://${rawReviewUrl}`
+        );
+        if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+          out.googleReviewUrl = parsed.toString();
+        }
+      } catch {
+        // ignore invalid URL
+      }
+    }
   }
 
   return out;
@@ -2502,7 +2557,8 @@ export function createApiRouter(): Router {
                    customer_cep, customer_number, customer_address,
                    payment, subtotal, shipping, total, delivery_zone, delivery_method,
                    scheduled_date, scheduled_window,
-                   payment_status, payment_url, order_status, cancel_reason,
+                   payment_status, payment_url, video_url, external_payment_json,
+                   order_status, cancel_reason,
                    status_updated_at, whatsapp_summary, items_json, created_at
             FROM orders
             WHERE order_status = $1
@@ -2517,7 +2573,8 @@ export function createApiRouter(): Router {
                    customer_cep, customer_number, customer_address,
                    payment, subtotal, shipping, total, delivery_zone, delivery_method,
                    scheduled_date, scheduled_window,
-                   payment_status, payment_url, order_status, cancel_reason,
+                   payment_status, payment_url, video_url, external_payment_json,
+                   order_status, cancel_reason,
                    status_updated_at, whatsapp_summary, items_json, created_at
             FROM orders
             ORDER BY created_at DESC
@@ -2532,7 +2589,7 @@ export function createApiRouter(): Router {
     }
   });
 
-  // Admin: Update order status, payment status, or cancel an order with optional reason
+  // Admin: Update order status, payment status, linked video, or cancel an order with optional reason
   router.patch(
     "/admin/orders/:code",
     requireAdmin,
@@ -2553,13 +2610,24 @@ export function createApiRouter(): Router {
       const rawOrderStatus = cleanString(body.orderStatus, 30);
       const rawPaymentStatus = cleanString(body.paymentStatus, 30);
       const rawPaymentMethod = cleanString(body.payment, 80);
+      const hasVideoUrl = Object.prototype.hasOwnProperty.call(body, "videoUrl");
+      const hasExternalPayment = Object.prototype.hasOwnProperty.call(
+        body,
+        "externalPayment"
+      );
 
       const hasOrderStatus = rawOrderStatus.length > 0;
       const hasPaymentStatus = rawPaymentStatus.length > 0;
       const hasPaymentMethod = rawPaymentMethod.length > 0;
 
-      if (!hasOrderStatus && !hasPaymentStatus && !hasPaymentMethod) {
-        res.status(400).json({ error: "Informe o status do pedido ou do pagamento." });
+      if (
+        !hasOrderStatus &&
+        !hasPaymentStatus &&
+        !hasPaymentMethod &&
+        !hasVideoUrl &&
+        !hasExternalPayment
+      ) {
+        res.status(400).json({ error: "Informe o status ou o pagamento do pedido." });
         return;
       }
 
@@ -2572,6 +2640,60 @@ export function createApiRouter(): Router {
       if (hasPaymentStatus && !validPaymentStatuses.has(rawPaymentStatus)) {
         res.status(400).json({ error: "Status de pagamento inválido." });
         return;
+      }
+
+      let sanitizedVideoUrl: string | null = null;
+      if (hasVideoUrl) {
+        const rawVideo = body.videoUrl;
+        if (rawVideo !== null && rawVideo !== "" && rawVideo !== undefined) {
+          sanitizedVideoUrl = sanitizeOrderVideoUrl(rawVideo);
+          if (!sanitizedVideoUrl) {
+            res.status(400).json({
+              error:
+                "Link do vídeo inválido. Use um link completo (https://...) ou envie o arquivo de vídeo.",
+            });
+            return;
+          }
+        }
+      }
+
+      let sanitizedExternalPayment: Record<string, unknown> | null = null;
+      if (hasExternalPayment && body.externalPayment !== null) {
+        if (typeof body.externalPayment !== "object") {
+          res.status(400).json({ error: "Dados do pagamento externo inválidos." });
+          return;
+        }
+        const ep = body.externalPayment as Record<string, unknown>;
+        const source = cleanString(ep.source, 90);
+        const amountNum = Number(ep.amount);
+        if (!source || !Number.isFinite(amountNum) || amountNum < 0 || amountNum > 100000) {
+          res.status(400).json({
+            error: "Informe a origem (ex.: InfinitePay fora do app) e o valor pago.",
+          });
+          return;
+        }
+        const reference = cleanString(ep.reference, 240);
+        const notes = cleanString(ep.notes, 300);
+        const rawReceipt = cleanString(ep.receiptUrl, 1000);
+        const receiptUrl =
+          rawReceipt.startsWith("/api/media/") ||
+          rawReceipt.startsWith("https://")
+            ? rawReceipt
+            : "";
+        const paidAtRaw = cleanString(ep.paidAt, 40);
+        const paidAtDate = paidAtRaw ? new Date(paidAtRaw) : new Date();
+        const paidAt = Number.isNaN(paidAtDate.getTime())
+          ? new Date().toISOString()
+          : paidAtDate.toISOString();
+
+        sanitizedExternalPayment = {
+          source,
+          amount: Math.round(amountNum * 100) / 100,
+          ...(reference ? { reference } : {}),
+          ...(notes ? { notes } : {}),
+          ...(receiptUrl ? { receiptUrl } : {}),
+          paidAt,
+        };
       }
 
       const setClauses: string[] = ["status_updated_at = now()"];
@@ -2592,11 +2714,31 @@ export function createApiRouter(): Router {
       if (hasPaymentStatus) {
         setClauses.push(`payment_status = $${pIdx++}`);
         params.push(rawPaymentStatus);
+      } else if (hasExternalPayment && sanitizedExternalPayment) {
+        setClauses.push(`payment_status = $${pIdx++}`);
+        params.push("paid");
       }
 
       if (hasPaymentMethod) {
         setClauses.push(`payment = $${pIdx++}`);
         params.push(rawPaymentMethod);
+      } else if (hasExternalPayment && sanitizedExternalPayment) {
+        setClauses.push(`payment = $${pIdx++}`);
+        params.push(String(sanitizedExternalPayment.source));
+      }
+
+      if (hasVideoUrl) {
+        setClauses.push(`video_url = $${pIdx++}`);
+        params.push(sanitizedVideoUrl);
+      }
+
+      if (hasExternalPayment) {
+        setClauses.push(`external_payment_json = $${pIdx++}::jsonb`);
+        params.push(
+          sanitizedExternalPayment
+            ? JSON.stringify(sanitizedExternalPayment)
+            : null
+        );
       }
 
       params.push(code);
@@ -2613,7 +2755,8 @@ export function createApiRouter(): Router {
                     customer_cep, customer_number, customer_address,
                     payment, subtotal, shipping, total, delivery_zone, delivery_method,
                     scheduled_date, scheduled_window,
-                    payment_status, payment_url, order_status, cancel_reason,
+                    payment_status, payment_url, video_url, external_payment_json,
+                    order_status, cancel_reason,
                     status_updated_at, whatsapp_summary, items_json, created_at
           `,
           params
@@ -2823,7 +2966,7 @@ export function createApiRouter(): Router {
                customer_cep, customer_number, customer_address,
                payment, subtotal, shipping, total, delivery_zone, delivery_method,
                scheduled_date, scheduled_window,
-               payment_status, payment_url, order_status, cancel_reason,
+               payment_status, payment_url, video_url, order_status, cancel_reason,
                status_updated_at, whatsapp_summary, items_json, created_at
         FROM orders
         WHERE firebase_uid = $1
@@ -3044,7 +3187,7 @@ export function createApiRouter(): Router {
       const result = await pool.query<OrderDbRow>(
         `
         SELECT code, customer_name, total, delivery_method,
-               scheduled_date, scheduled_window, order_status,
+               scheduled_date, scheduled_window, order_status, video_url,
                cancel_reason, status_updated_at, items_json, created_at
         FROM orders
         WHERE UPPER(code) = $1
@@ -3080,6 +3223,7 @@ export function createApiRouter(): Router {
           scheduledDate: row.scheduled_date || undefined,
           scheduledWindow: row.scheduled_window || undefined,
           deliveryMethod: row.delivery_method || undefined,
+          videoUrl: row.video_url || undefined,
           total: Number(row.total),
           itemsCount: itemsList.length,
           createdAt:
@@ -4262,6 +4406,7 @@ export function createApiRouter(): Router {
       const customerWhatsapp = cleanString(body.customerWhatsapp, 24);
       const customerEmail = cleanString(body.customerEmail, 140);
       const notes = cleanString(body.notes, 200);
+      const videoUrl = sanitizeOrderVideoUrl(body.videoUrl);
       const amountReceivedRaw = Number(body.amountReceived ?? 0);
       const changeAmount =
         payment === "Dinheiro (PDV)" &&
@@ -4301,9 +4446,9 @@ export function createApiRouter(): Router {
             customer_cep, customer_number, customer_address,
             payment, subtotal, shipping, total,
             delivery_zone, delivery_method, scheduled_date, scheduled_window,
-            payment_status, order_status, whatsapp_summary, items_json
+            payment_status, video_url, order_status, whatsapp_summary, items_json
           )
-          VALUES ($1,$2,$3,$4,'','',$5,$6,$7,0,$8,'pdv','presencial_pdv',$9,'Presencial PDV',$10,$11,$12,$13::jsonb)
+          VALUES ($1,$2,$3,$4,'','',$5,$6,$7,0,$8,'pdv','presencial_pdv',$9,'Presencial PDV',$10,$11,$12,$13,$14::jsonb)
           `,
           [
             code,
@@ -4316,6 +4461,7 @@ export function createApiRouter(): Router {
             netTotal,
             todaySp,
             paymentStatus,
+            videoUrl,
             orderStatus,
             whatsappSummary,
             JSON.stringify(items),
@@ -4754,9 +4900,12 @@ export function createApiRouter(): Router {
             0
           );
 
-          // Detach Neon video URLs from products (keep photos & external links intact)
+          // Detach Neon video URLs from products & orders (keep photos & external links intact)
           await pool.query(
             `UPDATE products SET video_url = NULL, updated_at = now() WHERE video_url LIKE '/api/media/%'`
+          );
+          await pool.query(
+            `UPDATE orders SET video_url = NULL WHERE video_url LIKE '/api/media/%'`
           );
 
           if (videoIds.length > 0) {
@@ -4766,8 +4915,8 @@ export function createApiRouter(): Router {
             deletedCount = delRes.rowCount ?? videoIds.length;
           }
         } else {
-          // unused_media: keep every /api/media/<uuid> currently referenced by products or brand_settings
-          const [prodUrlsRes, brandUrlsRes] = await Promise.all([
+          // unused_media: keep every /api/media/<uuid> currently referenced by products, orders, or brand_settings
+          const [prodUrlsRes, brandUrlsRes, orderUrlsRes] = await Promise.all([
             pool.query<{ image_url: string | null; video_url: string | null }>(
               `SELECT image_url, video_url FROM products`
             ),
@@ -4777,6 +4926,9 @@ export function createApiRouter(): Router {
               store_config_json: unknown;
             }>(
               `SELECT logo_url, app_icon_url, store_config_json FROM brand_settings`
+            ),
+            pool.query<{ video_url: string | null }>(
+              `SELECT video_url FROM orders WHERE video_url LIKE '/api/media/%'`
             ),
           ]);
 
@@ -4791,6 +4943,9 @@ export function createApiRouter(): Router {
 
           for (const row of prodUrlsRes.rows) {
             collectFromText(row.image_url);
+            collectFromText(row.video_url);
+          }
+          for (const row of orderUrlsRes.rows) {
             collectFromText(row.video_url);
           }
           for (const row of brandUrlsRes.rows) {

@@ -27,6 +27,7 @@ import {
   ShoppingCart,
   Smartphone,
   Sparkles,
+  Star,
   Store,
   Trash2,
   Upload,
@@ -34,7 +35,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { formatBRL } from "../config/neubasConfig";
+import { formatBRL, resolveGoogleReviewUrl } from "../config/neubasConfig";
 import { CATEGORY_DISPLAY_LABELS } from "../data/storeDefaults";
 import {
   FIREBASE_AUTHORIZED_DOMAINS_URL,
@@ -821,6 +822,26 @@ function BrandIdentityManager({
     brand.infinitePayHandle ?? ""
   );
   const [savingHandle, setSavingHandle] = useState(false);
+  const [pixKeyInput, setPixKeyInput] = useState(brand.pixConfig?.pixKey ?? "");
+  const [pixNameInput, setPixNameInput] = useState(
+    brand.pixConfig?.merchantName || brand.brandName || "Neubas Confeitaria"
+  );
+  const [pixCityInput, setPixCityInput] = useState(
+    brand.pixConfig?.merchantCity || "Pinheiros"
+  );
+  const [savingPixKey, setSavingPixKey] = useState(false);
+  const [pixKeyMsg, setPixKeyMsg] = useState<{
+    kind: "ok" | "err";
+    text: string;
+  } | null>(null);
+  const [googleReviewInput, setGoogleReviewInput] = useState(
+    resolveGoogleReviewUrl(brand.googleReviewUrl)
+  );
+  const [savingGoogleReview, setSavingGoogleReview] = useState(false);
+  const [googleReviewMsg, setGoogleReviewMsg] = useState<{
+    kind: "ok" | "err";
+    text: string;
+  } | null>(null);
   const [testingInfinitePay, setTestingInfinitePay] = useState(false);
   const [infinitePayTest, setInfinitePayTest] =
     useState<InfinitePayTestResult | null>(null);
@@ -861,6 +882,23 @@ function BrandIdentityManager({
     setCloudinaryCloudName(brand.cloudinary?.cloudName ?? "");
     setCloudinaryPreset(brand.cloudinary?.uploadPreset ?? "");
   }, [brand.cloudinary?.cloudName, brand.cloudinary?.uploadPreset]);
+
+  useEffect(() => {
+    setPixKeyInput(brand.pixConfig?.pixKey ?? "");
+    setPixNameInput(
+      brand.pixConfig?.merchantName || brand.brandName || "Neubas Confeitaria"
+    );
+    setPixCityInput(brand.pixConfig?.merchantCity || "Pinheiros");
+  }, [
+    brand.pixConfig?.pixKey,
+    brand.pixConfig?.merchantName,
+    brand.pixConfig?.merchantCity,
+    brand.brandName,
+  ]);
+
+  useEffect(() => {
+    setGoogleReviewInput(resolveGoogleReviewUrl(brand.googleReviewUrl));
+  }, [brand.googleReviewUrl]);
 
   useEffect(() => {
     void fetchCloudinaryUploadConfig().then((cfg) => {
@@ -1436,6 +1474,219 @@ function BrandIdentityManager({
               </a>
             )}
           </div>
+        )}
+      </section>
+
+      {/* 3B. Chave Pix da loja (QR Code + Copia e Cola oficial nos Pedidos e PDV) */}
+      <section className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-white p-4 sm:p-5 shadow-neubas-sm space-y-3">
+        <div>
+          <p className="text-[11px] font-bold text-[#1E5631]">
+            QR Code Pix instantâneo na tela
+          </p>
+          <h3 className="font-display font-extrabold text-lg text-[#3b1f1c]">
+            Chave Pix da loja (QR Code + Copia e Cola)
+          </h3>
+          <p className="text-xs text-[#3b1f1c]/80 mt-0.5 leading-relaxed">
+            Cadastre sua <strong>Chave Pix</strong> (pode ser a da sua conta InfinitePay: CNPJ, CPF, telefone, e-mail ou chave aleatória). Assim, em qualquer pedido ou venda no PDV, o app gera o <strong>QR Code Pix com o valor exato</strong> na hora!
+          </p>
+        </div>
+
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setPixKeyMsg(null);
+            const cleanKey = pixKeyInput.trim();
+            setSavingPixKey(true);
+            try {
+              await onUpdateBrand({
+                ...brand,
+                pixConfig: {
+                  pixKey: cleanKey,
+                  merchantName: pixNameInput.trim() || "Neubas Confeitaria",
+                  merchantCity: pixCityInput.trim() || "Pinheiros",
+                },
+              });
+              setPixKeyMsg({
+                kind: "ok",
+                text: cleanKey
+                  ? "Chave Pix salva! Agora o botão Gerar Pix (QR Code) nos Pedidos e no PDV já funciona na hora."
+                  : "Chave Pix removida.",
+              });
+            } catch {
+              setPixKeyMsg({
+                kind: "err",
+                text: "Não foi possível salvar a Chave Pix agora.",
+              });
+            } finally {
+              setSavingPixKey(false);
+            }
+          }}
+          className="space-y-2.5"
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <input
+              type="text"
+              value={pixKeyInput}
+              onChange={(e) => setPixKeyInput(e.target.value)}
+              placeholder="Chave Pix (CPF, CNPJ, tel, e-mail...)"
+              className="sm:col-span-3 min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FAF7F7] px-3 text-sm font-medium"
+            />
+            <input
+              type="text"
+              value={pixNameInput}
+              onChange={(e) => setPixNameInput(e.target.value)}
+              maxLength={25}
+              placeholder="Nome na conta (ex.: Neubas Confeitaria)"
+              className="sm:col-span-2 min-h-[42px] rounded-xl border border-[#D8C9C1] bg-[#FAF7F7] px-3 text-xs font-medium"
+            />
+            <input
+              type="text"
+              value={pixCityInput}
+              onChange={(e) => setPixCityInput(e.target.value)}
+              maxLength={15}
+              placeholder="Cidade (ex.: Pinheiros)"
+              className="min-h-[42px] rounded-xl border border-[#D8C9C1] bg-[#FAF7F7] px-3 text-xs font-medium"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={savingPixKey}
+            className="min-h-[44px] px-4 rounded-xl bg-[#1E5631] hover:bg-[#174627] text-white border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-bold whitespace-nowrap"
+          >
+            {savingPixKey ? "Salvando..." : "Salvar Chave Pix"}
+          </button>
+        </form>
+
+        {brand.pixConfig?.pixKey && !pixKeyMsg && (
+          <p className="text-xs font-bold text-[#1E5631] inline-flex items-center gap-1.5">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>Chave Pix ativa: {brand.pixConfig.pixKey}</span>
+          </p>
+        )}
+
+        {pixKeyMsg && (
+          <p
+            className={`text-xs font-bold ${
+              pixKeyMsg.kind === "ok" ? "text-[#1E5631]" : "text-[#B3243F]"
+            }`}
+          >
+            {pixKeyMsg.text}
+          </p>
+        )}
+      </section>
+
+      {/* 3C. Link de Avaliação no Google Meu Negócio (pós-entrega) */}
+      <section className="rounded-2xl border-[2.5px] border-[#3b1f1c] bg-white p-4 sm:p-5 shadow-neubas-sm space-y-3">
+        <div>
+          <p className="text-[11px] font-bold text-[#9A6B16] inline-flex items-center gap-1">
+            <Star className="w-3.5 h-3.5 fill-[#C89B3C] text-[#C89B3C]" />
+            <span>Avaliações pós-entrega</span>
+          </p>
+          <h3 className="font-display font-extrabold text-lg text-[#3b1f1c]">
+            Link de avaliação no Google Meu Negócio
+          </h3>
+          <p className="text-xs text-[#3b1f1c]/80 mt-0.5 leading-relaxed">
+            Cole aqui o link de avaliação do seu perfil no <strong>Google Meu Negócio</strong> (no Google, abra seu perfil da loja → <strong>Pedir avaliações</strong> → <strong>Copiar link</strong>). Quando um pedido for marcado como <strong>Entregue</strong>, o botão para avaliar aparece automaticamente no pedido da cliente e já vai pronto na mensagem do WhatsApp!
+          </p>
+        </div>
+
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setGoogleReviewMsg(null);
+            const raw = googleReviewInput.trim();
+            let normalized = "";
+            if (raw) {
+              try {
+                const parsed = new URL(
+                  /^https?:\/\//i.test(raw) ? raw : `https://${raw}`
+                );
+                if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+                  throw new Error("invalid");
+                }
+                normalized = parsed.toString();
+              } catch {
+                setGoogleReviewMsg({
+                  kind: "err",
+                  text: "Cole um link válido (ex.: https://g.page/r/.../review).",
+                });
+                return;
+              }
+            }
+            setSavingGoogleReview(true);
+            try {
+              await onUpdateBrand({
+                ...brand,
+                googleReviewUrl: normalized,
+              });
+              setGoogleReviewInput(normalized);
+              setGoogleReviewMsg({
+                kind: "ok",
+                text: normalized
+                  ? "Link do Google Meu Negócio salvo! Ele já aparece automaticamente em todos os pedidos entregues."
+                  : "Link de avaliação removido.",
+              });
+            } catch {
+              setGoogleReviewMsg({
+                kind: "err",
+                text: "Não foi possível salvar o link agora.",
+              });
+            } finally {
+              setSavingGoogleReview(false);
+            }
+          }}
+          className="space-y-2.5"
+        >
+          <input
+            type="url"
+            value={googleReviewInput}
+            onChange={(e) => setGoogleReviewInput(e.target.value)}
+            placeholder="https://g.page/r/.../review"
+            className="w-full min-h-[44px] rounded-xl border-2 border-[#3b1f1c] bg-[#FAF7F7] px-3 text-sm font-medium"
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="submit"
+              disabled={savingGoogleReview}
+              className="min-h-[44px] px-4 rounded-xl bg-[#C89B3C] hover:bg-[#B2852C] text-[#3b1f1c] border-2 border-[#3b1f1c] shadow-neubas-sm active-press text-xs font-extrabold whitespace-nowrap inline-flex items-center gap-1.5"
+            >
+              <Star className="w-4 h-4 fill-[#3b1f1c]" />
+              <span>
+                {savingGoogleReview ? "Salvando..." : "Salvar link do Google"}
+              </span>
+            </button>
+            {resolveGoogleReviewUrl(brand.googleReviewUrl) && (
+              <a
+                href={resolveGoogleReviewUrl(brand.googleReviewUrl)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[44px] px-3.5 rounded-xl border border-[#D8C9C1] bg-[#FAF7F5] text-xs font-bold text-[#3b1f1c] inline-flex items-center gap-1.5"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Testar link</span>
+              </a>
+            )}
+          </div>
+        </form>
+
+        {!googleReviewMsg && (
+          <p className="text-xs font-bold text-[#1E5631] inline-flex items-center gap-1.5 break-all">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>
+              Link ativo nos pedidos entregues:{" "}
+              {resolveGoogleReviewUrl(brand.googleReviewUrl)}
+            </span>
+          </p>
+        )}
+
+        {googleReviewMsg && (
+          <p
+            className={`text-xs font-bold ${
+              googleReviewMsg.kind === "ok" ? "text-[#1E5631]" : "text-[#B3243F]"
+            }`}
+          >
+            {googleReviewMsg.text}
+          </p>
         )}
       </section>
 
@@ -2491,15 +2742,26 @@ export function AdminPanel({
           </div>
 
           {pedidosSubTab === "pedidos" ? (
-            <AdminOrdersManager onOpenCountChange={setOpenOrdersCount} />
+            <AdminOrdersManager
+              onOpenCountChange={setOpenOrdersCount}
+              brand={brand}
+              onUpdateBrand={onUpdateBrand}
+            />
           ) : (
             <AbandonedCartsPanel onActiveCountChange={setAbandonedCartsCount} />
           )}
         </div>
       ) : adminSection === "pdv" ? (
-        <AdminPdvPanel products={products} brand={brand} />
+        <AdminPdvPanel
+          products={products}
+          brand={brand}
+          onUpdateBrand={onUpdateBrand}
+        />
       ) : adminSection === "financeiro" ? (
-        <AdminPricingFinance />
+        <AdminPricingFinance
+          products={products}
+          onUpdateProduct={onUpdateProduct}
+        />
       ) : adminSection === "viagens" ? (
         <AdminTripPlanner />
       ) : adminSection === "vitrine" ? (

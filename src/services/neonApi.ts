@@ -935,6 +935,97 @@ export async function updateAdminOrderPaymentStatus(
   }
 }
 
+export async function attachExternalPaymentToOrder(
+  code: string,
+  externalPayment: {
+    source: string;
+    amount: number;
+    reference?: string;
+    notes?: string;
+    receiptUrl?: string;
+    paidAt?: string;
+  } | null,
+  paymentStatus?: "pending" | "awaiting_payment" | "paid"
+): Promise<{ ok: boolean; order?: OrderRecord; error?: string }> {
+  const bearerToken = await resolveAdminBearerToken();
+  if (!bearerToken) {
+    return { ok: false, error: "Sessão da equipe não autenticada." };
+  }
+
+  try {
+    const res = await fetch(`/api/admin/orders/${encodeURIComponent(code)}`, {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${bearerToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        externalPayment,
+        ...(paymentStatus ? { paymentStatus } : {}),
+      }),
+    });
+
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      order?: OrderRecord;
+      error?: string;
+    };
+
+    if (!res.ok || !data.ok) {
+      return {
+        ok: false,
+        error:
+          data.error ||
+          "Não foi possível anexar o pagamento externo ao pedido.",
+      };
+    }
+
+    return { ok: true, order: data.order };
+  } catch {
+    return { ok: false, error: "Sem conexão com o servidor Neon." };
+  }
+}
+
+export async function updateAdminOrderVideo(
+  code: string,
+  videoUrl: string | null
+): Promise<{ ok: boolean; order?: OrderRecord; error?: string }> {
+  const bearerToken = await resolveAdminBearerToken();
+  if (!bearerToken) {
+    return { ok: false, error: "Sessão da equipe não autenticada." };
+  }
+
+  try {
+    const res = await fetch(`/api/admin/orders/${encodeURIComponent(code)}`, {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${bearerToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        videoUrl: videoUrl ? videoUrl.trim() : null,
+      }),
+    });
+
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      order?: OrderRecord;
+      error?: string;
+    };
+
+    if (!res.ok || !data.ok) {
+      return {
+        ok: false,
+        error: data.error || "Não foi possível vincular o vídeo ao pedido.",
+      };
+    }
+
+    return { ok: true, order: data.order };
+  } catch {
+    return { ok: false, error: "Sem conexão com o servidor Neon." };
+  }
+}
+
 export interface TrackedOrderStatus {
   code: string;
   customerFirstName: string;
@@ -943,6 +1034,7 @@ export interface TrackedOrderStatus {
   scheduledDate?: string;
   scheduledWindow?: string;
   deliveryMethod?: string;
+  videoUrl?: string;
   total: number;
   itemsCount: number;
   createdAt: string;
@@ -1508,6 +1600,7 @@ export async function createAdminPdvSale(payload: {
   customerWhatsapp?: string;
   customerEmail?: string;
   notes?: string;
+  videoUrl?: string;
 }): Promise<PdvSaleResponse> {
   const token = await resolveAdminBearerToken();
   if (!token) {

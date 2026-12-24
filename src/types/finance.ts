@@ -68,6 +68,7 @@ export interface RecipeItem {
   id: string;
   name: string;
   line: string;
+  linkedProductId?: string;
   yieldUnits: number;
   yieldLabel: string;
   ingredients: RecipeIngredientUse[];

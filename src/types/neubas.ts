@@ -168,6 +168,12 @@ export interface CloudinaryConfig {
   uploadPreset?: string;
 }
 
+export interface PixConfig {
+  pixKey: string;
+  merchantName?: string;
+  merchantCity?: string;
+}
+
 export interface BrandSettings {
   logoUrl?: string;
   appIconUrl?: string;
@@ -183,6 +189,8 @@ export interface BrandSettings {
   themePalette?: ThemePaletteConfig;
   analytics?: AnalyticsConfig;
   cloudinary?: CloudinaryConfig;
+  pixConfig?: PixConfig;
+  googleReviewUrl?: string;
 }
 
 export type DeliveryZone = "pinheiros" | "es" | "brasil";
@@ -294,6 +302,15 @@ export type OrderStatus =
   | "entregue"
   | "cancelado";
 
+export interface ExternalPaymentRecord {
+  source: string;
+  amount: number;
+  reference?: string;
+  notes?: string;
+  receiptUrl?: string;
+  paidAt: string;
+}
+
 export interface OrderRecord {
   code: string;
   createdAt: string;
@@ -308,7 +325,9 @@ export interface OrderRecord {
   scheduledDate?: string;
   scheduledWindow?: string;
   paymentUrl?: string;
+  videoUrl?: string;
   paymentStatus?: string;
+  externalPayment?: ExternalPaymentRecord;
   orderStatus?: OrderStatus;
   cancelReason?: string;
   statusUpdatedAt?: string;

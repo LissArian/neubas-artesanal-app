@@ -151,7 +151,23 @@ export default function App() {
   const [catalogLoaded, setCatalogLoaded] = useState<boolean>(
     () => Boolean(loadCachedProductsOnly())
   );
-  const [activeTab, setActiveTab] = useState<AppTab>("destaques");
+  const [initialTrackCode] = useState<string>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return (params.get("pedido") || "").trim().toUpperCase();
+    } catch {
+      return "";
+    }
+  });
+  const [activeTab, setActiveTab] = useState<AppTab>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("pedido")?.trim()) return "conta";
+    } catch {
+      // ignore
+    }
+    return "destaques";
+  });
   const [mesaInitialCategory, setMesaInitialCategory] =
     useState<CategoryFilter>("Todos");
   const [isAdminRoute, setIsAdminRoute] = useState(
@@ -234,6 +250,8 @@ export default function App() {
   const [locationModalOpen, setLocationModalOpen] = useState(() => {
     if (window.location.hash === "#/admin") return false;
     try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("pedido")?.trim()) return false;
       const seen = localStorage.getItem(STORAGE_KEYS.ONBOARDING_SEEN);
       const savedLoc = localStorage.getItem(STORAGE_KEYS.LOCATION);
       return !seen && !savedLoc;
@@ -2092,6 +2110,8 @@ export default function App() {
             customer={customer}
             orders={orders}
             shippingConfig={activeShippingConfig}
+            googleReviewUrl={brand.googleReviewUrl}
+            initialTrackCode={initialTrackCode}
             isStaffAuthenticated={isStaffAuthenticated}
             firebaseUser={firebaseUser}
             isFirebaseAdmin={isFirebaseAdmin}
