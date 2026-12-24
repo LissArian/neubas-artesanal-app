@@ -944,6 +944,18 @@ function getInfinitePayWebhookSecret(): string | null {
   return secret && secret.length >= 16 ? secret : null;
 }
 
+function buildInfinitePayHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+  };
+  const apiKey = process.env.INFINITEPAY_API_KEY?.trim();
+  if (apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
+  return headers;
+}
+
 function timingSafeTextEqual(a: string, b: string): boolean {
   const bufA = Buffer.from(a, "utf8");
   const bufB = Buffer.from(b, "utf8");
@@ -2520,7 +2532,7 @@ export function createApiRouter(): Router {
     }
   });
 
-  // Admin: Update order status or cancel an order with optional reason
+  // Admin: Update order status, payment status, or cancel an order with optional reason
   router.patch(
     "/admin/orders/:code",
     requireAdmin,
@@ -2538,16 +2550,56 @@ export function createApiRouter(): Router {
       }
 
       const body = (req.body ?? {}) as Record<string, unknown>;
-      const orderStatus = cleanString(body.orderStatus, 30);
-      if (!VALID_ORDER_STATUSES.has(orderStatus)) {
+      const rawOrderStatus = cleanString(body.orderStatus, 30);
+      const rawPaymentStatus = cleanString(body.paymentStatus, 30);
+      const rawPaymentMethod = cleanString(body.payment, 80);
+
+      const hasOrderStatus = rawOrderStatus.length > 0;
+      const hasPaymentStatus = rawPaymentStatus.length > 0;
+      const hasPaymentMethod = rawPaymentMethod.length > 0;
+
+      if (!hasOrderStatus && !hasPaymentStatus && !hasPaymentMethod) {
+        res.status(400).json({ error: "Informe o status do pedido ou do pagamento." });
+        return;
+      }
+
+      if (hasOrderStatus && !VALID_ORDER_STATUSES.has(rawOrderStatus)) {
         res.status(400).json({ error: "Status do pedido inválido." });
         return;
       }
 
-      const cancelReason =
-        orderStatus === "cancelado"
-          ? cleanString(body.cancelReason, 300) || null
-          : null;
+      const validPaymentStatuses = new Set(["pending", "awaiting_payment", "paid"]);
+      if (hasPaymentStatus && !validPaymentStatuses.has(rawPaymentStatus)) {
+        res.status(400).json({ error: "Status de pagamento inválido." });
+        return;
+      }
+
+      const setClauses: string[] = ["status_updated_at = now()"];
+      const params: unknown[] = [];
+      let pIdx = 1;
+
+      if (hasOrderStatus) {
+        const cancelReason =
+          rawOrderStatus === "cancelado"
+            ? cleanString(body.cancelReason, 300) || null
+            : null;
+        setClauses.push(`order_status = $${pIdx++}`);
+        params.push(rawOrderStatus);
+        setClauses.push(`cancel_reason = $${pIdx++}`);
+        params.push(cancelReason);
+      }
+
+      if (hasPaymentStatus) {
+        setClauses.push(`payment_status = $${pIdx++}`);
+        params.push(rawPaymentStatus);
+      }
+
+      if (hasPaymentMethod) {
+        setClauses.push(`payment = $${pIdx++}`);
+        params.push(rawPaymentMethod);
+      }
+
+      params.push(code);
 
       try {
         await ensureSchema();
@@ -2555,10 +2607,8 @@ export function createApiRouter(): Router {
         const result = await pool.query<OrderDbRow>(
           `
           UPDATE orders
-          SET order_status = $1,
-              cancel_reason = $2,
-              status_updated_at = now()
-          WHERE code = $3
+          SET ${setClauses.join(", ")}
+          WHERE code = $${pIdx}
           RETURNING code, customer_name, customer_email, customer_whatsapp,
                     customer_cep, customer_number, customer_address,
                     payment, subtotal, shipping, total, delivery_zone, delivery_method,
@@ -2566,7 +2616,7 @@ export function createApiRouter(): Router {
                     payment_status, payment_url, order_status, cancel_reason,
                     status_updated_at, whatsapp_summary, items_json, created_at
           `,
-          [orderStatus, cancelReason, code]
+          params
         );
 
         if (result.rows.length === 0) {
@@ -3229,10 +3279,7 @@ export function createApiRouter(): Router {
           const timer = setTimeout(() => controller.abort(), 10_000);
           const apiRes = await fetch(endpoint, {
             method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Accept: "application/json",
-            },
+            headers: buildInfinitePayHeaders(),
             body: JSON.stringify(payload),
             signal: controller.signal,
           });
@@ -4071,10 +4118,7 @@ export function createApiRouter(): Router {
           const timer = setTimeout(() => controller.abort(), 10_000);
           const apiRes = await fetch(endpoint, {
             method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Accept: "application/json",
-            },
+            headers: buildInfinitePayHeaders(),
             body: JSON.stringify(payload),
             signal: controller.signal,
           });
@@ -4329,10 +4373,7 @@ export function createApiRouter(): Router {
                 const timer = setTimeout(() => controller.abort(), 10_000);
                 const apiRes = await fetch(endpoint, {
                   method: "POST",
-                  headers: {
-                    "Content-Type": "application/json",
-                    Accept: "application/json",
-                  },
+                  headers: buildInfinitePayHeaders(),
                   body: JSON.stringify(ipPayload),
                   signal: controller.signal,
                 });
@@ -4905,8 +4946,13 @@ export function createApiRouter(): Router {
       const scheduledWindow = cleanString(body.scheduledWindow, 120) || null;
       const payment =
         cleanString(body.payment, 80) || "InfinitePay (Pix ou Cartão online)";
+      const rawImportPayStatus = cleanString(body.paymentStatus, 24);
       const paymentStatus =
-        cleanString(body.paymentStatus, 24) === "paid" ? "paid" : "pending";
+        rawImportPayStatus === "paid"
+          ? "paid"
+          : rawImportPayStatus === "awaiting_payment"
+            ? "awaiting_payment"
+            : "pending";
       const paymentUrlRaw = cleanString(body.paymentUrl, 500);
       const paymentUrl = paymentUrlRaw.startsWith("https://") ? paymentUrlRaw : null;
       const orderStatusRaw = cleanString(body.orderStatus, 32);

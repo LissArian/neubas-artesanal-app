@@ -1,21 +1,31 @@
 import {
   Ban,
   Calendar,
+  Check,
   CheckCircle2,
   ChefHat,
   Clock,
+  Copy,
+  CreditCard,
+  ExternalLink,
   MapPin,
   MessageCircle,
   MessageSquareText,
   PackageCheck,
+  QrCode,
   RefreshCw,
   RotateCcw,
   Truck,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { formatBRL } from "../config/neubasConfig";
+import { buildWhatsAppUrl, formatBRL } from "../config/neubasConfig";
 import type { CalendarEventDraft } from "../firebase";
-import { fetchAdminOrders, updateAdminOrderStatus } from "../services/neonApi";
+import {
+  createInfinitePayCheckoutLink,
+  fetchAdminOrders,
+  updateAdminOrderPaymentStatus,
+  updateAdminOrderStatus,
+} from "../services/neonApi";
 import type { OrderRecord, OrderStatus } from "../types/neubas";
 import {
   formatDateYmdPtBr,
@@ -109,6 +119,20 @@ function buildCustomerWhatsAppHref(order: OrderRecord, status: OrderStatus): str
   return `https://wa.me/${fullNumber}?text=${encodeURIComponent(text)}`;
 }
 
+function buildCustomerPixChargeWhatsAppHref(
+  order: OrderRecord,
+  paymentUrl: string
+): string {
+  const digits = (order.customer.whatsapp || "").replace(/\D/g, "");
+  const firstName = (order.customer.name || "").trim().split(" ")[0] || "olá";
+  const text = `Olá ${firstName}! Segue o link seguro da InfinitePay para pagamento do seu pedido *#${order.code}* (${formatBRL(order.total)}) no *Pix* ou cartão:\n${paymentUrl}`;
+  if (digits.length >= 10) {
+    const fullNumber = digits.startsWith("55") ? digits : `55${digits}`;
+    return `https://wa.me/${fullNumber}?text=${encodeURIComponent(text)}`;
+  }
+  return buildWhatsAppUrl(text);
+}
+
 function formatOrderDateTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
@@ -132,6 +156,8 @@ export function AdminOrdersManager({ onOpenCountChange }: AdminOrdersManagerProp
   const [unconfigured, setUnconfigured] = useState(false);
   const [filter, setFilter] = useState<StatusFilter>("todos");
   const [updatingCode, setUpdatingCode] = useState<string | null>(null);
+  const [billingCode, setBillingCode] = useState<string | null>(null);
+  const [copiedLinkCode, setCopiedLinkCode] = useState<string | null>(null);
   const [cancelingCode, setCancelingCode] = useState<string | null>(null);
   const [cancelReasonDraft, setCancelReasonDraft] = useState("");
   const [feedback, setFeedback] = useState("");
@@ -280,6 +306,73 @@ export function AdminOrdersManager({ onOpenCountChange }: AdminOrdersManagerProp
         ? `Pedido ${order.code} cancelado.`
         : `Pedido ${order.code} atualizado para "${STATUS_META[nextStatus].label}".`
     );
+  };
+
+  const handleBillOrderPix = async (order: OrderRecord) => {
+    setBillingCode(order.code);
+    setError("");
+    setFeedback("");
+    const linkRes = await createInfinitePayCheckoutLink({
+      orderCode: order.code,
+      customer: {
+        name: order.customer.name,
+        email: order.customer.email,
+        phone: order.customer.whatsapp,
+      },
+    });
+    setBillingCode(null);
+
+    if (!linkRes.ok || !linkRes.url) {
+      setError(
+        linkRes.error ||
+          "Não foi possível gerar a cobrança Pix na InfinitePay agora."
+      );
+      return;
+    }
+
+    const paymentUrl = linkRes.url;
+    setOrders((prev) =>
+      prev.map((item) =>
+        item.code === order.code
+          ? { ...item, paymentUrl, paymentStatus: "awaiting_payment" }
+          : item
+      )
+    );
+    setFeedback(
+      `Cobrança Pix/InfinitePay gerada para o pedido ${order.code}! Agora você pode copiar o link ou enviar direto no WhatsApp do cliente.`
+    );
+  };
+
+  const handleMarkOrderPaid = async (order: OrderRecord) => {
+    setUpdatingCode(order.code);
+    setError("");
+    setFeedback("");
+    const res = await updateAdminOrderPaymentStatus(order.code, "paid");
+    setUpdatingCode(null);
+
+    if (!res.ok || !res.order) {
+      setError(res.error || "Não foi possível confirmar o pagamento do pedido.");
+      return;
+    }
+
+    const updated = res.order;
+    setOrders((prev) =>
+      prev.map((item) => (item.code === updated.code ? updated : item))
+    );
+    setFeedback(`Pagamento do pedido ${order.code} confirmado como Pago!`);
+  };
+
+  const handleCopyOrderLink = async (order: OrderRecord) => {
+    if (!order.paymentUrl) return;
+    try {
+      await navigator.clipboard.writeText(order.paymentUrl);
+      setCopiedLinkCode(order.code);
+      window.setTimeout(() => {
+        setCopiedLinkCode((curr) => (curr === order.code ? null : curr));
+      }, 2400);
+    } catch {
+      setError("Não foi possível copiar o link automaticamente.");
+    }
   };
 
   return (
@@ -457,9 +550,20 @@ export function AdminOrdersManager({ onOpenCountChange }: AdminOrdersManagerProp
                         {meta.label}
                       </span>
                     </div>
-                    <p className="text-xs text-[#432724]/70 tabular-nums">
-                      {formatOrderDateTime(order.createdAt)} · {order.payment}
-                      {order.paymentStatus === "paid" ? " · Pago" : ""}
+                    <p className="text-xs text-[#432724]/70 tabular-nums flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                      <span>{formatOrderDateTime(order.createdAt)}</span>
+                      <span>·</span>
+                      <span>{order.payment}</span>
+                      <span>·</span>
+                      {order.paymentStatus === "paid" ? (
+                        <span className="font-extrabold text-[#1E5631]">
+                          Pago ✓
+                        </span>
+                      ) : status !== "cancelado" ? (
+                        <span className="font-extrabold text-[#B81D38]">
+                          Não faturado / Aguardando Pix
+                        </span>
+                      ) : null}
                     </p>
                   </div>
 
@@ -572,6 +676,86 @@ export function AdminOrdersManager({ onOpenCountChange }: AdminOrdersManagerProp
                     ))}
                   </ul>
                 </div>
+
+                {/* Instant Pix / InfinitePay Billing Bar for Unpaid Orders */}
+                {status !== "cancelado" && order.paymentStatus !== "paid" && (
+                  <div className="rounded-xl border border-[#1E5631]/30 bg-[#F2F8F4] p-3 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-extrabold text-[#1E5631] inline-flex items-center gap-1.5">
+                        <QrCode className="w-4 h-4 shrink-0" />
+                        <span>
+                          {order.paymentUrl
+                            ? `Cobrança Pix / InfinitePay pronta (${formatBRL(order.total)})`
+                            : `Faturar pedido agora para cobrar no Pix (${formatBRL(order.total)})`}
+                        </span>
+                      </p>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleMarkOrderPaid(order)}
+                        className="min-h-[36px] px-3 rounded-lg bg-white hover:bg-[#FAF7F5] border border-[#1E5631]/40 text-xs font-bold text-[#1E5631] inline-flex items-center gap-1.5 whitespace-nowrap active-press"
+                      >
+                        <CreditCard className="w-3.5 h-3.5" />
+                        <span>{isBusy ? "Confirmando..." : "Confirmar Pix pago"}</span>
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!order.paymentUrl ? (
+                        <button
+                          type="button"
+                          disabled={billingCode === order.code}
+                          onClick={() => void handleBillOrderPix(order)}
+                          className="min-h-[40px] px-4 rounded-xl bg-[#B81D38] hover:bg-[#9E162E] disabled:opacity-55 text-white border-2 border-[#432724] shadow-neubas-sm text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap active-press"
+                        >
+                          <QrCode className="w-4 h-4" />
+                          <span>
+                            {billingCode === order.code
+                              ? "Gerando cobrança Pix..."
+                              : "Faturar e gerar cobrança Pix"}
+                          </span>
+                        </button>
+                      ) : (
+                        <>
+                          <a
+                            href={buildCustomerPixChargeWhatsAppHref(order, order.paymentUrl)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="min-h-[40px] px-3.5 rounded-xl bg-[#1E5631] hover:bg-[#174627] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap active-press"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            <span>Enviar cobrança Pix no WhatsApp</span>
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyOrderLink(order)}
+                            className="min-h-[40px] px-3.5 rounded-xl bg-white hover:bg-[#FDFBF8] border border-[#432724] text-[#432724] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap active-press"
+                          >
+                            {copiedLinkCode === order.code ? (
+                              <Check className="w-3.5 h-3.5 text-[#1E5631]" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                            <span>
+                              {copiedLinkCode === order.code
+                                ? "Link copiado!"
+                                : "Copiar link Pix"}
+                            </span>
+                          </button>
+                          <a
+                            href={order.paymentUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="min-h-[40px] px-3.5 rounded-xl bg-[#432724] hover:bg-[#321B19] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap active-press"
+                          >
+                            <QrCode className="w-3.5 h-3.5" />
+                            <span>Abrir QR / Link</span>
+                          </a>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 {/* Cancellation Reason Banner */}
                 {status === "cancelado" && (

@@ -1,10 +1,13 @@
 import {
+  Check,
   CheckCircle2,
   ClipboardPaste,
+  Copy,
   CreditCard,
   ExternalLink,
   MessageSquareText,
   Plus,
+  QrCode,
   Sparkles,
   Trash2,
   UserCheck,
@@ -15,6 +18,7 @@ import { buildWhatsAppUrl, formatBRL } from "../config/neubasConfig";
 import {
   createInfinitePayCheckoutLink,
   importWhatsAppOrderToNeon,
+  updateAdminOrderPaymentStatus,
 } from "../services/neonApi";
 import type { OrderRecord, OrderStatus } from "../types/neubas";
 import {
@@ -43,6 +47,7 @@ export function WhatsAppOrderImporter({
   const [rawText, setRawText] = useState("");
   const [draft, setDraft] = useState<ParsedWhatsAppOrder | null>(null);
   const [saving, setSaving] = useState(false);
+  const [savingMode, setSavingMode] = useState<"save" | "bill">("save");
   const [error, setError] = useState("");
   const [savedResult, setSavedResult] = useState<{
     order: OrderRecord;
@@ -51,6 +56,8 @@ export function WhatsAppOrderImporter({
     paymentUrl?: string;
   } | null>(null);
   const [generatingLink, setGeneratingLink] = useState(false);
+  const [markingPaid, setMarkingPaid] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
   const [linkError, setLinkError] = useState("");
 
   const handleParse = (inputText?: string) => {
@@ -143,11 +150,11 @@ export function WhatsAppOrderImporter({
     });
   };
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const saveOrder = async (billNow: boolean) => {
     if (!draft) return;
     setError("");
     setLinkError("");
+    setCopiedLink(false);
 
     if (!draft.customerName.trim()) {
       setError("Informe o nome do cliente para salvar o pedido e o cadastro.");
@@ -169,6 +176,7 @@ export function WhatsAppOrderImporter({
     }
 
     setSaving(true);
+    setSavingMode(billNow ? "bill" : "save");
     const res = await importWhatsAppOrderToNeon({
       code: draft.code.trim().toUpperCase(),
       customer: {
@@ -187,26 +195,61 @@ export function WhatsAppOrderImporter({
       deliveryMethod: draft.deliveryMethod.trim() || "Combinado no WhatsApp",
       scheduledDate: draft.scheduledDate,
       scheduledWindow: draft.scheduledWindow.trim(),
-      payment: draft.payment,
-      paymentStatus: draft.paymentStatus,
+      payment: billNow ? "InfinitePay (Pix ou Cartão online)" : draft.payment,
+      paymentStatus: billNow ? "awaiting_payment" : draft.paymentStatus,
       paymentUrl: draft.paymentUrl.trim() || undefined,
       orderStatus: draft.orderStatus,
       whatsappSummary: draft.rawText,
     });
-    setSaving(false);
 
     if (!res.ok || !res.order) {
+      setSaving(false);
       setError(res.error || "Não foi possível salvar o pedido importado.");
       return;
     }
 
+    let finalOrder: OrderRecord = res.order;
+    let finalPaymentUrl = res.order.paymentUrl;
+
+    if (billNow && finalOrder.paymentStatus !== "paid" && !finalPaymentUrl) {
+      setGeneratingLink(true);
+      const linkRes = await createInfinitePayCheckoutLink({
+        orderCode: finalOrder.code,
+        customer: {
+          name: finalOrder.customer.name,
+          email: finalOrder.customer.email,
+          phone: finalOrder.customer.whatsapp,
+        },
+      });
+      setGeneratingLink(false);
+      if (linkRes.ok && linkRes.url) {
+        finalPaymentUrl = linkRes.url;
+        finalOrder = {
+          ...finalOrder,
+          paymentUrl: linkRes.url,
+          paymentStatus: "awaiting_payment",
+        };
+      } else {
+        setLinkError(
+          linkRes.error ||
+            "Pedido salvo! Porém a InfinitePay não gerou o link agora — tente clicar em Faturar novamente."
+        );
+      }
+    }
+
+    setSaving(false);
     setSavedResult({
-      order: res.order,
+      order: finalOrder,
       action: res.action ?? "created",
       customerAction: res.customerAction ?? "saved",
-      paymentUrl: res.order.paymentUrl,
+      paymentUrl: finalPaymentUrl,
     });
-    onOrderImported(res.order);
+    onOrderImported(finalOrder);
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await saveOrder(false);
   };
 
   const handleGenerateInfinitePayLink = async () => {
@@ -241,12 +284,45 @@ export function WhatsAppOrderImporter({
     onOrderImported(updatedOrder);
   };
 
+  const handleCopyPaymentLink = async () => {
+    if (!savedResult?.paymentUrl) return;
+    try {
+      await navigator.clipboard.writeText(savedResult.paymentUrl);
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 2500);
+    } catch {
+      setLinkError("Não foi possível copiar automaticamente. Toque em Abrir cobrança.");
+    }
+  };
+
+  const handleMarkAsPaid = async () => {
+    if (!savedResult) return;
+    setMarkingPaid(true);
+    setLinkError("");
+    const res = await updateAdminOrderPaymentStatus(
+      savedResult.order.code,
+      "paid"
+    );
+    setMarkingPaid(false);
+    if (!res.ok || !res.order) {
+      setLinkError(res.error || "Não foi possível confirmar o pagamento agora.");
+      return;
+    }
+    setSavedResult({
+      ...savedResult,
+      order: res.order,
+    });
+    onOrderImported(res.order);
+  };
+
   const customerWhatsAppChargeUrl = savedResult
     ? (() => {
         const digits = savedResult.order.customer.whatsapp.replace(/\D/g, "");
+        const firstName =
+          savedResult.order.customer.name.trim().split(" ")[0] || "olá";
         const msg = savedResult.paymentUrl
-          ? `Olá ${savedResult.order.customer.name}! Seu pedido *#${savedResult.order.code}* na Neubas foi registrado com carinho. Segue o link seguro da InfinitePay (Pix ou Cartão) para pagamento (${formatBRL(savedResult.order.total)}): ${savedResult.paymentUrl}`
-          : `Olá ${savedResult.order.customer.name}! Seu pedido *#${savedResult.order.code}* (${formatBRL(savedResult.order.total)}) já está registrado na Neubas!`;
+          ? `Olá ${firstName}! Seu pedido *#${savedResult.order.code}* (${formatBRL(savedResult.order.total)}) já está registrado na Neubas Confeitaria.\n\nPara pagar no *Pix* (ou cartão) com segurança pela InfinitePay, é só tocar no link abaixo:\n${savedResult.paymentUrl}`
+          : `Olá ${firstName}! Seu pedido *#${savedResult.order.code}* (${formatBRL(savedResult.order.total)}) já está registrado com carinho na Neubas!`;
         if (digits.length >= 10) {
           const phone = digits.startsWith("55") ? digits : `55${digits}`;
           return `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`;
@@ -365,21 +441,60 @@ export function WhatsAppOrderImporter({
             </div>
           </div>
 
+          {savedResult.paymentUrl && savedResult.order.paymentStatus !== "paid" && (
+            <div className="rounded-xl border border-[#432724]/20 bg-white p-3 space-y-2">
+              <p className="text-[11px] font-bold text-[#1E5631] inline-flex items-center gap-1.5">
+                <QrCode className="w-3.5 h-3.5" />
+                <span>Cobrança Pix / InfinitePay pronta ({formatBRL(savedResult.order.total)})</span>
+              </p>
+              <p className="text-[11px] font-mono text-[#432724]/80 break-all bg-[#FDFBF8] rounded-lg px-2.5 py-1.5 border border-[#E7DCD6]">
+                {savedResult.paymentUrl}
+              </p>
+            </div>
+          )}
+
           <div className="flex flex-wrap gap-2">
             {savedResult.order.paymentStatus !== "paid" && !savedResult.paymentUrl && (
               <button
                 type="button"
                 onClick={() => void handleGenerateInfinitePayLink()}
                 disabled={generatingLink}
-                className="min-h-[42px] px-4 rounded-xl bg-[#432724] hover:bg-[#321B19] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap active-press"
+                className="min-h-[42px] px-4 rounded-xl bg-[#B81D38] hover:bg-[#9E162E] text-white border-2 border-[#432724] shadow-neubas-sm text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap active-press"
               >
-                <CreditCard className="w-3.5 h-3.5" />
+                <QrCode className="w-3.5 h-3.5" />
                 <span>
                   {generatingLink
-                    ? "Gerando link InfinitePay..."
-                    : "Gerar link InfinitePay para cobrar"}
+                    ? "Gerando cobrança Pix..."
+                    : "Faturar agora (Pix / InfinitePay)"}
                 </span>
               </button>
+            )}
+
+            {savedResult.paymentUrl && savedResult.order.paymentStatus !== "paid" && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyPaymentLink()}
+                  className="min-h-[42px] px-3.5 rounded-xl bg-white hover:bg-[#FDFBF8] border border-[#432724] text-[#432724] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap active-press"
+                >
+                  {copiedLink ? (
+                    <Check className="w-3.5 h-3.5 text-[#1E5631]" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span>{copiedLink ? "Link copiado!" : "Copiar link Pix"}</span>
+                </button>
+
+                <a
+                  href={savedResult.paymentUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[42px] px-3.5 rounded-xl bg-[#432724] hover:bg-[#321B19] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap active-press"
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                  <span>Abrir QR / Cobrança</span>
+                </a>
+              </>
             )}
 
             <a
@@ -391,10 +506,27 @@ export function WhatsAppOrderImporter({
               <ExternalLink className="w-3.5 h-3.5" />
               <span>
                 {savedResult.paymentUrl
-                  ? "Enviar link de pagamento no WhatsApp"
-                  : "Confirmar pedido no WhatsApp do cliente"}
+                  ? "Enviar cobrança Pix no WhatsApp"
+                  : "Confirmar pedido no WhatsApp"}
               </span>
             </a>
+
+            {savedResult.order.paymentStatus !== "paid" ? (
+              <button
+                type="button"
+                onClick={() => void handleMarkAsPaid()}
+                disabled={markingPaid}
+                className="min-h-[42px] px-3.5 rounded-xl bg-[#F2F8F4] hover:bg-[#E2F1E7] border border-[#1E5631]/40 text-[#1E5631] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap active-press"
+              >
+                <CreditCard className="w-3.5 h-3.5" />
+                <span>{markingPaid ? "Confirmando..." : "Confirmar Pix pago"}</span>
+              </button>
+            ) : (
+              <span className="min-h-[42px] px-3.5 rounded-xl bg-[#1E5631]/10 text-[#1E5631] text-xs font-extrabold inline-flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4" />
+                Pagamento confirmado
+              </span>
+            )}
 
             <button
               type="button"
@@ -403,6 +535,7 @@ export function WhatsAppOrderImporter({
                 setDraft(null);
                 setSavedResult(null);
                 setLinkError("");
+                setCopiedLink(false);
               }}
               className="min-h-[42px] px-3.5 rounded-xl bg-white border border-[#432724] text-[#432724] text-xs font-bold whitespace-nowrap"
             >
@@ -753,12 +886,29 @@ export function WhatsAppOrderImporter({
             <button
               type="submit"
               disabled={saving}
-              className="min-h-[44px] px-5 rounded-xl bg-[#1E5631] hover:bg-[#174627] text-white border-2 border-[#432724] shadow-neubas-sm text-xs sm:text-sm font-bold whitespace-nowrap active-press"
+              className="min-h-[44px] px-4 rounded-xl bg-[#FDFBF8] hover:bg-white border-2 border-[#432724] text-[#432724] text-xs sm:text-sm font-bold whitespace-nowrap active-press"
             >
-              {saving
-                ? "Salvando pedido e cadastro..."
-                : "Salvar pedido e cadastro do cliente"}
+              {saving && savingMode === "save"
+                ? "Salvando..."
+                : draft.paymentStatus === "paid"
+                  ? "Salvar pedido pago e cadastro"
+                  : "Apenas salvar"}
             </button>
+            {draft.paymentStatus !== "paid" && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void saveOrder(true)}
+                className="min-h-[44px] px-5 rounded-xl bg-[#1E5631] hover:bg-[#174627] text-white border-2 border-[#432724] shadow-neubas-sm text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 whitespace-nowrap active-press"
+              >
+                <QrCode className="w-4 h-4" />
+                <span>
+                  {saving && savingMode === "bill"
+                    ? "Salvando e faturando no Pix..."
+                    : "Salvar e faturar no Pix agora"}
+                </span>
+              </button>
+            )}
           </div>
         </form>
       )}

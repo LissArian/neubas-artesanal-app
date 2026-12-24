@@ -893,6 +893,48 @@ export async function updateAdminOrderStatus(
   }
 }
 
+export async function updateAdminOrderPaymentStatus(
+  code: string,
+  paymentStatus: "pending" | "awaiting_payment" | "paid",
+  paymentMethod?: string
+): Promise<{ ok: boolean; order?: OrderRecord; error?: string }> {
+  const bearerToken = await resolveAdminBearerToken();
+  if (!bearerToken) {
+    return { ok: false, error: "Sessão da equipe não autenticada." };
+  }
+
+  try {
+    const res = await fetch(`/api/admin/orders/${encodeURIComponent(code)}`, {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${bearerToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        paymentStatus,
+        ...(paymentMethod?.trim() ? { payment: paymentMethod.trim() } : {}),
+      }),
+    });
+
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      order?: OrderRecord;
+      error?: string;
+    };
+
+    if (!res.ok || !data.ok) {
+      return {
+        ok: false,
+        error: data.error || "Não foi possível atualizar o pagamento do pedido.",
+      };
+    }
+
+    return { ok: true, order: data.order };
+  } catch {
+    return { ok: false, error: "Sem conexão com o servidor Neon." };
+  }
+}
+
 export interface TrackedOrderStatus {
   code: string;
   customerFirstName: string;
@@ -1730,7 +1772,7 @@ export interface ImportWhatsAppOrderPayload {
   scheduledDate?: string;
   scheduledWindow?: string;
   payment: string;
-  paymentStatus: "pending" | "paid";
+  paymentStatus: "pending" | "awaiting_payment" | "paid";
   paymentUrl?: string;
   orderStatus: OrderStatus;
   whatsappSummary?: string;
