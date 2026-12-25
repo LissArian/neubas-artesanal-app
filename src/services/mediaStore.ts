@@ -94,8 +94,11 @@ export function normalizeExternalMediaUrl(
     return trimmed;
   }
 
-  // Allow safe internal static asset paths bundled by the app
-  if (trimmed.startsWith("/src/assets/") && !trimmed.includes("..")) {
+  // Allow safe internal static asset paths bundled or served from public/
+  if (
+    (trimmed.startsWith("/src/assets/") || trimmed.startsWith("/assets/")) &&
+    !trimmed.includes("..")
+  ) {
     return trimmed;
   }
 

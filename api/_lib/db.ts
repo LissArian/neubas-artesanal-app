@@ -162,7 +162,7 @@ export function getPool(): Pool {
   return globalThis.__neubasPgPool;
 }
 
-const SCHEMA_READY_MIGRATION_ID = "2026_12_schema_fast_v4_orders_ext_pay";
+const SCHEMA_READY_MIGRATION_ID = "2026_12_schema_fast_v5_pudins";
 
 async function runSchemaAndSeed(): Promise<void> {
   const pool = getPool();
@@ -426,6 +426,69 @@ async function runSchemaAndSeed(): Promise<void> {
     await pool.query(
       `INSERT INTO schema_migrations (id) VALUES ($1) ON CONFLICT (id) DO NOTHING`,
       [migKey]
+    );
+  }
+
+  // One-time catalog migration for the 9 Pudins (without size/weight)
+  const pudinsMigKey = "2026_12_pudins_9_flavors_v1";
+  const pudinsMigCheck = await pool.query<{ id: string }>(
+    `SELECT id FROM schema_migrations WHERE id = $1`,
+    [pudinsMigKey]
+  );
+
+  if (pudinsMigCheck.rows.length === 0) {
+    const newPudimIds = new Set([
+      "nb-pudim-tradicional",
+      "nb-pudim-limao",
+      "nb-pudim-leite-ninho",
+      "nb-pudim-chocolate",
+      "nb-pudim-cafe",
+      "nb-pudim-morango",
+      "nb-pudim-pacoca",
+      "nb-pudim-doce-de-leite",
+      "nb-pudim-laranja",
+    ]);
+
+    for (let idx = 0; idx < INITIAL_PRODUCTS.length; idx++) {
+      const p = INITIAL_PRODUCTS[idx];
+      if (!newPudimIds.has(p.id)) continue;
+      await pool.query(
+        `
+        INSERT INTO products (
+          id, pid, name, category, price, weight, unit_label, availability,
+          tag, dietary_info, local_only_pinheiros, description, image_url, video_url,
+          illustration, accent_color, featured_reel, visible, sort_order
+        )
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+        ON CONFLICT (id) DO NOTHING
+        `,
+        [
+          p.id,
+          p.pid ?? null,
+          p.name,
+          p.category,
+          p.price,
+          p.weight ?? null,
+          p.unitLabel ?? null,
+          p.availability ?? "semanal",
+          p.tag ?? null,
+          p.dietaryInfo ?? null,
+          Boolean(p.localOnlyPinheiros),
+          p.description,
+          p.image ?? null,
+          p.videoUrl ?? null,
+          p.illustration,
+          p.accentColor,
+          p.featuredReel,
+          p.visible,
+          idx,
+        ]
+      );
+    }
+
+    await pool.query(
+      `INSERT INTO schema_migrations (id) VALUES ($1) ON CONFLICT (id) DO NOTHING`,
+      [pudinsMigKey]
     );
   }
 

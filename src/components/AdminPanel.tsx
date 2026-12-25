@@ -6,6 +6,7 @@ import {
   ClipboardList,
   Cloud,
   Compass,
+  Copy,
   Crown,
   Database,
   Download,
@@ -2236,8 +2237,10 @@ export function AdminPanel({
   const [openOrdersCount, setOpenOrdersCount] = useState<number | null>(null);
   const [abandonedCartsCount, setAbandonedCartsCount] = useState<number | null>(null);
   const [isCreatingNew, setIsCreatingNew] = useState(false);
+  const [duplicatingFromName, setDuplicatingFromName] = useState<string | null>(null);
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const [draft, setDraft] = useState<ProductDraft>(EMPTY_DRAFT);
+  const newEditorRef = useRef<HTMLDivElement | null>(null);
   const [saving, setSaving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -2492,12 +2495,14 @@ export function AdminPanel({
 
   const openNewForm = (asReel = false) => {
     setEditingProductId(null);
+    setDuplicatingFromName(null);
     setDraft({ ...EMPTY_DRAFT, featuredReel: asReel });
     setIsCreatingNew(true);
   };
 
   const openEditForm = (product: Product) => {
     setIsCreatingNew(false);
+    setDuplicatingFromName(null);
     setDraft({
       id: product.id,
       name: product.name,
@@ -2522,8 +2527,39 @@ export function AdminPanel({
     setEditingProductId(product.id);
   };
 
+  const openDuplicateForm = (product: Product) => {
+    setEditingProductId(null);
+    setDuplicatingFromName(product.name);
+    setDraft({
+      id: undefined,
+      name: `${product.name} (cópia)`,
+      category: product.category,
+      price: String(product.price),
+      weight: product.weight ?? "",
+      unitLabel: product.unitLabel ?? "",
+      availability: product.availability ?? "semanal",
+      dietaryInfo: product.dietaryInfo ?? "",
+      localOnlyPinheiros: Boolean(
+        product.localOnlyPinheiros ||
+          product.category === "Saladas de fruta" ||
+          product.category === "Direto da Fazenda"
+      ),
+      description: product.description,
+      image: product.image ?? "",
+      videoUrl: product.videoUrl ?? "",
+      accentColor: product.accentColor,
+      featuredReel: false,
+      visible: product.visible,
+    });
+    setIsCreatingNew(true);
+    requestAnimationFrame(() => {
+      newEditorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  };
+
   const closeEditor = () => {
     setIsCreatingNew(false);
+    setDuplicatingFromName(null);
     setEditingProductId(null);
     setDraft(EMPTY_DRAFT);
   };
@@ -2846,18 +2882,22 @@ export function AdminPanel({
 
       {/* New Product / Highlight Editor */}
       {isCreatingNew && (adminSection === "reels" || adminSection === "produtos") && (
-        <InlineProductEditor
-          draft={draft}
-          onChange={setDraft}
-          onSubmit={handleSaveDraft}
-          onCancel={closeEditor}
-          saving={saving}
-          title={
-            draft.featuredReel
-              ? "Novo vídeo para os Destaques"
-              : "Cadastrar novo doce"
-          }
-        />
+        <div ref={newEditorRef} className="scroll-mt-4">
+          <InlineProductEditor
+            draft={draft}
+            onChange={setDraft}
+            onSubmit={handleSaveDraft}
+            onCancel={closeEditor}
+            saving={saving}
+            title={
+              duplicatingFromName
+                ? `Duplicando: ${duplicatingFromName}`
+                : draft.featuredReel
+                  ? "Novo vídeo para os Destaques"
+                  : "Cadastrar novo doce"
+            }
+          />
+        </div>
       )}
 
       {/* SECTION: Pedidos/Carrinhos, Financeiro, Vitrine Home, Identidade, Clubes, Vídeos ou Produtos */}
@@ -3149,29 +3189,39 @@ export function AdminPanel({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 pt-2 border-t border-[#3b1f1c]/15">
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#3b1f1c]/15">
                   <button
                     type="button"
                     onClick={() => openEditForm(product)}
-                    className="flex-1 min-h-[42px] rounded-xl bg-[#FBF1DE] border-2 border-[#3b1f1c] text-xs font-bold inline-flex items-center justify-center gap-1.5 active-press"
+                    className="flex-1 min-w-[84px] min-h-[42px] px-2.5 rounded-xl bg-[#FBF1DE] border-2 border-[#3b1f1c] text-xs font-bold inline-flex items-center justify-center gap-1.5 active-press"
                   >
-                    <Pencil className="w-3.5 h-3.5" />
+                    <Pencil className="w-3.5 h-3.5 shrink-0" />
                     <span>Editar</span>
                   </button>
 
                   <button
                     type="button"
+                    onClick={() => openDuplicateForm(product)}
+                    className="flex-1 min-w-[92px] min-h-[42px] px-2.5 rounded-xl bg-[#FBF1DE]/60 border-2 border-[#3b1f1c] text-xs font-bold inline-flex items-center justify-center gap-1.5 active-press"
+                    title={`Duplicar ${product.name}`}
+                  >
+                    <Copy className="w-3.5 h-3.5 shrink-0" />
+                    <span>Duplicar</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => onToggleVisibility(product)}
-                    className="flex-1 min-h-[42px] rounded-xl bg-white border-2 border-[#3b1f1c] text-xs font-bold inline-flex items-center justify-center gap-1.5 active-press"
+                    className="flex-1 min-w-[88px] min-h-[42px] px-2.5 rounded-xl bg-white border-2 border-[#3b1f1c] text-xs font-bold inline-flex items-center justify-center gap-1.5 active-press"
                   >
                     {product.visible ? (
                       <>
-                        <EyeOff className="w-3.5 h-3.5" />
+                        <EyeOff className="w-3.5 h-3.5 shrink-0" />
                         <span>Ocultar</span>
                       </>
                     ) : (
                       <>
-                        <Eye className="w-3.5 h-3.5" />
+                        <Eye className="w-3.5 h-3.5 shrink-0" />
                         <span>Mostrar</span>
                       </>
                     )}

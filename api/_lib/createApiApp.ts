@@ -785,7 +785,10 @@ function sanitizeMediaUrl(
     return isValidMediaId(id) ? trimmed : null;
   }
 
-  if (trimmed.startsWith("/src/assets/") && !trimmed.includes("..")) {
+  if (
+    (trimmed.startsWith("/src/assets/") || trimmed.startsWith("/assets/")) &&
+    !trimmed.includes("..")
+  ) {
     return trimmed;
   }
 
