@@ -43,6 +43,11 @@ import {
 } from "./components/LocationAndTutorial";
 import { MesaBuilder } from "./components/MesaBuilder";
 import { NeubasBenefitsSection } from "./components/NeubasBenefitsSection";
+import {
+  NewYearBurstAccent,
+  NewYearGarlandStrip,
+  NewYearSparkleBadge,
+} from "./components/NewYearDecor";
 import { OndeEstamosSection } from "./components/OndeEstamosSection";
 import { OfflineIndicator, PWAInstallButton } from "./components/PWAInstallButton";
 import { ReelsCarousel } from "./components/ReelsCarousel";
@@ -61,6 +66,7 @@ import {
   DEFAULT_IN_PERSON_EVENTS,
   DEFAULT_PACKAGING_OPTIONS,
   resolveHomeShowcase,
+  resolveSeasonalDecor,
   resolveThemePalette,
 } from "./data/storeDefaults";
 import { onAuthStateChanged, type User as FirebaseUser } from "firebase/auth";
@@ -233,7 +239,12 @@ export default function App() {
     [brand.themePalette]
   );
 
-  const christmasEnabled = brand.christmasTheme !== false;
+  const activeSeasonalDecor = useMemo(
+    () => resolveSeasonalDecor(brand),
+    [brand]
+  );
+
+  const christmasEnabled = activeSeasonalDecor === "natal";
 
   const [deliveryLocation, setDeliveryLocation] = useState<DeliveryLocation | null>(
     () => loadJsonStorage<DeliveryLocation | null>(STORAGE_KEYS.LOCATION, null)
@@ -1509,14 +1520,17 @@ export default function App() {
         </div>
       )}
 
-      {/* Slim Festive Christmas Pine Garland Strip (hidden in standalone mobile app for crisp native chrome) */}
-      {!isAdminRoute && christmasEnabled && !isStandalonePwa && (
+      {/* Slim Festive Seasonal Garland Strip (Ano Novo or Natal, hidden in standalone mobile app) */}
+      {!isAdminRoute && !isStandalonePwa && activeSeasonalDecor === "ano_novo" && (
+        <NewYearGarlandStrip />
+      )}
+      {!isAdminRoute && !isStandalonePwa && activeSeasonalDecor === "natal" && (
         <ChristmasGarlandStrip />
       )}
 
       {/* Unified Full-Width Sticky Top Bar (compact native app bar on mobile/PWA, editorial storefront header on desktop) */}
       <header className="sticky top-0 z-30 w-full safe-top bg-white/95 backdrop-blur-sm border-b border-[#E7DCD6] shadow-[0_2px_10px_rgba(67,39,36,0.04)]">
-        <div className="max-w-6xl mx-auto pwa-compact-header min-h-[60px] md:min-h-[96px] py-1 md:py-2 px-3.5 sm:px-6 flex items-center justify-between gap-2.5 sm:gap-6">
+        <div className="max-w-7xl mx-auto pwa-compact-header min-h-[60px] md:min-h-[96px] py-1 md:py-2 px-3.5 sm:px-6 flex items-center justify-between gap-2.5 sm:gap-6">
           <button
             type="button"
             onClick={() => switchTab("destaques")}
@@ -1643,7 +1657,7 @@ export default function App() {
       {/* Non-Sticky Regional Delivery & Schedule Strip + "Como comprar?" Senior Help Button */}
       {!isAdminRoute && (
         <div className="w-full bg-[#FDFBF8] border-b border-[#E7DCD6]">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <button
                 type="button"
@@ -1722,7 +1736,7 @@ export default function App() {
 
       {/* InfinitePay Return Confirmation Banner */}
       {paymentReturnBanner && (
-        <div className="max-w-6xl mx-auto w-full px-4 sm:px-6 pt-4">
+        <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 pt-4">
           <div className="rounded-2xl border border-[#1E5631]/30 bg-[#F2F8F4] p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <div className="flex items-start gap-2.5 text-sm text-[#432724]">
               <CheckCircle2 className="w-5 h-5 text-[#1E5631] shrink-0 mt-0.5" />
@@ -1765,7 +1779,7 @@ export default function App() {
       <main
         onTouchStart={handleMainTouchStart}
         onTouchEnd={handleMainTouchEnd}
-        className={`flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 pt-5 md:pb-24 ${
+        className={`flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-5 md:pb-24 ${
           showFloatingBasketBar
             ? "pb-[calc(10.5rem+env(safe-area-inset-bottom,0px))]"
             : "pb-[calc(6rem+env(safe-area-inset-bottom,0px))]"
@@ -1816,7 +1830,9 @@ export default function App() {
               basketQuantities={basket.items}
               deliveryLocation={effectiveDeliveryLocation}
               headerOrnament={
-                christmasEnabled ? (
+                activeSeasonalDecor === "ano_novo" ? (
+                  <NewYearSparkleBadge className="w-8 h-8 shrink-0" />
+                ) : activeSeasonalDecor === "natal" ? (
                   <ChristmasWreathBadge className="w-8 h-8 shrink-0" />
                 ) : undefined
               }
@@ -2061,9 +2077,11 @@ export default function App() {
                       Receba fornadas fresquinhas todo mês com curadoria da confeiteira e frete grátis garantido em qualquer plano.
                     </p>
                   </div>
-                  {christmasEnabled && (
+                  {activeSeasonalDecor === "ano_novo" ? (
+                    <NewYearBurstAccent className="w-12 h-8 shrink-0" />
+                  ) : activeSeasonalDecor === "natal" ? (
                     <ChristmasHollyAccent className="w-12 h-8 shrink-0" />
-                  )}
+                  ) : null}
                 </div>
 
                 <button
@@ -2086,6 +2104,7 @@ export default function App() {
             basketTiers={activeBasketTiers}
             packagingOptions={activePackagingOptions}
             christmasTheme={christmasEnabled}
+            seasonalDecor={activeSeasonalDecor}
             deliveryLocation={effectiveDeliveryLocation}
             initialCategory={mesaInitialCategory}
             onSelectTier={handleSelectTier}
@@ -2102,6 +2121,7 @@ export default function App() {
           <ClubNeubas
             plans={activeClubPlans}
             christmasTheme={christmasEnabled}
+            seasonalDecor={activeSeasonalDecor}
             bagPlanIds={bagPlanIds}
             onSubscribePlan={handleSubscribePlan}
           />
@@ -2131,7 +2151,7 @@ export default function App() {
       {/* Desktop Website Storefront Footer (hidden on mobile & installed PWA app) */}
       {!isAdminRoute && !isStandalonePwa && (
         <footer className="hidden md:block pwa-hide-in-app border-t border-[#E7DCD6] bg-[#FDFBF8] text-[#432724]">
-          <div className="max-w-6xl mx-auto px-6 py-10 grid grid-cols-1 md:grid-cols-12 gap-8">
+          <div className="max-w-7xl mx-auto px-6 py-10 grid grid-cols-1 md:grid-cols-12 gap-8">
             <div className="md:col-span-5 space-y-2.5">
               <p className="font-display font-extrabold text-2xl text-[#B81D38]">
                 {brand.brandName || "Neubas Confeitaria Artesanal"}

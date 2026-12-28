@@ -14,6 +14,7 @@ import type {
   Product,
   ProductAvailability,
   ProductCategory,
+  SeasonalDecorMode,
   ShippingConfig,
   ThemePaletteConfig,
 } from "../../src/types/neubas.ts";
@@ -162,7 +163,7 @@ export function getPool(): Pool {
   return globalThis.__neubasPgPool;
 }
 
-const SCHEMA_READY_MIGRATION_ID = "2026_12_schema_fast_v5_pudins";
+const SCHEMA_READY_MIGRATION_ID = "2026_12_schema_fast_v6_ano_novo";
 
 async function runSchemaAndSeed(): Promise<void> {
   const pool = getPool();
@@ -492,6 +493,42 @@ async function runSchemaAndSeed(): Promise<void> {
     );
   }
 
+  // One-time seasonal transition: activate Ano Novo (Réveillon) theme on existing store_config_json
+  const newYearMigKey = "2026_12_ano_novo_theme_v1";
+  const newYearMigCheck = await pool.query<{ id: string }>(
+    `SELECT id FROM schema_migrations WHERE id = $1`,
+    [newYearMigKey]
+  );
+
+  if (newYearMigCheck.rows.length === 0) {
+    const anoNovoPatch = {
+      seasonalDecor: "ano_novo",
+      christmasTheme: false,
+      themePalette: {
+        preset: "ano_novo",
+        primary: "#8F6514",
+        secondary: "#1B2A4A",
+        accent: "#D4AF37",
+        ink: "#2B2118",
+        surface: "#FFFFFF",
+        softSurface: "#FAF8F3",
+      },
+    };
+    await pool.query(
+      `
+      UPDATE brand_settings
+      SET store_config_json = COALESCE(store_config_json, '{}'::jsonb) || $1::jsonb,
+          updated_at = now()
+      WHERE id = 1
+      `,
+      [JSON.stringify(anoNovoPatch)]
+    );
+    await pool.query(
+      `INSERT INTO schema_migrations (id) VALUES ($1) ON CONFLICT (id) DO NOTHING`,
+      [newYearMigKey]
+    );
+  }
+
   await pool.query(
     `INSERT INTO schema_migrations (id) VALUES ($1) ON CONFLICT (id) DO NOTHING`,
     [SCHEMA_READY_MIGRATION_ID]
@@ -557,6 +594,7 @@ export function mapProductRow(row: ProductRow): Product {
 
 export interface StoreConfigJson {
   christmasTheme?: boolean;
+  seasonalDecor?: SeasonalDecorMode;
   shippingConfig?: ShippingConfig;
   clubPlans?: ClubPlan[];
   basketTiers?: BasketTier[];
@@ -588,6 +626,12 @@ export function mapBrandRow(row?: BrandRow): BrandSettings {
     infinitePayHandle: row.infinite_pay_handle ?? undefined,
     christmasTheme:
       typeof cfg.christmasTheme === "boolean" ? cfg.christmasTheme : undefined,
+    seasonalDecor:
+      cfg.seasonalDecor === "ano_novo" ||
+      cfg.seasonalDecor === "natal" ||
+      cfg.seasonalDecor === "nenhum"
+        ? cfg.seasonalDecor
+        : undefined,
     shippingConfig: cfg.shippingConfig,
     clubPlans: Array.isArray(cfg.clubPlans) ? cfg.clubPlans : undefined,
     basketTiers: Array.isArray(cfg.basketTiers) ? cfg.basketTiers : undefined,

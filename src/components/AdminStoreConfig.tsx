@@ -16,6 +16,8 @@ import {
   CLUB_PLANS,
   DEFAULT_IN_PERSON_EVENTS,
   DEFAULT_PACKAGING_OPTIONS,
+  resolveSeasonalDecor,
+  THEME_PALETTE_PRESETS,
 } from "../data/storeDefaults";
 import type {
   BasketTier,
@@ -23,6 +25,7 @@ import type {
   ClubPlan,
   InPersonEvent,
   PackagingOption,
+  SeasonalDecorMode,
 } from "../types/neubas";
 import {
   CORREIOS_BOX_SPEC_LABEL,
@@ -683,7 +686,7 @@ export function ShippingAndThemeManager({
   const [eventsSaved, setEventsSaved] = useState(false);
 
   const [togglingTheme, setTogglingTheme] = useState(false);
-  const christmasOn = brand.christmasTheme !== false;
+  const activeSeasonalDecor = resolveSeasonalDecor(brand);
 
   useEffect(() => {
     const next = resolveShippingConfig(brand.shippingConfig);
@@ -786,11 +789,20 @@ export function ShippingAndThemeManager({
     setEventsSaved(true);
   };
 
-  const handleToggleChristmas = async () => {
+  const handleSelectSeasonalTheme = async (mode: SeasonalDecorMode) => {
     setTogglingTheme(true);
+    const nextPalette =
+      mode === "ano_novo"
+        ? THEME_PALETTE_PRESETS.ano_novo.palette
+        : mode === "natal"
+          ? THEME_PALETTE_PRESETS.natal.palette
+          : THEME_PALETTE_PRESETS.oficial.palette;
+
     await onUpdateBrand({
       ...brand,
-      christmasTheme: !christmasOn,
+      seasonalDecor: mode,
+      christmasTheme: mode === "natal",
+      themePalette: nextPalette,
     });
     setTogglingTheme(false);
   };
@@ -1234,39 +1246,72 @@ export function ShippingAndThemeManager({
         </div>
       </form>
 
-      {/* Decoração Natalina Toggle */}
-      <section className="rounded-2xl border border-[#C89B3C]/45 bg-[#FDFBF8] p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+      {/* Tema Sazonal da Loja (Ano Novo / Natal / Oficial) */}
+      <section className="rounded-2xl border border-[#C89B3C]/45 bg-[#FDFBF8] p-4 sm:p-5 space-y-3.5">
         <div className="space-y-0.5">
           <p className="text-[11px] font-bold text-[#9A6B16] inline-flex items-center gap-1">
             <Sparkles className="w-3.5 h-3.5" />
             <span>Tema sazonal da loja</span>
           </p>
           <h3 className="font-display font-extrabold text-base text-[#432724]">
-            Decoração de Natal (guirlanda, visquinhos e bolinhas)
+            Decoração e cores sazonais (Ano Novo, Natal ou Oficial)
           </h3>
           <p className="text-xs text-[#432724]/75">
-            {christmasOn
-              ? "Ativa! A loja está decorada com guirlanda de pinheiro, azevinho e detalhes natalinos."
-              : "Desativada. Você pode reativar a decoração natalina a qualquer momento."}
+            {activeSeasonalDecor === "ano_novo"
+              ? "Tema de Ano Novo ativo! A loja está vestida com faixa de fogos dourados, estrelas, taças de brinde e paleta champanhe."
+              : activeSeasonalDecor === "natal"
+                ? "Tema de Natal ativo! A loja está decorada com guirlanda de pinheiro, azevinho e paleta natalina."
+                : "Modo Oficial Neubas ativo (sem enfeites sazonais). Você pode trocar a qualquer momento."}
           </p>
         </div>
 
-        <button
-          type="button"
-          disabled={togglingTheme}
-          onClick={handleToggleChristmas}
-          className={`min-h-[44px] px-4 rounded-xl font-display font-extrabold text-xs whitespace-nowrap shrink-0 active-press ${
-            christmasOn
-              ? "bg-[#1E5631] text-white"
-              : "bg-white border border-[#D8C9C1] text-[#432724]"
-          }`}
-        >
-          {togglingTheme
-            ? "Atualizando..."
-            : christmasOn
-            ? "Natal Ativo (Desativar)"
-            : "Ativar Natal"}
-        </button>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          {(
+            [
+              {
+                id: "ano_novo" as const,
+                label: "Ano Novo · Réveillon",
+                hint: "Dourado champanhe, azul meia-noite e fogos",
+              },
+              {
+                id: "natal" as const,
+                label: "Natal · Guirlanda",
+                hint: "Vermelho, pinheiro e detalhes natalinos",
+              },
+              {
+                id: "nenhum" as const,
+                label: "Oficial Neubas",
+                hint: "Identidade fixa sem enfeites sazonais",
+              },
+            ]
+          ).map((opt) => {
+            const active = activeSeasonalDecor === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                disabled={togglingTheme}
+                onClick={() => void handleSelectSeasonalTheme(opt.id)}
+                className={`min-h-[54px] px-3.5 py-2.5 rounded-xl text-left transition-all active-press border-2 ${
+                  active
+                    ? "bg-[#1B2A4A] text-white border-[#D4AF37] shadow-neubas-sm"
+                    : "bg-white text-[#432724] border-[#E7DCD6] hover:border-[#8F6514]/50"
+                }`}
+              >
+                <span className="block font-display font-extrabold text-xs">
+                  {togglingTheme && active ? "Atualizando..." : opt.label}
+                </span>
+                <span
+                  className={`block text-[11px] mt-0.5 leading-snug ${
+                    active ? "text-white/80" : "text-[#432724]/70"
+                  }`}
+                >
+                  {opt.hint}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </section>
     </div>
   );

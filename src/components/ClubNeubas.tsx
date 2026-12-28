@@ -1,23 +1,27 @@
 import { Check, Crown, Truck } from "lucide-react";
 import { formatBRL } from "../config/neubasConfig";
 import { CLUB_PLANS } from "../data/storeDefaults";
-import type { ClubPlan } from "../types/neubas";
+import type { ClubPlan, SeasonalDecorMode } from "../types/neubas";
 import { ChristmasHollyAccent } from "./ChristmasDecor";
+import { NewYearBurstAccent } from "./NewYearDecor";
 
 interface ClubNeubasProps {
   plans?: ClubPlan[];
   christmasTheme?: boolean;
+  seasonalDecor?: SeasonalDecorMode;
   bagPlanIds: string[];
   onSubscribePlan: (plan: ClubPlan) => void;
 }
 
 export function ClubNeubas({
   plans,
-  christmasTheme = true,
+  christmasTheme = false,
+  seasonalDecor,
   bagPlanIds,
   onSubscribePlan,
 }: ClubNeubasProps) {
   const activePlans = plans && plans.length > 0 ? plans : CLUB_PLANS;
+  const activeDecor = seasonalDecor ?? (christmasTheme ? "natal" : "nenhum");
 
   return (
     <div className="pb-6 space-y-5">
@@ -31,9 +35,11 @@ export function ClubNeubas({
             Receba todo mês nossa fornada artesanal em casa com curadoria da confeiteira e frete grátis em qualquer plano.
           </p>
         </div>
-        {christmasTheme && (
+        {activeDecor === "ano_novo" ? (
+          <NewYearBurstAccent className="w-16 h-10 shrink-0 hidden sm:block" />
+        ) : activeDecor === "natal" ? (
           <ChristmasHollyAccent className="w-16 h-10 shrink-0 hidden sm:block" />
-        )}
+        ) : null}
       </header>
 
       {/* Free Shipping Guarantee Banner */}

@@ -297,6 +297,11 @@ export function AdminHomeShowcase({
                   )
                 </span>
               </p>
+              {favSelectedIds.length > 0 && favSelectedIds.length < 12 && (
+                <p className="text-[11px] text-[#432724]/70 mt-0.5">
+                  Os seus escolhidos aparecem primeiro; a vitrine completa automaticamente até 12 produtos para preencher bem a tela do computador.
+                </p>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">

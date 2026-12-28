@@ -1,10 +1,12 @@
 import type {
   BasketTier,
+  BrandSettings,
   ClubPlan,
   HomeShowcaseConfig,
   InPersonEvent,
   PackagingOption,
   ProductCategory,
+  SeasonalDecorMode,
   ShippingConfig,
   ThemePaletteConfig,
   ThemePresetId,
@@ -262,6 +264,20 @@ export const THEME_PALETTE_PRESETS: Record<
   Exclude<ThemePresetId, "personalizada">,
   { label: string; description: string; palette: ThemePaletteConfig }
 > = {
+  ano_novo: {
+    label: "Sazonal · Ano Novo",
+    description:
+      "Ouro champanhe, azul meia-noite e branco luminoso de Réveillon com estrelas e fogos.",
+    palette: {
+      preset: "ano_novo",
+      primary: "#8F6514",
+      secondary: "#1B2A4A",
+      accent: "#D4AF37",
+      ink: "#2B2118",
+      surface: "#FFFFFF",
+      softSurface: "#FAF8F3",
+    },
+  },
   natal: {
     label: "Sazonal · Natal",
     description: "Vermelho natalino, verde pinheiro e dourado festivo sobre branco limpo.",
@@ -304,7 +320,7 @@ export const THEME_PALETTE_PRESETS: Record<
 };
 
 export const DEFAULT_THEME_PALETTE: ThemePaletteConfig =
-  THEME_PALETTE_PRESETS.natal.palette;
+  THEME_PALETTE_PRESETS.ano_novo.palette;
 
 export function resolveThemePalette(
   override?: ThemePaletteConfig
@@ -315,11 +331,13 @@ export function resolveThemePalette(
       ? v.trim().toUpperCase()
       : fallback;
   const preset: ThemePresetId =
+    override.preset === "ano_novo" ||
+    override.preset === "natal" ||
     override.preset === "oficial" ||
     override.preset === "pascoa" ||
     override.preset === "personalizada"
       ? override.preset
-      : "natal";
+      : "ano_novo";
   return {
     preset,
     primary: hex(override.primary, DEFAULT_THEME_PALETTE.primary),
@@ -329,4 +347,23 @@ export function resolveThemePalette(
     surface: hex(override.surface, DEFAULT_THEME_PALETTE.surface),
     softSurface: hex(override.softSurface, DEFAULT_THEME_PALETTE.softSurface),
   };
+}
+
+export function resolveSeasonalDecor(
+  brand?: Pick<BrandSettings, "seasonalDecor" | "christmasTheme" | "themePalette">
+): SeasonalDecorMode {
+  if (
+    brand?.seasonalDecor === "ano_novo" ||
+    brand?.seasonalDecor === "natal" ||
+    brand?.seasonalDecor === "nenhum"
+  ) {
+    return brand.seasonalDecor;
+  }
+  if (brand?.themePalette?.preset === "ano_novo") return "ano_novo";
+  if (brand?.themePalette?.preset === "natal") return "natal";
+  if (brand?.themePalette?.preset === "oficial" || brand?.themePalette?.preset === "pascoa") {
+    return "nenhum";
+  }
+  if (brand?.christmasTheme === false) return "nenhum";
+  return "ano_novo";
 }

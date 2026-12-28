@@ -548,7 +548,7 @@ export function BagDrawer({
                       maxLength={MAX_CARD_MESSAGE_LENGTH}
                       value={liveBasket.basket.cardMessage}
                       onChange={(e) => onChangeBasketCardMessage(e.target.value)}
-                      placeholder="Ex.: Feliz Natal! Com muito carinho para você!"
+                      placeholder="Ex.: Feliz Ano Novo! Que o novo ano seja doce e abençoado!"
                       className="w-full min-h-[44px] rounded-xl border border-[#D8C9C1] bg-[#FDFBF8] px-3 text-sm text-[#432724] placeholder:text-[#432724]/45"
                     />
                   </div>

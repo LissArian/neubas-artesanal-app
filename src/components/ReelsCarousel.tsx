@@ -370,15 +370,30 @@ export function ReelsCarousel({
   const weeklyFeatured = locationProducts.filter(
     (p) => p.featuredReel && p.availability !== "encomenda"
   );
-  const weeklyFallback = locationProducts.filter(
-    (p) => p.availability !== "encomenda"
-  );
-  const list =
-    weeklyFeatured.length > 0
-      ? weeklyFeatured
-      : weeklyFallback.length > 0
-      ? weeklyFallback.slice(0, 8)
-      : locationProducts.slice(0, 6);
+  const weeklyFallback = locationProducts
+    .filter((p) => p.availability !== "encomenda")
+    .sort((a, b) => {
+      const mediaScore = (p: Product) => (p.videoUrl ? 2 : 0) + (p.image ? 1 : 0);
+      return mediaScore(b) - mediaScore(a);
+    });
+
+  const list: Product[] = [];
+  const seenIds = new Set<string>();
+  for (const p of weeklyFeatured) {
+    list.push(p);
+    seenIds.add(p.id);
+  }
+  const targetMin = 8;
+  if (list.length < targetMin) {
+    const pool = weeklyFallback.length > 0 ? weeklyFallback : locationProducts;
+    for (const p of pool) {
+      if (list.length >= targetMin) break;
+      if (!seenIds.has(p.id)) {
+        list.push(p);
+        seenIds.add(p.id);
+      }
+    }
+  }
 
   const scrollByCards = (direction: -1 | 1) => {
     scrollerRef.current?.scrollBy({

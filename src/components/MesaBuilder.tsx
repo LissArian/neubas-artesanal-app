@@ -29,10 +29,12 @@ import type {
   PackagingId,
   PackagingOption,
   Product,
+  SeasonalDecorMode,
 } from "../types/neubas";
 import { isProductAvailableForLocation } from "../utils/shippingZones";
 import { ProductMedia, WickerBasketIllustration } from "./ArtisanalArtwork";
 import { ChristmasHollyAccent } from "./ChristmasDecor";
+import { NewYearBurstAccent } from "./NewYearDecor";
 
 const CATEGORIES: CategoryFilter[] = [
   "Todos",
@@ -51,6 +53,7 @@ interface MesaBuilderProps {
   basketTiers?: BasketTier[];
   packagingOptions?: PackagingOption[];
   christmasTheme?: boolean;
+  seasonalDecor?: SeasonalDecorMode;
   deliveryLocation: DeliveryLocation | null;
   initialCategory?: CategoryFilter;
   onSelectTier: (tierId: BasketTierId) => void;
@@ -69,7 +72,8 @@ export function MesaBuilder({
   basket,
   basketTiers,
   packagingOptions,
-  christmasTheme = true,
+  christmasTheme = false,
+  seasonalDecor,
   deliveryLocation,
   initialCategory = "Todos",
   onSelectTier,
@@ -233,9 +237,11 @@ export function MesaBuilder({
             <strong className="text-[#B81D38]">“+ Adicionar”</strong> nos pacotes e potes que quiser e role a tela para baixo para finalizar.
           </p>
         </div>
-        {christmasTheme && (
+        {(seasonalDecor ?? (christmasTheme ? "natal" : "nenhum")) === "ano_novo" ? (
+          <NewYearBurstAccent className="w-16 h-10 shrink-0 hidden sm:block" />
+        ) : (seasonalDecor ?? (christmasTheme ? "natal" : "nenhum")) === "natal" ? (
           <ChristmasHollyAccent className="w-16 h-10 shrink-0 hidden sm:block" />
-        )}
+        ) : null}
       </header>
 
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_400px] gap-6 lg:items-start">
@@ -900,7 +906,13 @@ export function MesaBuilder({
               maxLength={MAX_CARD_MESSAGE_LENGTH}
               value={basket.cardMessage}
               onChange={(e) => onChangeCardMessage(e.target.value)}
-              placeholder="Ex.: Feliz Natal! Com muito carinho para você!"
+              placeholder={
+                (seasonalDecor ?? (christmasTheme ? "natal" : "nenhum")) === "ano_novo"
+                  ? "Ex.: Feliz Ano Novo! Que o novo ano seja doce e abençoado!"
+                  : (seasonalDecor ?? (christmasTheme ? "natal" : "nenhum")) === "natal"
+                    ? "Ex.: Feliz Natal! Com muito carinho para você!"
+                    : "Ex.: Com muito carinho para você!"
+              }
               className="w-full rounded-xl border border-[#D8C9C1] bg-[#FDFBF8] px-3 py-2.5 text-sm text-[#432724] placeholder:text-[#432724]/45 resize-none"
             />
           </div>

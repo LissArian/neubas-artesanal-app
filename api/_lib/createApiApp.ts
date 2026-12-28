@@ -236,6 +236,14 @@ function sanitizeStoreConfig(body: Record<string, unknown>) {
     out.christmasTheme = body.christmasTheme;
   }
 
+  if (
+    body.seasonalDecor === "ano_novo" ||
+    body.seasonalDecor === "natal" ||
+    body.seasonalDecor === "nenhum"
+  ) {
+    out.seasonalDecor = body.seasonalDecor;
+  }
+
   if (body.shippingConfig && typeof body.shippingConfig === "object") {
     const s = body.shippingConfig as Record<string, unknown>;
     const num = (v: unknown, fallback: number, max: number) => {
@@ -501,19 +509,21 @@ function sanitizeStoreConfig(body: Record<string, unknown>) {
     };
     const rawPreset = cleanString(tp.preset, 24);
     const preset =
+      rawPreset === "ano_novo" ||
+      rawPreset === "natal" ||
       rawPreset === "oficial" ||
       rawPreset === "pascoa" ||
       rawPreset === "personalizada"
         ? rawPreset
-        : "natal";
+        : "ano_novo";
     out.themePalette = {
       preset,
-      primary: pickHex(tp.primary, "#B81D38"),
-      secondary: pickHex(tp.secondary, "#1E5631"),
-      accent: pickHex(tp.accent, "#C89B3C"),
-      ink: pickHex(tp.ink, "#432724"),
+      primary: pickHex(tp.primary, "#8F6514"),
+      secondary: pickHex(tp.secondary, "#1B2A4A"),
+      accent: pickHex(tp.accent, "#D4AF37"),
+      ink: pickHex(tp.ink, "#2B2118"),
       surface: pickHex(tp.surface, "#FFFFFF"),
-      softSurface: pickHex(tp.softSurface, "#FAF7F5"),
+      softSurface: pickHex(tp.softSurface, "#FAF8F3"),
     };
   }
 

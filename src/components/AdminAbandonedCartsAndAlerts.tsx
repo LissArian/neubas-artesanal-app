@@ -668,9 +668,19 @@ export function PaletteAndAnalyticsManager({
   const handleSavePalette = async () => {
     setSavingPalette(true);
     setPaletteSaved(false);
+    const nextDecor =
+      palette.preset === "ano_novo"
+        ? "ano_novo"
+        : palette.preset === "natal"
+          ? "natal"
+          : palette.preset === "oficial" || palette.preset === "pascoa"
+            ? "nenhum"
+            : brand.seasonalDecor;
     await onUpdateBrand({
       ...brand,
       themePalette: palette,
+      seasonalDecor: nextDecor,
+      christmasTheme: nextDecor === "natal",
     });
     setSavingPalette(false);
     setPaletteSaved(true);
@@ -765,12 +775,12 @@ export function PaletteAndAnalyticsManager({
             Paleta Oficial Neubas e Paletas Sazonais
           </h3>
           <p className="text-xs text-[#3b1f1c]/75 mt-0.5 leading-relaxed">
-            Alterne entre a paleta sazonal (como o Natal), a paleta oficial fixa da Neubas ou ajuste cada cor manualmente. Ao salvar, as cores atualizam no site e no aplicativo.
+            Alterne entre as paletas sazonais (Ano Novo, Natal ou Páscoa), a paleta oficial fixa da Neubas ou ajuste cada cor manualmente. Ao salvar, cores e enfeites atualizam no site e no aplicativo.
           </p>
         </div>
 
         {/* Presets */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
           {(
             Object.keys(THEME_PALETTE_PRESETS) as (keyof typeof THEME_PALETTE_PRESETS)[]
           ).map((key) => {

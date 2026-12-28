@@ -19,12 +19,12 @@
 }
 
 :root {
-  --neubas-primary: #B81D38;
-  --neubas-secondary: #1E5631;
-  --neubas-accent: #C89B3C;
-  --neubas-ink: #432724;
+  --neubas-primary: #8F6514;
+  --neubas-secondary: #1B2A4A;
+  --neubas-accent: #D4AF37;
+  --neubas-ink: #2B2118;
   --neubas-surface: #FFFFFF;
-  --neubas-soft: #FAF7F5;
+  --neubas-soft: #FAF8F3;
 }
 
 @layer base {
@@ -39,28 +39,31 @@
 
   /* Live Palette Overrides so Admin Palette Selector re-themes the entire storefront & PWA */
   .bg-\[\#B81D38\], .bg-\[\#B3243F\] {
-    background-color: var(--neubas-primary, #B81D38) !important;
+    background-color: var(--neubas-primary, #8F6514) !important;
+  }
+  .hover\:bg-\[\#9E172F\]:hover {
+    background-color: color-mix(in srgb, var(--neubas-primary, #8F6514) 84%, black) !important;
   }
   .text-\[\#B81D38\], .text-\[\#B3243F\] {
-    color: var(--neubas-primary, #B81D38) !important;
+    color: var(--neubas-primary, #8F6514) !important;
   }
   .border-\[\#B81D38\], .border-\[\#B3243F\] {
-    border-color: var(--neubas-primary, #B81D38) !important;
+    border-color: var(--neubas-primary, #8F6514) !important;
   }
   .bg-\[\#1E5631\] {
-    background-color: var(--neubas-secondary, #1E5631) !important;
+    background-color: var(--neubas-secondary, #1B2A4A) !important;
   }
   .text-\[\#1E5631\] {
-    color: var(--neubas-secondary, #1E5631) !important;
+    color: var(--neubas-secondary, #1B2A4A) !important;
   }
   .border-\[\#1E5631\] {
-    border-color: var(--neubas-secondary, #1E5631) !important;
+    border-color: var(--neubas-secondary, #1B2A4A) !important;
   }
   .bg-\[\#C89B3C\] {
-    background-color: var(--neubas-accent, #C89B3C) !important;
+    background-color: var(--neubas-accent, #D4AF37) !important;
   }
   .text-\[\#432724\], .text-\[\#3b1f1c\] {
-    color: var(--neubas-ink, #432724);
+    color: var(--neubas-ink, #2B2118);
   }
 
   button, a, [role="button"], [role="tab"] {
@@ -76,7 +79,7 @@
 
   button, a, input, textarea, select {
     &:focus-visible {
-      outline: 2.5px solid #B81D38;
+      outline: 2.5px solid var(--neubas-primary, #8F6514);
       outline-offset: 2px;
     }
   }
@@ -209,11 +212,25 @@
   will-change: transform, opacity;
 }
 
+@keyframes newYearTwinkle {
+  0%, 100% {
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.animate-ny-twinkle {
+  animation: newYearTwinkle 2.8s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .reel-photo-zoom,
   .animate-bag-pop,
   .animate-confetti,
-  .animate-cookie-card {
+  .animate-cookie-card,
+  .animate-ny-twinkle {
     animation: none;
   }
 }

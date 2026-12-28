@@ -147,7 +147,14 @@ export interface HomeShowcaseConfig {
   benefits: HomeBenefitsConfig;
 }
 
-export type ThemePresetId = "natal" | "oficial" | "pascoa" | "personalizada";
+export type ThemePresetId =
+  | "ano_novo"
+  | "natal"
+  | "oficial"
+  | "pascoa"
+  | "personalizada";
+
+export type SeasonalDecorMode = "ano_novo" | "natal" | "nenhum";
 
 export interface ThemePaletteConfig {
   preset: ThemePresetId;
@@ -180,6 +187,7 @@ export interface BrandSettings {
   brandName?: string;
   infinitePayHandle?: string;
   christmasTheme?: boolean;
+  seasonalDecor?: SeasonalDecorMode;
   shippingConfig?: ShippingConfig;
   clubPlans?: ClubPlan[];
   basketTiers?: BasketTier[];

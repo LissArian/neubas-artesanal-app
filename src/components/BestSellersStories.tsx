@@ -32,7 +32,8 @@ interface StoryProductCardProps {
 
 export function pickAutoBestSellers(
   products: Product[],
-  deliveryLocation: DeliveryLocation | null
+  deliveryLocation: DeliveryLocation | null,
+  limit = 16
 ): Product[] {
   const visible = products.filter(
     (p) => p.visible && isProductAvailableForLocation(p, deliveryLocation)
@@ -44,8 +45,8 @@ export function pickAutoBestSellers(
       let s = 0;
       if (p.featuredReel) s += 5;
       if (p.availability !== "encomenda") s += 4;
-      if (p.videoUrl) s += 2;
-      if (p.image) s += 2;
+      if (p.videoUrl) s += 3;
+      if (p.image) s += 3;
       return s;
     };
     return score(b) - score(a);
@@ -55,18 +56,18 @@ export function pickAutoBestSellers(
   const perCategory = new Map<string, number>();
 
   for (const prod of scored) {
-    if (picked.length >= 8) break;
+    if (picked.length >= limit) break;
     const count = perCategory.get(prod.category) ?? 0;
-    if (count < 3) {
+    if (count < 4) {
       picked.push(prod);
       perCategory.set(prod.category, count + 1);
     }
   }
 
-  if (picked.length < 6) {
+  if (picked.length < limit) {
     const ids = new Set(picked.map((p) => p.id));
     for (const prod of scored) {
-      if (picked.length >= 8) break;
+      if (picked.length >= limit) break;
       if (!ids.has(prod.id)) {
         picked.push(prod);
         ids.add(prod.id);
@@ -122,7 +123,7 @@ function StoryProductCard({
   return (
     <article
       ref={cardRef}
-      className="group relative aspect-[9/16] w-full rounded-2xl overflow-hidden border border-[#E7DCD6] bg-[#2D1A18] shadow-neubas-sm hover:shadow-neubas transition-shadow duration-200 flex flex-col justify-end"
+      className="group relative aspect-[9/16] md:aspect-[4/5] w-full rounded-2xl overflow-hidden border border-[#E7DCD6] bg-[#2D1A18] shadow-neubas-sm hover:shadow-neubas transition-shadow duration-200 flex flex-col justify-end"
     >
       {/* Full-Bleed 9:16 Media Layer */}
       <div className="absolute inset-0">
@@ -178,7 +179,7 @@ function StoryProductCard({
       )}
 
       {/* Bottom Product Info & Direct Add-to-Basket Action */}
-      <div className="relative z-10 p-3.5 sm:p-4 space-y-2.5 text-white">
+      <div className="relative z-10 p-3 sm:p-3.5 space-y-2 text-white">
         <div className="space-y-0.5">
           <p className="text-[11px] font-bold tracking-wide text-[#F6DA8B] truncate">
             {product.category}
@@ -186,21 +187,21 @@ function StoryProductCard({
               ? ` · ${product.unitLabel || product.weight}`
               : ""}
           </p>
-          <h3 className="font-display font-extrabold text-base sm:text-[17px] leading-snug text-white line-clamp-2 drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]">
+          <h3 className="font-display font-extrabold text-[15px] lg:text-base leading-snug text-white line-clamp-2 drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]">
             {product.name}
           </h3>
           {customNote && (
-            <p className="text-[11px] sm:text-xs text-white/90 leading-snug line-clamp-2 pt-0.5">
+            <p className="text-[11px] text-white/90 leading-snug line-clamp-2 pt-0.5">
               {customNote}
             </p>
           )}
-          <p className="font-display font-extrabold text-xl text-white tabular-nums pt-0.5">
+          <p className="font-display font-extrabold text-lg lg:text-xl text-white tabular-nums pt-0.5">
             {formatBRL(product.price)}
           </p>
         </div>
 
         {!available ? (
-          <div className="w-full min-h-[42px] px-2.5 py-1.5 rounded-xl bg-white/95 text-[#5A2A45] text-[11px] font-bold flex items-center justify-center gap-1 text-center">
+          <div className="w-full min-h-[40px] px-2.5 py-1.5 rounded-xl bg-white/95 text-[#5A2A45] text-[11px] font-bold flex items-center justify-center gap-1 text-center">
             <MapPin className="w-3.5 h-3.5 shrink-0" />
             <span>Exclusivo Pinheiros / Feiras</span>
           </div>
@@ -208,10 +209,10 @@ function StoryProductCard({
           <button
             type="button"
             onClick={onAdd}
-            className="w-full min-h-[44px] px-3 rounded-xl bg-[#B81D38] hover:bg-[#9E172F] text-white shadow-md active-press font-display font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5"
+            className="w-full min-h-[40px] lg:min-h-[42px] px-2.5 rounded-xl bg-[#B81D38] hover:bg-[#9E172F] text-white shadow-md active-press font-display font-extrabold text-xs lg:text-[13px] inline-flex items-center justify-center gap-1.5"
           >
-            <Plus className="w-4 h-4 stroke-[2.75]" />
-            <span>Colocar na cesta</span>
+            <Plus className="w-4 h-4 stroke-[2.75] shrink-0" />
+            <span className="truncate">Colocar na cesta</span>
           </button>
         ) : (
           <div className="flex items-center gap-1.5 bg-white/95 rounded-xl p-1 text-[#432724]">
@@ -255,13 +256,23 @@ export function BestSellersStories({
   onRemoveFromBasket,
   onOpenFullCatalog,
 }: BestSellersStoriesProps) {
+  const totalVisibleInLocation = useMemo(
+    () =>
+      products.filter(
+        (p) => p.visible && isProductAvailableForLocation(p, deliveryLocation)
+      ).length,
+    [products, deliveryLocation]
+  );
+
   const curated = useMemo(() => {
     if (!config.enabled) return [];
 
     if (config.productIds && config.productIds.length > 0) {
       const map = new Map(products.map((p) => [p.id, p]));
       const manual: Product[] = [];
+      const seen = new Set<string>();
       for (const id of config.productIds) {
+        if (seen.has(id)) continue;
         const prod = map.get(id);
         if (
           prod &&
@@ -269,12 +280,26 @@ export function BestSellersStories({
           isProductAvailableForLocation(prod, deliveryLocation)
         ) {
           manual.push(prod);
+          seen.add(id);
+        }
+      }
+      // Always keep the showcase full on desktop (at least 12 items when catalog allows),
+      // keeping manually pinned favorites first in exact chosen order.
+      const minShowcaseCount = 12;
+      if (manual.length < minShowcaseCount) {
+        const autoFill = pickAutoBestSellers(products, deliveryLocation, 20);
+        for (const prod of autoFill) {
+          if (manual.length >= minShowcaseCount) break;
+          if (!seen.has(prod.id)) {
+            manual.push(prod);
+            seen.add(prod.id);
+          }
         }
       }
       return manual;
     }
 
-    return pickAutoBestSellers(products, deliveryLocation);
+    return pickAutoBestSellers(products, deliveryLocation, 15);
   }, [products, deliveryLocation, config.enabled, config.productIds]);
 
   if (!config.enabled || curated.length === 0) return null;
@@ -359,8 +384,8 @@ export function BestSellersStories({
         </button>
       </div>
 
-      {/* Desktop Website: Structured 3–4 Column Editorial Vertical Grid */}
-      <div className="hidden md:grid md:grid-cols-3 lg:grid-cols-4 gap-4">
+      {/* Desktop Website: Structured 4–5 Column Editorial Grid */}
+      <div className="hidden md:grid md:grid-cols-4 xl:grid-cols-5 gap-3.5 lg:gap-4">
         {curated.map((product) => {
           const qty = basketQuantities[product.id] ?? 0;
           const available = isProductAvailableForLocation(
@@ -380,6 +405,22 @@ export function BestSellersStories({
           );
         })}
       </div>
+
+      {totalVisibleInLocation > curated.length && (
+        <div className="hidden md:flex justify-center pt-1">
+          <button
+            type="button"
+            onClick={onOpenFullCatalog}
+            className="min-h-[46px] px-6 py-2.5 rounded-xl bg-white hover:bg-[#FDFBF8] border-2 border-[#B81D38]/30 hover:border-[#B81D38] text-[#432724] shadow-neubas-sm active-press font-display font-extrabold text-sm inline-flex items-center justify-center gap-2"
+          >
+            <ShoppingBasket className="w-4 h-4 text-[#B81D38] shrink-0" />
+            <span>
+              Ver todos os {totalVisibleInLocation} sabores do cardápio
+            </span>
+            <ArrowRight className="w-4 h-4 text-[#B81D38] shrink-0" />
+          </button>
+        </div>
+      )}
     </section>
   );
 }
