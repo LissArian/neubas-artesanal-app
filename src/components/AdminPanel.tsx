@@ -2941,6 +2941,9 @@ export function AdminPanel({
               onOpenCountChange={setOpenOrdersCount}
               brand={brand}
               onUpdateBrand={onUpdateBrand}
+              onReconnectGoogle={
+                onGoogleSignIn ? () => onGoogleSignIn(false) : undefined
+              }
             />
           ) : (
             <AbandonedCartsPanel onActiveCountChange={setAbandonedCartsCount} />

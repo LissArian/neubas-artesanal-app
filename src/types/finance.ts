@@ -20,6 +20,7 @@ export interface IngredientItem {
   status: IngredientStockStatus;
   supplier?: string;
   notes?: string;
+  imageUrl?: string;
   regularPrice?: number;
   promoValidUntil?: string;
 }

@@ -51,6 +51,8 @@ export interface NeonErrorDiagnosis {
   code:
     | "auth_invalid"
     | "quota_exceeded"
+    | "read_only"
+    | "endpoint_deleted"
     | "suspended"
     | "timeout"
     | "connection_error";
@@ -70,12 +72,38 @@ export function classifyNeonError(err: unknown): NeonErrorDiagnosis {
     pgCode === "28000" ||
     msg.includes("password authentication failed") ||
     msg.includes("authentication failed") ||
-    msg.includes("role ") && msg.includes("does not exist")
+    (msg.includes("role ") && msg.includes("does not exist"))
   ) {
     return {
       code: "auth_invalid",
       title: "Senha ou chave DATABASE_URL recusada pelo Neon",
-      hint: "Se você trocou a senha do banco no Neon, copie a nova Connection String no painel do Neon, atualize DATABASE_URL na Vercel (Settings → Environment Variables) e clique em Redeploy.",
+      hint: "Se você apagou/recriou o banco ou trocou a senha no Neon, copie a nova Connection String em console.neon.tech, atualize DATABASE_URL na Vercel (Settings → Environment Variables) e clique em Redeploy.",
+    };
+  }
+
+  if (
+    pgCode === "3D000" ||
+    msg.includes("enotfound") ||
+    msg.includes("endpoint not found") ||
+    msg.includes("could not find endpoint") ||
+    (msg.includes("database ") && msg.includes("does not exist"))
+  ) {
+    return {
+      code: "endpoint_deleted",
+      title: "Endereço do banco Neon antigo não existe mais",
+      hint: "Quando um projeto/branch do Neon é apagado e recriado, ele ganha um novo endereço. Copie a nova Connection String em console.neon.tech, atualize DATABASE_URL na Vercel e clique em Redeploy.",
+    };
+  }
+
+  if (
+    pgCode === "25006" ||
+    msg.includes("read-only") ||
+    msg.includes("read only")
+  ) {
+    return {
+      code: "read_only",
+      title: "Banco Neon em modo somente leitura (espaço/histórico)",
+      hint: "Mesmo depois de apagar dados, o Neon guarda o histórico por algumas horas. Em console.neon.tech → Settings → Storage, reduza o History Retention ou aguarde a liberação do espaço.",
     };
   }
 
@@ -94,7 +122,7 @@ export function classifyNeonError(err: unknown): NeonErrorDiagnosis {
     return {
       code: "quota_exceeded",
       title: "Limite do plano gratuito do Neon atingido",
-      hint: "Abra o painel do Neon (console.neon.tech) para conferir se o espaço (0,5 GB) ou as horas de uso mensais chegaram ao limite. Vídeos pesados consomem bastante espaço no banco.",
+      hint: "Abra o painel do Neon (console.neon.tech) para conferir o espaço (0,5 GB) e as horas mensais. Se você acabou de apagar dados, reduza o History Retention no Neon para liberar o espaço na hora.",
     };
   }
 
@@ -106,7 +134,7 @@ export function classifyNeonError(err: unknown): NeonErrorDiagnosis {
     return {
       code: "suspended",
       title: "Projeto ou endpoint do Neon está pausado",
-      hint: "Abra console.neon.tech e verifique se o projeto está ativo ou se precisa ser reativado.",
+      hint: "Abra console.neon.tech e verifique se o projeto/branch está ativo ou se precisa ser reativado.",
     };
   }
 
@@ -118,14 +146,14 @@ export function classifyNeonError(err: unknown): NeonErrorDiagnosis {
     return {
       code: "timeout",
       title: "O banco Neon demorou para acordar ou responder",
-      hint: "Clique em 'Verificar saúde do Neon' novamente em alguns segundos. Se continuar falhando, confira o status do projeto em console.neon.tech.",
+      hint: "Clique em 'Tentar reconectar' novamente em alguns segundos. Se continuar falhando, confira o status do projeto em console.neon.tech.",
     };
   }
 
   return {
     code: "connection_error",
     title: "Falha de conexão com o banco Neon",
-    hint: "Confira no painel do Neon (console.neon.tech) se o projeto está ativo e se a variável DATABASE_URL na Vercel está atualizada.",
+    hint: "Confira no painel do Neon (console.neon.tech) se o projeto está ativo e se a variável DATABASE_URL na Vercel está atualizada com a Connection String atual.",
   };
 }
 
@@ -543,6 +571,43 @@ export async function ensureSchema(): Promise<void> {
     });
   }
   await globalThis.__neubasSchemaReady;
+}
+
+/**
+ * Runs a Neon query/operation with automatic 1-shot recovery when the pool
+ * became stale (branch paused/restored/reset) or a table/column was recreated.
+ */
+export async function withNeonPoolRetry<T>(
+  operation: () => Promise<T>
+): Promise<T> {
+  try {
+    await ensureSchema();
+    return await operation();
+  } catch (firstErr) {
+    const pgCode =
+      typeof firstErr === "object" && firstErr !== null && "code" in firstErr
+        ? String((firstErr as { code?: unknown }).code || "")
+        : "";
+    const diag = classifyNeonError(firstErr);
+    const shouldRetry =
+      diag.code === "timeout" ||
+      diag.code === "connection_error" ||
+      pgCode === "42P01" ||
+      pgCode === "42703" ||
+      pgCode === "57P01" ||
+      pgCode === "57P02" ||
+      pgCode === "57P03" ||
+      pgCode === "08003" ||
+      pgCode === "08006";
+
+    if (!shouldRetry) {
+      throw firstErr;
+    }
+
+    resetPool();
+    await ensureSchema();
+    return await operation();
+  }
 }
 
 export interface ProductRow {

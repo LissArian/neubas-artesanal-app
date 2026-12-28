@@ -20,6 +20,7 @@ import {
   mapProductRow,
   type ProductRow,
   resetPool,
+  withNeonPoolRetry,
 } from "./db.ts";
 import {
   ALLOWED_MEDIA_MIMES,
@@ -2596,38 +2597,42 @@ export function createApiRouter(): Router {
     };
 
     try {
-      await ensureSchema();
-      let result;
-      try {
-        result = await runOrdersQuery();
-      } catch (queryErr) {
-        const pgCode =
-          typeof queryErr === "object" && queryErr !== null && "code" in queryErr
-            ? String((queryErr as { code?: unknown }).code || "")
-            : "";
-        if (pgCode === "42703") {
-          const pool = getPool();
-          await pool.query(`
-            ALTER TABLE orders ADD COLUMN IF NOT EXISTS scheduled_date TEXT;
-            ALTER TABLE orders ADD COLUMN IF NOT EXISTS scheduled_window TEXT;
-            ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_status TEXT NOT NULL DEFAULT 'pending';
-            ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_url TEXT;
-            ALTER TABLE orders ADD COLUMN IF NOT EXISTS video_url TEXT;
-            ALTER TABLE orders ADD COLUMN IF NOT EXISTS external_payment_json JSONB;
-            ALTER TABLE orders ADD COLUMN IF NOT EXISTS order_status TEXT NOT NULL DEFAULT 'novo';
-            ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancel_reason TEXT;
-            ALTER TABLE orders ADD COLUMN IF NOT EXISTS status_updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
-          `);
-          result = await runOrdersQuery();
-        } else {
+      const result = await withNeonPoolRetry(async () => {
+        try {
+          return await runOrdersQuery();
+        } catch (queryErr) {
+          const pgCode =
+            typeof queryErr === "object" && queryErr !== null && "code" in queryErr
+              ? String((queryErr as { code?: unknown }).code || "")
+              : "";
+          if (pgCode === "42703") {
+            const pool = getPool();
+            await pool.query(`
+              ALTER TABLE orders ADD COLUMN IF NOT EXISTS scheduled_date TEXT;
+              ALTER TABLE orders ADD COLUMN IF NOT EXISTS scheduled_window TEXT;
+              ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_status TEXT NOT NULL DEFAULT 'pending';
+              ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_url TEXT;
+              ALTER TABLE orders ADD COLUMN IF NOT EXISTS video_url TEXT;
+              ALTER TABLE orders ADD COLUMN IF NOT EXISTS external_payment_json JSONB;
+              ALTER TABLE orders ADD COLUMN IF NOT EXISTS order_status TEXT NOT NULL DEFAULT 'novo';
+              ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancel_reason TEXT;
+              ALTER TABLE orders ADD COLUMN IF NOT EXISTS status_updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+            `);
+            return await runOrdersQuery();
+          }
           throw queryErr;
         }
-      }
+      });
 
       res.json({ orders: result.rows.map(mapOrderDbRow) });
     } catch (err) {
       console.error("GET /api/admin/orders failed:", err);
-      res.status(500).json({ error: "Não foi possível carregar os pedidos do Neon." });
+      const diag = classifyNeonError(err);
+      res.status(500).json({
+        error: diag.title,
+        hint: diag.hint,
+        code: diag.code,
+      });
     }
   });
 
@@ -2785,10 +2790,9 @@ export function createApiRouter(): Router {
 
       params.push(code);
 
-      try {
-        await ensureSchema();
+      const runPatchQuery = () => {
         const pool = getPool();
-        const result = await pool.query<OrderDbRow>(
+        return pool.query<OrderDbRow>(
           `
           UPDATE orders
           SET ${setClauses.join(", ")}
@@ -2803,6 +2807,35 @@ export function createApiRouter(): Router {
           `,
           params
         );
+      };
+
+      try {
+        const result = await withNeonPoolRetry(async () => {
+          try {
+            return await runPatchQuery();
+          } catch (patchErr) {
+            const pgCode =
+              typeof patchErr === "object" && patchErr !== null && "code" in patchErr
+                ? String((patchErr as { code?: unknown }).code || "")
+                : "";
+            if (pgCode === "42703") {
+              const pool = getPool();
+              await pool.query(`
+                ALTER TABLE orders ADD COLUMN IF NOT EXISTS scheduled_date TEXT;
+                ALTER TABLE orders ADD COLUMN IF NOT EXISTS scheduled_window TEXT;
+                ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_status TEXT NOT NULL DEFAULT 'pending';
+                ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_url TEXT;
+                ALTER TABLE orders ADD COLUMN IF NOT EXISTS video_url TEXT;
+                ALTER TABLE orders ADD COLUMN IF NOT EXISTS external_payment_json JSONB;
+                ALTER TABLE orders ADD COLUMN IF NOT EXISTS order_status TEXT NOT NULL DEFAULT 'novo';
+                ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancel_reason TEXT;
+                ALTER TABLE orders ADD COLUMN IF NOT EXISTS status_updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
+              `);
+              return await runPatchQuery();
+            }
+            throw patchErr;
+          }
+        });
 
         if (result.rows.length === 0) {
           res.status(404).json({ error: "Pedido não encontrado." });
@@ -2812,7 +2845,12 @@ export function createApiRouter(): Router {
         res.json({ ok: true, order: mapOrderDbRow(result.rows[0]) });
       } catch (err) {
         console.error("PATCH /api/admin/orders/:code failed:", err);
-        res.status(500).json({ error: "Não foi possível atualizar o pedido no Neon." });
+        const diag = classifyNeonError(err);
+        res.status(500).json({
+          error: diag.title,
+          hint: diag.hint,
+          code: diag.code,
+        });
       }
     }
   );

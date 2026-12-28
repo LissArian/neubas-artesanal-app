@@ -38,21 +38,66 @@ export function clearAdminBearerToken(): void {
   adminBearerToken = null;
 }
 
-async function getFirebaseIdToken(): Promise<string | null> {
+async function getFirebaseIdToken(forceRefresh = false): Promise<string | null> {
   if (!auth.currentUser) {
     await waitForAuthReady();
   }
   if (!auth.currentUser?.emailVerified) return null;
   try {
-    return await auth.currentUser.getIdToken();
+    return await auth.currentUser.getIdToken(forceRefresh);
   } catch {
     return null;
   }
 }
 
-async function resolveAdminBearerToken(): Promise<string | null> {
+async function resolveAdminBearerToken(
+  forceRefresh = false
+): Promise<string | null> {
+  if (forceRefresh) {
+    adminBearerToken = null;
+    return getFirebaseIdToken(true);
+  }
   if (adminBearerToken) return adminBearerToken;
-  return getFirebaseIdToken();
+  return getFirebaseIdToken(false);
+}
+
+/**
+ * Executes an authenticated admin fetch, automatically clearing stale
+ * in-memory staff tokens and force-refreshing the Firebase Google ID token
+ * once whenever the server responds with HTTP 401.
+ */
+async function adminAuthFetch(
+  url: string,
+  init: Omit<RequestInit, "headers"> & { headers?: Record<string, string> }
+): Promise<{ res: Response | null; authExpired?: boolean }> {
+  let token = await resolveAdminBearerToken(false);
+  if (!token) {
+    return { res: null, authExpired: true };
+  }
+
+  let res = await fetch(url, {
+    ...init,
+    headers: {
+      ...(init.headers ?? {}),
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+  if (res.status === 401) {
+    const refreshed = await resolveAdminBearerToken(true);
+    if (refreshed && refreshed !== token) {
+      token = refreshed;
+      res = await fetch(url, {
+        ...init,
+        headers: {
+          ...(init.headers ?? {}),
+          Authorization: `Bearer ${token}`,
+        },
+      });
+    }
+  }
+
+  return { res, authExpired: res.status === 401 };
 }
 
 export async function loginAdminSession(
@@ -531,7 +576,7 @@ export async function uploadMediaAsset(
   const rawMime = uploadBlob.type || inferMediaMimeType(file, kind);
   const mimeType = (rawMime === "image/jpg" ? "image/jpeg" : rawMime).toLowerCase();
 
-  const bearerToken = await resolveAdminBearerToken();
+  let bearerToken = await resolveAdminBearerToken();
   if (!bearerToken) {
     throw new Error(
       "Sessão de administradora não encontrada. Entre com sua conta Google ou código da equipe."
@@ -539,7 +584,14 @@ export async function uploadMediaAsset(
   }
 
   // 1. Prefer Cloudinary direct upload whenever configured (keeps Neon Postgres ultra-light!)
-  const cloudinaryCfg = await fetchCloudinaryUploadConfig(bearerToken);
+  let cloudinaryCfg = await fetchCloudinaryUploadConfig(bearerToken);
+  if (!cloudinaryCfg.configured) {
+    const refreshed = await resolveAdminBearerToken(true);
+    if (refreshed && refreshed !== bearerToken) {
+      bearerToken = refreshed;
+      cloudinaryCfg = await fetchCloudinaryUploadConfig(bearerToken);
+    }
+  }
   if (cloudinaryCfg.configured && cloudinaryCfg.cloudName) {
     return await uploadDirectToCloudinary(
       uploadBlob,
@@ -555,7 +607,7 @@ export async function uploadMediaAsset(
   try {
     if (uploadBlob.size <= SINGLE_SHOT_MAX_BYTES) {
       onProgress?.(25);
-      const res = await fetch("/api/admin/media", {
+      let res = await fetch("/api/admin/media", {
         method: "POST",
         headers: {
           Authorization: `Bearer ${bearerToken}`,
@@ -563,6 +615,21 @@ export async function uploadMediaAsset(
         },
         body: uploadBlob,
       });
+
+      if (res.status === 401) {
+        const refreshed = await resolveAdminBearerToken(true);
+        if (refreshed && refreshed !== bearerToken) {
+          bearerToken = refreshed;
+          res = await fetch("/api/admin/media", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${bearerToken}`,
+              "Content-Type": mimeType,
+            },
+            body: uploadBlob,
+          });
+        }
+      }
 
       if (res.ok) {
         const data = (await res.json()) as { url: string };
@@ -799,25 +866,24 @@ export async function fetchAdminOrders(): Promise<{
   ok: boolean;
   orders: OrderRecord[];
   unconfigured?: boolean;
+  authExpired?: boolean;
   error?: string;
+  hint?: string;
 }> {
-  const bearerToken = await resolveAdminBearerToken();
-  if (!bearerToken) {
-    return {
-      ok: false,
-      orders: [],
-      error: "Sessão da equipe não autenticada.",
-    };
-  }
-
   try {
-    const res = await fetch(`/api/admin/orders?t=${Date.now()}`, {
-      method: "GET",
-      cache: "no-store",
-      headers: {
-        Authorization: `Bearer ${bearerToken}`,
-      },
-    });
+    const { res, authExpired } = await adminAuthFetch(
+      `/api/admin/orders?t=${Date.now()}`,
+      { method: "GET", cache: "no-store" }
+    );
+    if (!res) {
+      return {
+        ok: false,
+        orders: [],
+        authExpired: true,
+        error: "Sua sessão de administradora não está ativa.",
+        hint: "Toque em 'Entrar novamente' para reconectar sua conta Google ou código da equipe.",
+      };
+    }
 
     if (res.status === 503) {
       return { ok: false, orders: [], unconfigured: true };
@@ -826,13 +892,18 @@ export async function fetchAdminOrders(): Promise<{
     const data = (await res.json().catch(() => ({}))) as {
       orders?: OrderRecord[];
       error?: string;
+      hint?: string;
     };
 
     if (!res.ok) {
       return {
         ok: false,
         orders: [],
+        authExpired,
         error: data.error || "Não foi possível carregar os pedidos.",
+        hint: authExpired
+          ? "Toque em 'Entrar novamente' para reconectar sua conta Google ou código da equipe."
+          : data.hint,
       };
     }
 
@@ -845,6 +916,7 @@ export async function fetchAdminOrders(): Promise<{
       ok: false,
       orders: [],
       error: "Sem conexão com o servidor Neon.",
+      hint: "Verifique sua internet e toque em 'Tentar reconectar'.",
     };
   }
 }
@@ -853,43 +925,59 @@ export async function updateAdminOrderStatus(
   code: string,
   orderStatus: OrderStatus,
   cancelReason?: string
-): Promise<{ ok: boolean; order?: OrderRecord; error?: string }> {
-  const bearerToken = await resolveAdminBearerToken();
-  if (!bearerToken) {
-    return { ok: false, error: "Sessão da equipe não autenticada." };
-  }
-
+): Promise<{
+  ok: boolean;
+  order?: OrderRecord;
+  authExpired?: boolean;
+  error?: string;
+  hint?: string;
+}> {
   try {
-    const res = await fetch(`/api/admin/orders/${encodeURIComponent(code)}`, {
-      method: "PATCH",
-      headers: {
-        Authorization: `Bearer ${bearerToken}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        orderStatus,
-        ...(orderStatus === "cancelado" && cancelReason?.trim()
-          ? { cancelReason: cancelReason.trim() }
-          : {}),
-      }),
-    });
+    const { res, authExpired } = await adminAuthFetch(
+      `/api/admin/orders/${encodeURIComponent(code)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          orderStatus,
+          ...(orderStatus === "cancelado" && cancelReason?.trim()
+            ? { cancelReason: cancelReason.trim() }
+            : {}),
+        }),
+      }
+    );
+    if (!res) {
+      return {
+        ok: false,
+        authExpired: true,
+        error: "Sua sessão de administradora não está ativa.",
+        hint: "Entre novamente com Google ou código da equipe para atualizar o pedido.",
+      };
+    }
 
     const data = (await res.json().catch(() => ({}))) as {
       ok?: boolean;
       order?: OrderRecord;
       error?: string;
+      hint?: string;
     };
 
     if (!res.ok || !data.ok) {
       return {
         ok: false,
+        authExpired,
         error: data.error || "Não foi possível atualizar o status do pedido.",
+        hint: data.hint,
       };
     }
 
     return { ok: true, order: data.order };
   } catch {
-    return { ok: false, error: "Sem conexão com o servidor Neon." };
+    return {
+      ok: false,
+      error: "Sem conexão com o servidor Neon.",
+      hint: "Verifique sua internet e tente novamente.",
+    };
   }
 }
 
@@ -897,35 +985,46 @@ export async function updateAdminOrderPaymentStatus(
   code: string,
   paymentStatus: "pending" | "awaiting_payment" | "paid",
   paymentMethod?: string
-): Promise<{ ok: boolean; order?: OrderRecord; error?: string }> {
-  const bearerToken = await resolveAdminBearerToken();
-  if (!bearerToken) {
-    return { ok: false, error: "Sessão da equipe não autenticada." };
-  }
-
+): Promise<{
+  ok: boolean;
+  order?: OrderRecord;
+  authExpired?: boolean;
+  error?: string;
+  hint?: string;
+}> {
   try {
-    const res = await fetch(`/api/admin/orders/${encodeURIComponent(code)}`, {
-      method: "PATCH",
-      headers: {
-        Authorization: `Bearer ${bearerToken}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        paymentStatus,
-        ...(paymentMethod?.trim() ? { payment: paymentMethod.trim() } : {}),
-      }),
-    });
+    const { res, authExpired } = await adminAuthFetch(
+      `/api/admin/orders/${encodeURIComponent(code)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          paymentStatus,
+          ...(paymentMethod?.trim() ? { payment: paymentMethod.trim() } : {}),
+        }),
+      }
+    );
+    if (!res) {
+      return {
+        ok: false,
+        authExpired: true,
+        error: "Sua sessão de administradora não está ativa.",
+      };
+    }
 
     const data = (await res.json().catch(() => ({}))) as {
       ok?: boolean;
       order?: OrderRecord;
       error?: string;
+      hint?: string;
     };
 
     if (!res.ok || !data.ok) {
       return {
         ok: false,
+        authExpired,
         error: data.error || "Não foi possível atualizar o pagamento do pedido.",
+        hint: data.hint,
       };
     }
 
@@ -946,37 +1045,48 @@ export async function attachExternalPaymentToOrder(
     paidAt?: string;
   } | null,
   paymentStatus?: "pending" | "awaiting_payment" | "paid"
-): Promise<{ ok: boolean; order?: OrderRecord; error?: string }> {
-  const bearerToken = await resolveAdminBearerToken();
-  if (!bearerToken) {
-    return { ok: false, error: "Sessão da equipe não autenticada." };
-  }
-
+): Promise<{
+  ok: boolean;
+  order?: OrderRecord;
+  authExpired?: boolean;
+  error?: string;
+  hint?: string;
+}> {
   try {
-    const res = await fetch(`/api/admin/orders/${encodeURIComponent(code)}`, {
-      method: "PATCH",
-      headers: {
-        Authorization: `Bearer ${bearerToken}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        externalPayment,
-        ...(paymentStatus ? { paymentStatus } : {}),
-      }),
-    });
+    const { res, authExpired } = await adminAuthFetch(
+      `/api/admin/orders/${encodeURIComponent(code)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          externalPayment,
+          ...(paymentStatus ? { paymentStatus } : {}),
+        }),
+      }
+    );
+    if (!res) {
+      return {
+        ok: false,
+        authExpired: true,
+        error: "Sua sessão de administradora não está ativa.",
+      };
+    }
 
     const data = (await res.json().catch(() => ({}))) as {
       ok?: boolean;
       order?: OrderRecord;
       error?: string;
+      hint?: string;
     };
 
     if (!res.ok || !data.ok) {
       return {
         ok: false,
+        authExpired,
         error:
           data.error ||
           "Não foi possível anexar o pagamento externo ao pedido.",
+        hint: data.hint,
       };
     }
 
@@ -989,34 +1099,45 @@ export async function attachExternalPaymentToOrder(
 export async function updateAdminOrderVideo(
   code: string,
   videoUrl: string | null
-): Promise<{ ok: boolean; order?: OrderRecord; error?: string }> {
-  const bearerToken = await resolveAdminBearerToken();
-  if (!bearerToken) {
-    return { ok: false, error: "Sessão da equipe não autenticada." };
-  }
-
+): Promise<{
+  ok: boolean;
+  order?: OrderRecord;
+  authExpired?: boolean;
+  error?: string;
+  hint?: string;
+}> {
   try {
-    const res = await fetch(`/api/admin/orders/${encodeURIComponent(code)}`, {
-      method: "PATCH",
-      headers: {
-        Authorization: `Bearer ${bearerToken}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        videoUrl: videoUrl ? videoUrl.trim() : null,
-      }),
-    });
+    const { res, authExpired } = await adminAuthFetch(
+      `/api/admin/orders/${encodeURIComponent(code)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          videoUrl: videoUrl ? videoUrl.trim() : null,
+        }),
+      }
+    );
+    if (!res) {
+      return {
+        ok: false,
+        authExpired: true,
+        error: "Sua sessão de administradora não está ativa.",
+      };
+    }
 
     const data = (await res.json().catch(() => ({}))) as {
       ok?: boolean;
       order?: OrderRecord;
       error?: string;
+      hint?: string;
     };
 
     if (!res.ok || !data.ok) {
       return {
         ok: false,
+        authExpired,
         error: data.error || "Não foi possível vincular o vídeo ao pedido.",
+        hint: data.hint,
       };
     }
 
@@ -1301,20 +1422,18 @@ export interface AdminFinanceLoadResult {
 }
 
 export async function fetchAdminFinance(): Promise<AdminFinanceLoadResult> {
-  const token = await resolveAdminBearerToken();
-  if (!token) {
-    return {
-      ok: false,
-      finance: null,
-      ordersRevenue: { totalOrders: 0, totalRevenue: 0, monthRevenue: 0 },
-      error: "Sessão expirada.",
-    };
-  }
   try {
-    const res = await fetch("/api/admin/finance", {
-      headers: { Authorization: `Bearer ${token}` },
+    const { res, authExpired } = await adminAuthFetch("/api/admin/finance", {
       cache: "no-store",
     });
+    if (!res) {
+      return {
+        ok: false,
+        finance: null,
+        ordersRevenue: { totalOrders: 0, totalRevenue: 0, monthRevenue: 0 },
+        error: "Sessão expirada.",
+      };
+    }
     const data = (await res.json().catch(() => ({}))) as {
       finance?: FinanceState | null;
       ordersRevenue?: {
@@ -1329,7 +1448,9 @@ export async function fetchAdminFinance(): Promise<AdminFinanceLoadResult> {
         ok: false,
         finance: null,
         ordersRevenue: { totalOrders: 0, totalRevenue: 0, monthRevenue: 0 },
-        error: data.error || "Falha ao carregar financeiro.",
+        error: authExpired
+          ? "Sessão expirada."
+          : data.error || "Falha ao carregar financeiro.",
       };
     }
     return {
@@ -1354,19 +1475,20 @@ export async function fetchAdminFinance(): Promise<AdminFinanceLoadResult> {
 export async function saveAdminFinance(
   state: FinanceState
 ): Promise<{ ok: boolean; error?: string }> {
-  const token = await resolveAdminBearerToken();
-  if (!token) return { ok: false, error: "Sessão expirada." };
   try {
-    const res = await fetch("/api/admin/finance", {
+    const { res, authExpired } = await adminAuthFetch("/api/admin/finance", {
       method: "PUT",
       headers: {
-        Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify(state),
     });
+    if (!res) return { ok: false, error: "Sessão expirada." };
     const data = (await res.json().catch(() => ({}))) as { error?: string };
-    return { ok: res.ok, error: data.error };
+    return {
+      ok: res.ok,
+      error: authExpired ? "Sessão expirada." : data.error,
+    };
   } catch {
     return { ok: false, error: "Sem conexão com o servidor." };
   }

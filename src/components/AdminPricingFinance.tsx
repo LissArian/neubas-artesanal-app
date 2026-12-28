@@ -3,11 +3,13 @@ import {
   ArrowRightLeft,
   BarChart3,
   Calculator,
+  Camera,
   Check,
   CheckCircle2,
   ChefHat,
   Eye,
   Link2,
+  Loader2,
   Package,
   Pencil,
   Plus,
@@ -22,10 +24,11 @@ import {
   TrendingDown,
   TrendingUp,
   Truck,
+  Upload,
   Wallet,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatBRL } from "../config/neubasConfig";
 import {
   calculateRecipeMetrics,
@@ -34,9 +37,16 @@ import {
   getIngredientUnitCost,
 } from "../data/neubasPricingData";
 import {
+  isGooglePhotosShareUrl,
+  isStoredMediaUrl,
+  normalizeExternalMediaUrl,
+} from "../services/mediaStore";
+import {
   fetchAdminAnalyticsSummary,
   fetchAdminFinance,
+  resolveExternalMediaLink,
   saveAdminFinance,
+  uploadMediaAsset,
 } from "../services/neonApi";
 import type {
   FinanceState,
@@ -49,6 +59,11 @@ import type {
   RecipeItem,
 } from "../types/finance";
 import type { Product } from "../types/neubas";
+import {
+  IngredientPhotoLightbox,
+  IngredientPhotoThumb,
+  PackagingVisualPicker,
+} from "./PackagingVisualPicker";
 
 const LOCAL_FINANCE_KEY = "neubas_admin_finance_backup_v1";
 const AUTO_SYNC_STORE_KEY = "neubas_pricing_autosync_store_v1";
@@ -266,6 +281,7 @@ interface IngredientDraft {
   status: IngredientStockStatus;
   supplier: string;
   notes: string;
+  imageUrl: string;
 }
 
 interface RecipeDraft {
@@ -346,6 +362,19 @@ export function AdminPricingFinance({
   const [confirmDeleteIngId, setConfirmDeleteIngId] = useState<string | null>(
     null
   );
+  const [uploadingIngPhotoId, setUploadingIngPhotoId] = useState<string | null>(
+    null
+  );
+  const [uploadingDraftPhoto, setUploadingDraftPhoto] = useState(false);
+  const [uploadingNewIngPhoto, setUploadingNewIngPhoto] = useState(false);
+  const [photoUploadProgress, setPhotoUploadProgress] = useState(0);
+  const [zoomIngredient, setZoomIngredient] = useState<IngredientItem | null>(
+    null
+  );
+  const quickPhotoTargetIdRef = useRef<string | null>(null);
+  const quickPhotoInputRef = useRef<HTMLInputElement | null>(null);
+  const draftPhotoInputRef = useRef<HTMLInputElement | null>(null);
+  const newIngPhotoInputRef = useRef<HTMLInputElement | null>(null);
 
   const [showNewIng, setShowNewIng] = useState(false);
   const [newIng, setNewIng] = useState<{
@@ -359,6 +388,7 @@ export function AdminPricingFinance({
     status: IngredientStockStatus;
     supplier: string;
     notes: string;
+    imageUrl: string;
   }>({
     name: "",
     category: "Confeitaria & Atacadão",
@@ -370,6 +400,7 @@ export function AdminPricingFinance({
     status: "comprado",
     supplier: "",
     notes: "",
+    imageUrl: "",
   });
 
   // New recipe form
@@ -792,6 +823,109 @@ export function AdminPricingFinance({
     }));
   };
 
+  const resolveIngredientImageUrlInput = async (
+    raw: string
+  ): Promise<string | undefined> => {
+    const trimmed = raw.trim();
+    if (!trimmed) return undefined;
+    if (isStoredMediaUrl(trimmed)) return trimmed;
+    if (isGooglePhotosShareUrl(trimmed)) {
+      const resolved = await resolveExternalMediaLink(trimmed, "image");
+      if (resolved.ok && resolved.url) return resolved.url;
+      showNotice(
+        resolved.error ||
+          "Não foi possível converter o link do Google Fotos. Envie a foto direto do celular."
+      );
+      return undefined;
+    }
+    const normalized = normalizeExternalMediaUrl(trimmed, "image");
+    if (!normalized) {
+      showNotice("Link de foto inválido. Use um link HTTPS ou envie o arquivo.");
+      return undefined;
+    }
+    return normalized;
+  };
+
+  const handleQuickUploadIngredientPhoto = async (
+    ingredientId: string,
+    file: File
+  ) => {
+    const target = state.ingredients.find((i) => i.id === ingredientId);
+    if (!target) return;
+    setUploadingIngPhotoId(ingredientId);
+    setPhotoUploadProgress(10);
+    try {
+      const uploaded = await uploadMediaAsset(file, "image", (pct) =>
+        setPhotoUploadProgress(pct)
+      );
+      const updatedIngredients = state.ingredients.map((item) =>
+        item.id === ingredientId ? { ...item, imageUrl: uploaded.url } : item
+      );
+      setIngDraft((prev) =>
+        prev && prev.id === ingredientId
+          ? { ...prev, imageUrl: uploaded.url }
+          : prev
+      );
+      await persist(
+        { ...state, ingredients: updatedIngredients },
+        `Foto de "${target.name}" salva!`
+      );
+    } catch (err) {
+      showNotice(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível enviar a foto agora."
+      );
+    } finally {
+      setUploadingIngPhotoId(null);
+      setPhotoUploadProgress(0);
+    }
+  };
+
+  const handleUploadDraftPhoto = async (file: File) => {
+    setUploadingDraftPhoto(true);
+    setPhotoUploadProgress(10);
+    try {
+      const uploaded = await uploadMediaAsset(file, "image", (pct) =>
+        setPhotoUploadProgress(pct)
+      );
+      setIngDraft((prev) =>
+        prev ? { ...prev, imageUrl: uploaded.url } : prev
+      );
+      showNotice("Foto carregada! Clique em Salvar para confirmar.");
+    } catch (err) {
+      showNotice(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível enviar a foto agora."
+      );
+    } finally {
+      setUploadingDraftPhoto(false);
+      setPhotoUploadProgress(0);
+    }
+  };
+
+  const handleUploadNewIngPhoto = async (file: File) => {
+    setUploadingNewIngPhoto(true);
+    setPhotoUploadProgress(10);
+    try {
+      const uploaded = await uploadMediaAsset(file, "image", (pct) =>
+        setPhotoUploadProgress(pct)
+      );
+      setNewIng((prev) => ({ ...prev, imageUrl: uploaded.url }));
+      showNotice("Foto da embalagem anexada! Agora clique em Salvar insumo.");
+    } catch (err) {
+      showNotice(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível enviar a foto agora."
+      );
+    } finally {
+      setUploadingNewIngPhoto(false);
+      setPhotoUploadProgress(0);
+    }
+  };
+
   const startEditIngredient = (ing: IngredientItem) => {
     setEditingIngId(ing.id);
     setConfirmDeleteIngId(null);
@@ -809,6 +943,7 @@ export function AdminPricingFinance({
       status: ing.status,
       supplier: ing.supplier ?? "",
       notes: ing.notes ?? "",
+      imageUrl: ing.imageUrl ?? "",
     });
   };
 
@@ -821,6 +956,9 @@ export function AdminPricingFinance({
     const regPrice = regPriceRaw ? Math.max(0, parseNum(regPriceRaw, 0)) : undefined;
     const stock = Math.max(0, parseNum(ingDraft.stockQty, 0));
     const minStock = Math.max(0, parseNum(ingDraft.minStockQty, 0));
+    const resolvedImageUrl = ingDraft.imageUrl.trim()
+      ? await resolveIngredientImageUrlInput(ingDraft.imageUrl)
+      : undefined;
 
     const updatedIngredients = state.ingredients.map((item) =>
       item.id === ingDraft.id
@@ -838,6 +976,7 @@ export function AdminPricingFinance({
             status: ingDraft.status,
             supplier: ingDraft.supplier.trim() || undefined,
             notes: ingDraft.notes.trim() || undefined,
+            imageUrl: resolvedImageUrl,
           }
         : item
     );
@@ -873,6 +1012,10 @@ export function AdminPricingFinance({
     const minStock = parseNum(newIng.minStockQty, 0);
     if (!newIng.name.trim() || pkgSize <= 0) return;
 
+    const resolvedImageUrl = newIng.imageUrl.trim()
+      ? await resolveIngredientImageUrlInput(newIng.imageUrl)
+      : undefined;
+
     const created: IngredientItem = {
       id: `ing-${Date.now().toString(36)}`,
       name: newIng.name.trim(),
@@ -885,6 +1028,7 @@ export function AdminPricingFinance({
       status: newIng.status,
       supplier: newIng.supplier.trim() || undefined,
       notes: newIng.notes.trim() || undefined,
+      imageUrl: resolvedImageUrl,
     };
 
     const nextTransactions =
@@ -915,6 +1059,7 @@ export function AdminPricingFinance({
       name: "",
       supplier: "",
       notes: "",
+      imageUrl: "",
     });
     setShowNewIng(false);
   };
@@ -1870,32 +2015,22 @@ export function AdminPricingFinance({
                   placeholder="Ex.: pacotinhos c/ 6 unid."
                   className="min-h-[42px] rounded-xl border border-[#D8C9C1] bg-[#FAF7F5] px-3 text-sm"
                 />
-                <select
-                  value={newRec.packagingIngredientId}
-                  onChange={(e) =>
-                    setNewRec({
-                      ...newRec,
-                      packagingIngredientId: e.target.value,
-                    })
-                  }
-                  className="sm:col-span-2 min-h-[42px] rounded-xl border border-[#D8C9C1] bg-white px-3 text-xs font-bold text-[#432724]"
-                >
-                  <option value="">Sem embalagem cadastrada (usar só extra)</option>
-                  <optgroup label="Embalagens já compradas (em estoque)">
-                    {packagingOptions.bought.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} — {formatBRL(getIngredientUnitCost(p))}/unid.
-                      </option>
-                    ))}
-                  </optgroup>
-                  <optgroup label="Possíveis compras (cotação — simular preço)">
-                    {packagingOptions.quotes.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        [Cotação] {p.name} — {formatBRL(getIngredientUnitCost(p))}/unid.
-                      </option>
-                    ))}
-                  </optgroup>
-                </select>
+                <div className="sm:col-span-2">
+                  <PackagingVisualPicker
+                    value={newRec.packagingIngredientId}
+                    bought={packagingOptions.bought}
+                    quotes={packagingOptions.quotes}
+                    emptyLabel="Sem embalagem cadastrada (usar só extra)"
+                    onChange={(nextPkgId) =>
+                      setNewRec({
+                        ...newRec,
+                        packagingIngredientId: nextPkgId,
+                      })
+                    }
+                    onUploadPhoto={handleQuickUploadIngredientPhoto}
+                    uploadingIngredientId={uploadingIngPhotoId}
+                  />
+                </div>
                 <input
                   type="number"
                   step="0.05"
@@ -2577,37 +2712,25 @@ export function AdminPricingFinance({
                             className="w-full min-h-[38px] rounded-lg border border-[#D8C9C1] bg-white px-2.5 text-sm font-extrabold text-[#B81D38] tabular-nums"
                           />
                         </label>
-                        <label className="sm:col-span-2 space-y-1">
-                          <span className="font-bold text-[#432724]">
-                            Embalagem por unidade (compradas &amp; possíveis compras)
+                        <div className="sm:col-span-2 space-y-1">
+                          <span className="font-bold text-[#432724] block">
+                            Embalagem por unidade (escolha pela foto)
                           </span>
-                          <select
+                          <PackagingVisualPicker
                             value={recipeDraft.packagingIngredientId}
-                            onChange={(e) =>
+                            bought={packagingOptions.bought}
+                            quotes={packagingOptions.quotes}
+                            emptyLabel="Sem embalagem cadastrada (só extra)"
+                            onChange={(nextPkgId) =>
                               setRecipeDraft({
                                 ...recipeDraft,
-                                packagingIngredientId: e.target.value,
+                                packagingIngredientId: nextPkgId,
                               })
                             }
-                            className="w-full min-h-[38px] rounded-lg border border-[#D8C9C1] bg-white px-2 text-xs font-bold text-[#432724]"
-                          >
-                            <option value="">Sem embalagem cadastrada (só extra)</option>
-                            <optgroup label="Já compradas (no estoque)">
-                              {packagingOptions.bought.map((p) => (
-                                <option key={p.id} value={p.id}>
-                                  {p.name} — {formatBRL(getIngredientUnitCost(p))}/unid.
-                                </option>
-                              ))}
-                            </optgroup>
-                            <optgroup label="Possíveis compras (cotação)">
-                              {packagingOptions.quotes.map((p) => (
-                                <option key={p.id} value={p.id}>
-                                  [Cotação] {p.name} — {formatBRL(getIngredientUnitCost(p))}/unid.
-                                </option>
-                              ))}
-                            </optgroup>
-                          </select>
-                        </label>
+                            onUploadPhoto={handleQuickUploadIngredientPhoto}
+                            uploadingIngredientId={uploadingIngPhotoId}
+                          />
+                        </div>
                         <label className="space-y-1">
                           <span className="font-bold text-[#432724]">
                             Qtd. embalagem / unid.
@@ -2931,43 +3054,32 @@ export function AdminPricingFinance({
                   {!isEditingThis && (
                     <div className="rounded-xl border border-[#E7DCD6] bg-[#FAF7F5]/90 p-3 space-y-2 text-xs">
                       <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
-                        <label className="sm:col-span-6 space-y-1">
+                        <div className="sm:col-span-6 space-y-1">
                           <span className="text-[11px] font-bold text-[#432724] inline-flex items-center gap-1">
                             <Package className="w-3.5 h-3.5 text-[#1E5631]" />
-                            <span>Embalagem escolhida (simule compradas ou cotações)</span>
+                            <span>Embalagem escolhida (toque para ver fotos)</span>
                           </span>
-                          <select
+                          <PackagingVisualPicker
+                            compact
                             value={recipe.packagingIngredientId ?? ""}
-                            onChange={(e) =>
+                            bought={packagingOptions.bought}
+                            quotes={packagingOptions.quotes}
+                            emptyLabel="Sem embalagem cadastrada"
+                            onChange={(nextPkgId) =>
                               void handleQuickPatchRecipe(
                                 recipe.id,
                                 {
-                                  packagingIngredientId: e.target.value || undefined,
+                                  packagingIngredientId: nextPkgId || undefined,
                                   packagingQtyPerUnit:
                                     recipe.packagingQtyPerUnit ?? 1,
                                 },
                                 "Embalagem da receita atualizada!"
                               )
                             }
-                            className="w-full min-h-[36px] rounded-lg border border-[#D8C9C1] bg-white px-2 text-xs font-bold text-[#432724]"
-                          >
-                            <option value="">Sem embalagem cadastrada</option>
-                            <optgroup label="Já compradas (em estoque)">
-                              {packagingOptions.bought.map((p) => (
-                                <option key={p.id} value={p.id}>
-                                  {p.name} ({formatBRL(getIngredientUnitCost(p))}/un. · est: {p.stockQty})
-                                </option>
-                              ))}
-                            </optgroup>
-                            <optgroup label="Possíveis compras (cotação — simular preço)">
-                              {packagingOptions.quotes.map((p) => (
-                                <option key={p.id} value={p.id}>
-                                  [Cotação] {p.name} ({formatBRL(getIngredientUnitCost(p))}/un.)
-                                </option>
-                              ))}
-                            </optgroup>
-                          </select>
-                        </label>
+                            onUploadPhoto={handleQuickUploadIngredientPhoto}
+                            uploadingIngredientId={uploadingIngPhotoId}
+                          />
+                        </div>
 
                         <label className="sm:col-span-2 space-y-1">
                           <span className="text-[11px] font-bold text-[#432724]">
@@ -3362,9 +3474,11 @@ export function AdminPricingFinance({
                       ? `Possíveis compras (${quoteCount})`
                       : cat === "um_superatacado"
                         ? `Um Superatacado (${umOffersCount} · até 26/12)`
-                        : cat === "baixo"
-                          ? `Baixo / Zerado (${lowStockCount})`
-                          : cat}
+                        : cat === "Embalagens & Festa"
+                          ? `Embalagens & Festa (${packagingOptions.all.length})`
+                          : cat === "baixo"
+                            ? `Baixo / Zerado (${lowStockCount})`
+                            : cat}
               </button>
             ))}
           </div>
@@ -3383,17 +3497,25 @@ export function AdminPricingFinance({
                   required
                   value={newIng.name}
                   onChange={(e) => setNewIng({ ...newIng, name: e.target.value })}
-                  placeholder="Nome do insumo (ex.: Cacau 50%)"
+                  placeholder="Nome do insumo ou embalagem (ex.: Caixa visor 4 doces)"
                   className="sm:col-span-2 min-h-[42px] rounded-xl border border-[#D8C9C1] bg-[#FAF7F5] px-3 text-sm"
                 />
                 <select
                   value={newIng.category}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const nextCat = e.target.value as IngredientCategory;
+                    const shouldSwitchUnit =
+                      nextCat === "Embalagens & Festa" &&
+                      newIng.unit === "g" &&
+                      newIng.packageSize === "1000";
                     setNewIng({
                       ...newIng,
-                      category: e.target.value as IngredientCategory,
-                    })
-                  }
+                      category: nextCat,
+                      ...(shouldSwitchUnit
+                        ? { unit: "unid", packageSize: "50", stockQty: "50", minStockQty: "10" }
+                        : {}),
+                    });
+                  }}
                   className="min-h-[42px] rounded-xl border border-[#D8C9C1] bg-white px-3 text-xs font-bold"
                 >
                   {INGREDIENT_CATEGORIES.map((c) => (
@@ -3479,9 +3601,74 @@ export function AdminPricingFinance({
                   onChange={(e) =>
                     setNewIng({ ...newIng, notes: e.target.value })
                   }
-                  placeholder="Observação (ex.: promoção, evitar, marca)..."
+                  placeholder="Observação (ex.: promoção, medidas, marca)..."
                   className="sm:col-span-3 min-h-[42px] rounded-xl border border-[#D8C9C1] bg-[#FAF7F5] px-3 text-sm"
                 />
+
+                {/* Photo upload for new ingredient / packaging */}
+                <div className="sm:col-span-3 rounded-xl border border-[#E7DCD6] bg-[#FAF7F5] p-3 flex flex-col sm:flex-row sm:items-center gap-3">
+                  <IngredientPhotoThumb
+                    imageUrl={newIng.imageUrl}
+                    alt={newIng.name || "Foto do insumo"}
+                    isPackaging={newIng.category === "Embalagens & Festa"}
+                    className="w-16 h-16 rounded-xl"
+                    iconClassName="w-6 h-6 text-[#432724]/35"
+                  />
+                  <div className="flex-1 min-w-0 space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={uploadingNewIngPhoto}
+                        onClick={() => newIngPhotoInputRef.current?.click()}
+                        className="min-h-[36px] px-3 rounded-lg bg-[#432724] text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-60"
+                      >
+                        {uploadingNewIngPhoto ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Upload className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {uploadingNewIngPhoto
+                            ? `Enviando ${photoUploadProgress}%...`
+                            : newIng.imageUrl
+                              ? "Trocar foto"
+                              : "Enviar foto da embalagem / insumo"}
+                        </span>
+                      </button>
+                      {newIng.imageUrl && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setNewIng((prev) => ({ ...prev, imageUrl: "" }))
+                          }
+                          className="min-h-[36px] px-2.5 rounded-lg border border-[#B81D38]/35 bg-white text-[#B81D38] text-xs font-bold"
+                        >
+                          Remover foto
+                        </button>
+                      )}
+                      <input
+                        ref={newIngPhotoInputRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = "";
+                          if (file) void handleUploadNewIngPhoto(file);
+                        }}
+                      />
+                    </div>
+                    <input
+                      type="url"
+                      value={newIng.imageUrl}
+                      onChange={(e) =>
+                        setNewIng({ ...newIng, imageUrl: e.target.value })
+                      }
+                      placeholder="Ou cole o link da foto (opcional)"
+                      className="w-full min-h-[34px] rounded-lg border border-[#D8C9C1] bg-white px-2.5 text-xs"
+                    />
+                  </div>
+                </div>
               </div>
               <div className="flex justify-end gap-2">
                 <button
@@ -3493,7 +3680,8 @@ export function AdminPricingFinance({
                 </button>
                 <button
                   type="submit"
-                  className="min-h-[40px] px-5 rounded-xl bg-[#1E5631] text-white text-xs font-bold"
+                  disabled={uploadingNewIngPhoto || saving}
+                  className="min-h-[40px] px-5 rounded-xl bg-[#1E5631] text-white text-xs font-bold disabled:opacity-60"
                 >
                   Salvar insumo
                 </button>
@@ -3504,7 +3692,8 @@ export function AdminPricingFinance({
           <p className="text-xs text-[#432724]/70">
             Mostrando <strong>{filteredIngredients.length}</strong> de{" "}
             <strong>{state.ingredients.length}</strong> itens. Toque em{" "}
-            <strong>Editar</strong> para alterar nome, tamanho, unidade, status, loja ou excluir.
+            <strong>+ Foto</strong> no card para adicionar a foto da embalagem em 1 toque, ou em{" "}
+            <strong>Editar</strong> para alterar dados e foto.
           </p>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -3543,6 +3732,76 @@ export function AdminPricingFinance({
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
+                    </div>
+
+                    <div className="rounded-xl border border-[#E7DCD6] bg-white p-2.5 flex items-center gap-3">
+                      <IngredientPhotoThumb
+                        imageUrl={ingDraft.imageUrl}
+                        alt={ingDraft.name || "Foto do insumo"}
+                        isPackaging={ingDraft.category === "Embalagens & Festa"}
+                        className="w-16 h-16 rounded-xl"
+                        iconClassName="w-6 h-6 text-[#432724]/35"
+                      />
+                      <div className="flex-1 min-w-0 space-y-1.5">
+                        <span className="text-[10px] font-bold text-[#432724]/75 block">
+                          Foto da embalagem / insumo (aparece ao escolher na precificação)
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={uploadingDraftPhoto}
+                            onClick={() => draftPhotoInputRef.current?.click()}
+                            className="min-h-[32px] px-2.5 rounded-lg bg-[#432724] text-white text-[11px] font-bold inline-flex items-center gap-1.5 disabled:opacity-60"
+                          >
+                            {uploadingDraftPhoto ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Camera className="w-3.5 h-3.5" />
+                            )}
+                            <span>
+                              {uploadingDraftPhoto
+                                ? `Enviando ${photoUploadProgress}%...`
+                                : ingDraft.imageUrl
+                                  ? "Trocar foto"
+                                  : "Enviar foto"}
+                            </span>
+                          </button>
+                          {ingDraft.imageUrl && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setIngDraft({ ...ingDraft, imageUrl: "" })
+                              }
+                              className="min-h-[32px] px-2.5 rounded-lg border border-[#B81D38]/35 text-[#B81D38] bg-white text-[11px] font-bold"
+                            >
+                              Remover
+                            </button>
+                          )}
+                          <input
+                            ref={draftPhotoInputRef}
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+                            className="hidden"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = "";
+                              if (file) void handleUploadDraftPhoto(file);
+                            }}
+                          />
+                        </div>
+                        <input
+                          type="url"
+                          value={ingDraft.imageUrl}
+                          onChange={(e) =>
+                            setIngDraft({
+                              ...ingDraft,
+                              imageUrl: e.target.value,
+                            })
+                          }
+                          placeholder="Ou cole o link da foto (opcional)"
+                          className="w-full min-h-[30px] rounded-lg border border-[#D8C9C1] bg-[#FAF7F5] px-2 text-[11px]"
+                        />
+                      </div>
                     </div>
 
                     <div className="grid grid-cols-2 gap-2 text-xs">
@@ -3812,8 +4071,74 @@ export function AdminPricingFinance({
                     isAvoid ? "border-[#B81D38]/40" : "border-[#E7DCD6]"
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <div className="relative shrink-0">
+                        {ing.imageUrl ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setZoomIngredient(ing)}
+                              className="block rounded-xl focus:outline-none focus:ring-2 focus:ring-[#1E5631]/40"
+                              title="Ver foto maior"
+                            >
+                              <IngredientPhotoThumb
+                                imageUrl={ing.imageUrl}
+                                alt={ing.name}
+                                isPackaging={
+                                  ing.category === "Embalagens & Festa"
+                                }
+                                className="w-16 h-16 rounded-xl"
+                              />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={uploadingIngPhotoId === ing.id}
+                              onClick={() => {
+                                quickPhotoTargetIdRef.current = ing.id;
+                                quickPhotoInputRef.current?.click();
+                              }}
+                              className="absolute -bottom-1.5 -right-1.5 w-6 h-6 rounded-full bg-white border border-[#D8C9C1] text-[#432724] shadow-sm flex items-center justify-center hover:border-[#432724]"
+                              title="Trocar foto"
+                              aria-label={`Trocar foto de ${ing.name}`}
+                            >
+                              {uploadingIngPhotoId === ing.id ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Camera className="w-3 h-3" />
+                              )}
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={uploadingIngPhotoId === ing.id}
+                            onClick={() => {
+                              quickPhotoTargetIdRef.current = ing.id;
+                              quickPhotoInputRef.current?.click();
+                            }}
+                            className={`w-16 h-16 rounded-xl border border-dashed flex flex-col items-center justify-center gap-1 transition active-press ${
+                              ing.category === "Embalagens & Festa"
+                                ? "border-[#1E5631]/45 bg-[#F2F8F4]/70 text-[#1E5631] hover:border-[#1E5631]"
+                                : "border-[#D8C9C1] bg-[#FAF7F5] text-[#432724]/55 hover:border-[#432724] hover:text-[#432724]"
+                            }`}
+                            title="Adicionar foto"
+                          >
+                            {uploadingIngPhotoId === ing.id ? (
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                            ) : (
+                              <Camera className="w-4 h-4" />
+                            )}
+                            <span className="text-[10px] font-extrabold leading-none">
+                              {uploadingIngPhotoId === ing.id
+                                ? `${photoUploadProgress}%`
+                                : "+ Foto"}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="min-w-0">
                       <p className="text-[11px] font-bold text-[#5A2A45]">
                         {ing.category} ·{" "}
                         <span
@@ -3870,6 +4195,7 @@ export function AdminPricingFinance({
                           {ing.notes}
                         </p>
                       )}
+                    </div>
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
@@ -4298,6 +4624,27 @@ export function AdminPricingFinance({
           </div>
         </div>
       )}
+
+      <input
+        ref={quickPhotoInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif,image/avif"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          const targetId = quickPhotoTargetIdRef.current;
+          e.target.value = "";
+          quickPhotoTargetIdRef.current = null;
+          if (file && targetId) {
+            void handleQuickUploadIngredientPhoto(targetId, file);
+          }
+        }}
+      />
+
+      <IngredientPhotoLightbox
+        item={zoomIngredient}
+        onClose={() => setZoomIngredient(null)}
+      />
     </div>
   );
 }

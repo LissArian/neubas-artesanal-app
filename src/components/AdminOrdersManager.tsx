@@ -185,16 +185,21 @@ interface AdminOrdersManagerProps {
   onOpenCountChange?: (openCount: number) => void;
   brand?: BrandSettings;
   onUpdateBrand?: (next: BrandSettings) => Promise<unknown> | void;
+  onReconnectGoogle?: () => Promise<unknown> | void;
 }
 
 export function AdminOrdersManager({
   onOpenCountChange,
   brand = {},
   onUpdateBrand,
+  onReconnectGoogle,
 }: AdminOrdersManagerProps) {
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [errorHint, setErrorHint] = useState("");
+  const [authExpired, setAuthExpired] = useState(false);
+  const [reconnectingAuth, setReconnectingAuth] = useState(false);
   const [unconfigured, setUnconfigured] = useState(false);
   const [filter, setFilter] = useState<StatusFilter>("todos");
   const [updatingCode, setUpdatingCode] = useState<string | null>(null);
@@ -267,6 +272,8 @@ export function AdminOrdersManager({
   const loadOrders = useCallback(async () => {
     setLoading(true);
     setError("");
+    setErrorHint("");
+    setAuthExpired(false);
     const result = await fetchAdminOrders();
     setLoading(false);
 
@@ -279,6 +286,8 @@ export function AdminOrdersManager({
 
     if (!result.ok) {
       setError(result.error || "Não foi possível carregar os pedidos.");
+      setErrorHint(result.hint || "");
+      setAuthExpired(Boolean(result.authExpired));
       return;
     }
 
@@ -324,6 +333,8 @@ export function AdminOrdersManager({
   ) => {
     setUpdatingCode(order.code);
     setError("");
+    setErrorHint("");
+    setAuthExpired(false);
     setFeedback("");
 
     const result = await updateAdminOrderStatus(order.code, nextStatus, reason);
@@ -331,6 +342,8 @@ export function AdminOrdersManager({
 
     if (!result.ok || !result.order) {
       setError(result.error || "Não foi possível atualizar o pedido.");
+      setErrorHint(result.hint || "");
+      setAuthExpired(Boolean(result.authExpired));
       return;
     }
 
@@ -397,12 +410,16 @@ export function AdminOrdersManager({
   const handleMarkOrderPaid = async (order: OrderRecord) => {
     setUpdatingCode(order.code);
     setError("");
+    setErrorHint("");
+    setAuthExpired(false);
     setFeedback("");
     const res = await updateAdminOrderPaymentStatus(order.code, "paid");
     setUpdatingCode(null);
 
     if (!res.ok || !res.order) {
       setError(res.error || "Não foi possível confirmar o pagamento do pedido.");
+      setErrorHint(res.hint || "");
+      setAuthExpired(Boolean(res.authExpired));
       return;
     }
 
@@ -573,8 +590,44 @@ export function AdminOrdersManager({
       )}
 
       {error && (
-        <div className="rounded-xl border border-[#B81D38]/35 bg-[#FDF2F4] px-3.5 py-2.5 text-xs sm:text-sm font-bold text-[#B81D38]">
-          {error}
+        <div className="rounded-xl border border-[#B81D38]/35 bg-[#FDF2F4] px-3.5 py-3 text-xs sm:text-sm text-[#B81D38] space-y-2">
+          <p className="font-bold">{error}</p>
+          {errorHint && (
+            <p className="text-xs text-[#432724]/85 leading-relaxed font-medium">
+              {errorHint}
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2 pt-0.5">
+            <button
+              type="button"
+              onClick={() => void loadOrders()}
+              disabled={loading}
+              className="min-h-[38px] px-3.5 rounded-lg bg-white border border-[#B81D38]/40 text-[#B81D38] text-xs font-extrabold inline-flex items-center gap-1.5 active-press"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+              <span>{loading ? "Reconectando..." : "Tentar reconectar"}</span>
+            </button>
+            {authExpired && onReconnectGoogle && (
+              <button
+                type="button"
+                disabled={reconnectingAuth}
+                onClick={() => {
+                  setReconnectingAuth(true);
+                  void Promise.resolve(onReconnectGoogle()).finally(() => {
+                    setReconnectingAuth(false);
+                    void loadOrders();
+                  });
+                }}
+                className="min-h-[38px] px-3.5 rounded-lg bg-[#B81D38] text-white text-xs font-extrabold inline-flex items-center gap-1.5 active-press"
+              >
+                <span>
+                  {reconnectingAuth
+                    ? "Reconectando Google..."
+                    : "Entrar novamente com Google"}
+                </span>
+              </button>
+            )}
+          </div>
         </div>
       )}
 
