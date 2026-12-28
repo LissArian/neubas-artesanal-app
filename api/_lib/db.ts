@@ -547,7 +547,7 @@ async function runSchemaAndSeed(): Promise<void> {
       UPDATE brand_settings
       SET store_config_json = COALESCE(store_config_json, '{}'::jsonb) || $1::jsonb,
           updated_at = now()
-      WHERE id = 1
+      WHERE id = 'default'
       `,
       [JSON.stringify(anoNovoPatch)]
     );
