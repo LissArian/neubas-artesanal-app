@@ -59,7 +59,10 @@ import {
   readCookieConsent,
   saveCookieConsent,
 } from "./utils/cookieConsent";
-import { isBeforeChristmasDeadline } from "./utils/deliverySchedule";
+import {
+  getDeliveryScheduleSummaryText,
+  getHomeAnnouncementBanner,
+} from "./utils/deliverySchedule";
 import {
   BASKET_TIERS,
   CLUB_PLANS,
@@ -1691,8 +1694,7 @@ export default function App() {
                 |
               </span>
               <span className="hidden lg:inline text-xs font-medium text-[#432724]/80">
-                Retirada grátis · Entrega R$ 5 (a partir de R$ 50)
-                {isBeforeChristmasDeadline() ? " · Natal até 23/12" : ""}
+                {getHomeAnnouncementBanner().compactText}
               </span>
             </div>
 
@@ -1731,6 +1733,24 @@ export default function App() {
               </button>
             </div>
           </div>
+
+          {/* Home Announcement Banner (auto-switches after 30/12 8h and on 01/01 BRT) */}
+          {(() => {
+            const banner = getHomeAnnouncementBanner();
+            const isReveillon = banner.phase !== "normal";
+            return (
+              <div
+                role="status"
+                className={`w-full border-t px-4 sm:px-6 py-2.5 text-center text-xs sm:text-sm font-bold leading-snug ${
+                  isReveillon
+                    ? "bg-[#1B2A4A] border-[#D4AF37]/60 text-[#FAF8F3]"
+                    : "bg-[#FAF7F5] border-[#E7DCD6] text-[#432724]"
+                }`}
+              >
+                <p className="max-w-5xl mx-auto">{banner.text}</p>
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -2014,7 +2034,7 @@ export default function App() {
                         ? `Você já escolheu ${basketCount} de ${activeTier.capacity} itens na Cesta ${activeTier.name}.`
                         : `Escolha entre ${activeBasketTiers
                             .map((t) => `${t.name} (${t.capacity})`)
-                            .join(", ")} com embalagem presente ou de Natal.`}
+                            .join(", ")} com embalagem presenteável ou festiva.`}
                     </p>
                   </div>
                   <div className="shrink-0 hidden sm:block">
@@ -2095,6 +2115,56 @@ export default function App() {
               </section>
             </div>
 
+            {/* Perguntas Frequentes (FAQ) — Encomendas de Ano Novo, Retirada e Entrega */}
+            <section
+              id="faq"
+              aria-label="Perguntas frequentes"
+              className="rounded-2xl border border-[#E7DCD6] bg-white p-5 sm:p-6 shadow-neubas-sm space-y-4"
+            >
+              <div className="space-y-1">
+                <p className="text-xs font-bold text-[#8F6514]">
+                  Tire suas dúvidas
+                </p>
+                <h2 className="font-display font-extrabold text-xl sm:text-2xl text-[#432724]">
+                  Perguntas frequentes
+                </h2>
+              </div>
+
+              <div className="divide-y divide-[#E7DCD6]">
+                <details open className="py-3 first:pt-0">
+                  <summary className="cursor-pointer list-none font-display font-extrabold text-sm sm:text-base text-[#432724] flex items-center justify-between gap-3">
+                    <span>Como funcionam as encomendas de Ano Novo da Neubas?</span>
+                    <span className="text-[#8F6514] text-lg leading-none shrink-0">+</span>
+                  </summary>
+                  <p className="mt-2 text-xs sm:text-sm text-[#432724]/85 leading-relaxed">
+                    As encomendas de Ano Novo são por agendamento até 30/12, às 8h da manhã, pelo site, direct do Instagram ou WhatsApp. As retiradas acontecem dia 31/12, das 9h às 19h30, em Pinheiros - ES. Torta holandesa, pudim artesanal da roça, bolos retrô, cookies e tortinhas, tudo feito à mão.
+                  </p>
+                </details>
+
+                <details className="py-3">
+                  <summary className="cursor-pointer list-none font-display font-extrabold text-sm sm:text-base text-[#432724] flex items-center justify-between gap-3">
+                    <span>Como funcionam a retirada e a entrega em Pinheiros - ES?</span>
+                    <span className="text-[#8F6514] text-lg leading-none shrink-0">+</span>
+                  </summary>
+                  <p className="mt-2 text-xs sm:text-sm text-[#432724]/85 leading-relaxed">
+                    {getDeliveryScheduleSummaryText(
+                      formatBRL(activeShippingConfig.pinheirosFee)
+                    )}
+                  </p>
+                </details>
+
+                <details className="py-3 last:pb-0">
+                  <summary className="cursor-pointer list-none font-display font-extrabold text-sm sm:text-base text-[#432724] flex items-center justify-between gap-3">
+                    <span>Quais doces artesanais a Neubas prepara sob encomenda?</span>
+                    <span className="text-[#8F6514] text-lg leading-none shrink-0">+</span>
+                  </summary>
+                  <p className="mt-2 text-xs sm:text-sm text-[#432724]/85 leading-relaxed">
+                    Preparamos torta holandesa, pudim artesanal da roça, bolos retrô e caseiros, cookies recheados, tortinhas, brownies, geleias de tacho, Linha Fitness sem açúcar e sem glúten e cestas presenteáveis personalizadas.
+                  </p>
+                </details>
+              </div>
+            </section>
+
             <NewsletterCard onToast={showToast} />
           </div>
         ) : activeTab === "mesa" ? (
@@ -2170,13 +2240,9 @@ export default function App() {
               </p>
               <ul className="space-y-1.5 text-xs text-[#432724]/80 leading-relaxed">
                 <li>
-                  <strong>Retirada na loja (Grátis):</strong> Seg–Sex após 18h, Sábado após 13h30 e Domingo o dia todo (em dezembro, almoço a partir de R$ 50).
-                </li>
-                <li>
-                  <strong>Entrega em Pinheiros ({formatBRL(activeShippingConfig.pinheirosFee)}):</strong> Liberada para pedidos a partir de R$ 50,00 · Prazo de 40 min a 1h nos fins de semana ou à noite.
-                </li>
-                <li>
-                  <strong>Natal:</strong> Encomendas para 24 e 25/12 aceitas até 23/12.
+                  {getDeliveryScheduleSummaryText(
+                    formatBRL(activeShippingConfig.pinheirosFee)
+                  )}
                 </li>
                 <li>
                   <strong>Rastreio no app:</strong> Acompanhe seu pedido (Agendado, Em preparo, Saiu para entrega e Entregue) na aba Conta.

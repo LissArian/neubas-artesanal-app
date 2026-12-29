@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
+import { fileURLToPath } from "url";
 import type { NextFunction, Request, Response } from "express";
 
 const LEGACY_STAFF_CODE_HASHES = [
@@ -199,22 +200,41 @@ let cachedFirebaseApiKey: string | null | undefined;
 
 function getFirebaseWebApiKey(): string | null {
   if (cachedFirebaseApiKey !== undefined) return cachedFirebaseApiKey;
-  const fromEnv = process.env.FIREBASE_WEB_API_KEY?.trim();
+  const fromEnv =
+    process.env.FIREBASE_WEB_API_KEY?.trim() ||
+    process.env.VITE_FIREBASE_API_KEY?.trim();
   if (fromEnv) {
     cachedFirebaseApiKey = fromEnv;
     return cachedFirebaseApiKey;
   }
+
+  const candidatePaths: string[] = [
+    path.resolve(process.cwd(), "firebase-applet-config.json"),
+  ];
   try {
-    const configPath = path.resolve(process.cwd(), "firebase-applet-config.json");
-    const raw = fs.readFileSync(configPath, "utf8");
-    const parsed = JSON.parse(raw) as { apiKey?: string };
-    cachedFirebaseApiKey =
-      typeof parsed.apiKey === "string" && parsed.apiKey.trim()
-        ? parsed.apiKey.trim()
-        : null;
+    const currentDir = path.dirname(fileURLToPath(import.meta.url));
+    candidatePaths.push(
+      path.resolve(currentDir, "../../firebase-applet-config.json")
+    );
   } catch {
-    cachedFirebaseApiKey = null;
+    // ignore URL resolution edge cases
   }
+
+  for (const configPath of candidatePaths) {
+    try {
+      if (!fs.existsSync(configPath)) continue;
+      const raw = fs.readFileSync(configPath, "utf8");
+      const parsed = JSON.parse(raw) as { apiKey?: string };
+      if (typeof parsed.apiKey === "string" && parsed.apiKey.trim()) {
+        cachedFirebaseApiKey = parsed.apiKey.trim();
+        return cachedFirebaseApiKey;
+      }
+    } catch {
+      // try next path
+    }
+  }
+
+  cachedFirebaseApiKey = null;
   return cachedFirebaseApiKey;
 }
 

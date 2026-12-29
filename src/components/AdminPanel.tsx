@@ -1993,6 +1993,11 @@ function BrandIdentityManager({
                   {neonDiag.counts?.customers ?? 0} clientes ·{" "}
                   {neonDiag.counts?.mediaAssets ?? 0} arquivos
                 </p>
+                {neonDiag.host && (
+                  <p className="text-[11px] text-[#3b1f1c]/65 font-mono break-all">
+                    {neonDiag.sourceEnv || "DATABASE_URL"} → {neonDiag.host}
+                  </p>
+                )}
               </>
             ) : (
               <>
@@ -2001,6 +2006,27 @@ function BrandIdentityManager({
                 </p>
                 {neonDiag.hint && (
                   <p className="text-[#3b1f1c]/85 leading-relaxed">{neonDiag.hint}</p>
+                )}
+                {(neonDiag.host || neonDiag.sourceEnv || neonDiag.pgCode) && (
+                  <p className="text-[11px] text-[#3b1f1c]/70 font-mono break-all">
+                    {neonDiag.sourceEnv ? `Variável lida: ${neonDiag.sourceEnv}` : "Nenhuma variável encontrada"}
+                    {neonDiag.host ? ` · Host: ${neonDiag.host}` : ""}
+                    {neonDiag.pgCode ? ` · Código: ${neonDiag.pgCode}` : ""}
+                  </p>
+                )}
+                {neonDiag.authExpired && onGoogleSignIn && (
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await onGoogleSignIn(false);
+                        await handleCheckNeonHealth();
+                      }}
+                      className="min-h-[36px] px-3 rounded-lg bg-[#1E5631] hover:bg-[#174627] text-white font-display font-extrabold text-[11px] active-press"
+                    >
+                      Entrar novamente com Google e testar
+                    </button>
+                  </div>
                 )}
               </>
             )}

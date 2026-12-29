@@ -24,12 +24,171 @@ declare global {
   var __neubasSchemaReady: Promise<void> | undefined;
 }
 
+export interface DatabaseUrlDiagnostics {
+  configured: boolean;
+  sourceEnv: "DATABASE_URL" | "POSTGRES_URL" | "NEON_DATABASE_URL" | null;
+  host: string | null;
+  validFormat: boolean;
+  wasSanitized: boolean;
+}
+
+/**
+ * Cleans common copy-paste wrappers from Neon's dashboard (e.g., `psql '...'`,
+ * `DATABASE_URL="..."`, surrounding quotes, whitespace/newlines) and removes
+ * `channel_binding=require` which breaks SCRAM-SHA-256-PLUS on Node/pg poolers.
+ */
+export function sanitizeDatabaseUrl(raw?: string): {
+  url?: string;
+  host: string | null;
+  validFormat: boolean;
+  wasSanitized: boolean;
+} {
+  if (!raw) {
+    return { url: undefined, host: null, validFormat: false, wasSanitized: false };
+  }
+
+  let cleaned = raw.trim();
+  const original = cleaned;
+
+  // Strip optional leading `export ` or `ENV_NAME=`
+  cleaned = cleaned.replace(/^export\s+/i, "").trim();
+  cleaned = cleaned
+    .replace(/^(?:DATABASE_URL|POSTGRES_URL|NEON_DATABASE_URL)\s*=\s*/i, "")
+    .trim();
+
+  // Strip optional leading `psql ` command wrapper from Neon Connect snippet
+  cleaned = cleaned.replace(/^psql\s+/i, "").trim();
+
+  // Strip matching single/double/backtick quotes
+  if (
+    (cleaned.startsWith("'") && cleaned.endsWith("'")) ||
+    (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+    (cleaned.startsWith("`") && cleaned.endsWith("`"))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+
+  // If still wrapped in extra command text, extract the postgres(ql):// URL
+  if (!/^postgres(?:ql)?:\/\//i.test(cleaned)) {
+    const match = cleaned.match(/postgres(?:ql)?:\/\/[^\s'"`]+/i);
+    if (match?.[0]) {
+      cleaned = match[0].trim();
+    }
+  }
+
+  if (!/^postgres(?:ql)?:\/\//i.test(cleaned)) {
+    return {
+      url: undefined,
+      host: null,
+      validFormat: false,
+      wasSanitized: cleaned !== original,
+    };
+  }
+
+  try {
+    const parsed = new URL(cleaned);
+    let urlChanged = cleaned !== original;
+
+    // Remove channel_binding=require (can fail on Node.js pg + Neon pooler)
+    if (parsed.searchParams.has("channel_binding")) {
+      parsed.searchParams.delete("channel_binding");
+      urlChanged = true;
+    }
+
+    // Ensure SSL is enabled for Neon endpoints
+    if (
+      parsed.hostname.endsWith(".neon.tech") &&
+      !parsed.searchParams.has("sslmode")
+    ) {
+      parsed.searchParams.set("sslmode", "require");
+      urlChanged = true;
+    }
+
+    return {
+      url: parsed.toString(),
+      host: parsed.hostname || null,
+      validFormat: Boolean(parsed.hostname),
+      wasSanitized: urlChanged,
+    };
+  } catch {
+    return {
+      url: undefined,
+      host: null,
+      validFormat: false,
+      wasSanitized: cleaned !== original,
+    };
+  }
+}
+
+function resolveDatabaseEnv(): {
+  url?: string;
+  diagnostics: DatabaseUrlDiagnostics;
+} {
+  const candidates: Array<{
+    name: "DATABASE_URL" | "POSTGRES_URL" | "NEON_DATABASE_URL";
+    raw: string | undefined;
+  }> = [
+    { name: "DATABASE_URL", raw: process.env.DATABASE_URL },
+    { name: "POSTGRES_URL", raw: process.env.POSTGRES_URL },
+    { name: "NEON_DATABASE_URL", raw: process.env.NEON_DATABASE_URL },
+  ];
+
+  let firstPresent: {
+    name: "DATABASE_URL" | "POSTGRES_URL" | "NEON_DATABASE_URL";
+    wasSanitized: boolean;
+  } | null = null;
+
+  for (const c of candidates) {
+    if (!c.raw?.trim()) continue;
+    const parsed = sanitizeDatabaseUrl(c.raw);
+    if (parsed.url && parsed.validFormat) {
+      return {
+        url: parsed.url,
+        diagnostics: {
+          configured: true,
+          sourceEnv: c.name,
+          host: parsed.host,
+          validFormat: true,
+          wasSanitized: parsed.wasSanitized,
+        },
+      };
+    }
+    if (!firstPresent) {
+      firstPresent = { name: c.name, wasSanitized: parsed.wasSanitized };
+    }
+  }
+
+  if (firstPresent) {
+    return {
+      url: undefined,
+      diagnostics: {
+        configured: false,
+        sourceEnv: firstPresent.name,
+        host: null,
+        validFormat: false,
+        wasSanitized: firstPresent.wasSanitized,
+      },
+    };
+  }
+
+  return {
+    url: undefined,
+    diagnostics: {
+      configured: false,
+      sourceEnv: null,
+      host: null,
+      validFormat: false,
+      wasSanitized: false,
+    },
+  };
+}
+
 export function getDatabaseUrl(): string | undefined {
-  const url =
-    process.env.DATABASE_URL?.trim() ||
-    process.env.POSTGRES_URL?.trim() ||
-    process.env.NEON_DATABASE_URL?.trim();
-  return url || undefined;
+  return resolveDatabaseEnv().url;
+}
+
+export function getDatabaseUrlDiagnostics(): DatabaseUrlDiagnostics {
+  return resolveDatabaseEnv().diagnostics;
 }
 
 export function isDatabaseConfigured(): boolean {
@@ -50,6 +209,7 @@ export function resetPool(): void {
 export interface NeonErrorDiagnosis {
   code:
     | "auth_invalid"
+    | "invalid_url"
     | "quota_exceeded"
     | "read_only"
     | "endpoint_deleted"
@@ -58,6 +218,7 @@ export interface NeonErrorDiagnosis {
     | "connection_error";
   title: string;
   hint: string;
+  pgCode?: string;
 }
 
 export function classifyNeonError(err: unknown): NeonErrorDiagnosis {
@@ -66,6 +227,15 @@ export function classifyNeonError(err: unknown): NeonErrorDiagnosis {
       ? String((err as { code?: unknown }).code || "")
       : "";
   const msg = (err instanceof Error ? err.message : String(err || "")).toLowerCase();
+
+  if (msg.includes("database_url is not configured") || msg.includes("invalid url")) {
+    return {
+      code: "invalid_url",
+      title: "Formato da variável DATABASE_URL inválido ou ausente",
+      hint: "Na Vercel (Settings → Environment Variables), confira se DATABASE_URL está marcada para Production e contém o link completo começando com postgresql:// (sem faltar caracteres), depois clique em Redeploy.",
+      pgCode: pgCode || "INVALID_URL",
+    };
+  }
 
   if (
     pgCode === "28P01" ||
@@ -77,12 +247,14 @@ export function classifyNeonError(err: unknown): NeonErrorDiagnosis {
     return {
       code: "auth_invalid",
       title: "Senha ou chave DATABASE_URL recusada pelo Neon",
-      hint: "Se você apagou/recriou o banco ou trocou a senha no Neon, copie a nova Connection String em console.neon.tech, atualize DATABASE_URL na Vercel (Settings → Environment Variables) e clique em Redeploy.",
+      hint: "Se você apagou/recriou o banco ou trocou a senha no Neon, copie a nova Connection String em console.neon.tech, atualize DATABASE_URL na Vercel (Settings → Environment Variables → marque Production) e clique em Redeploy.",
+      pgCode: pgCode || "28P01",
     };
   }
 
   if (
     pgCode === "3D000" ||
+    pgCode === "ENOTFOUND" ||
     msg.includes("enotfound") ||
     msg.includes("endpoint not found") ||
     msg.includes("could not find endpoint") ||
@@ -91,7 +263,8 @@ export function classifyNeonError(err: unknown): NeonErrorDiagnosis {
     return {
       code: "endpoint_deleted",
       title: "Endereço do banco Neon antigo não existe mais",
-      hint: "Quando um projeto/branch do Neon é apagado e recriado, ele ganha um novo endereço. Copie a nova Connection String em console.neon.tech, atualize DATABASE_URL na Vercel e clique em Redeploy.",
+      hint: "Quando um projeto/branch do Neon é apagado e recriado, ele ganha um novo endereço. Copie a nova Connection String em console.neon.tech, atualize DATABASE_URL na Vercel (marque Production) e clique em Redeploy.",
+      pgCode: pgCode || "ENOTFOUND",
     };
   }
 
@@ -104,6 +277,7 @@ export function classifyNeonError(err: unknown): NeonErrorDiagnosis {
       code: "read_only",
       title: "Banco Neon em modo somente leitura (espaço/histórico)",
       hint: "Mesmo depois de apagar dados, o Neon guarda o histórico por algumas horas. Em console.neon.tech → Settings → Storage, reduza o History Retention ou aguarde a liberação do espaço.",
+      pgCode: pgCode || "25006",
     };
   }
 
@@ -123,6 +297,7 @@ export function classifyNeonError(err: unknown): NeonErrorDiagnosis {
       code: "quota_exceeded",
       title: "Limite do plano gratuito do Neon atingido",
       hint: "Abra o painel do Neon (console.neon.tech) para conferir o espaço (0,5 GB) e as horas mensais. Se você acabou de apagar dados, reduza o History Retention no Neon para liberar o espaço na hora.",
+      pgCode: pgCode || "QUOTA",
     };
   }
 
@@ -135,6 +310,7 @@ export function classifyNeonError(err: unknown): NeonErrorDiagnosis {
       code: "suspended",
       title: "Projeto ou endpoint do Neon está pausado",
       hint: "Abra console.neon.tech e verifique se o projeto/branch está ativo ou se precisa ser reativado.",
+      pgCode: pgCode || "SUSPENDED",
     };
   }
 
@@ -147,13 +323,15 @@ export function classifyNeonError(err: unknown): NeonErrorDiagnosis {
       code: "timeout",
       title: "O banco Neon demorou para acordar ou responder",
       hint: "Clique em 'Tentar reconectar' novamente em alguns segundos. Se continuar falhando, confira o status do projeto em console.neon.tech.",
+      pgCode: pgCode || "ETIMEDOUT",
     };
   }
 
   return {
     code: "connection_error",
     title: "Falha de conexão com o banco Neon",
-    hint: "Confira no painel do Neon (console.neon.tech) se o projeto está ativo e se a variável DATABASE_URL na Vercel está atualizada com a Connection String atual.",
+    hint: "Confira no painel do Neon (console.neon.tech) se o projeto está ativo e se a variável DATABASE_URL na Vercel está marcada para Production com a Connection String atual.",
+    pgCode: pgCode || undefined,
   };
 }
 
@@ -164,8 +342,10 @@ export function getPool(): Pool {
   }
 
   if (!globalThis.__neubasPgPool) {
+    const isNeonHost = /\.neon\.tech(?:[:/]|$)/i.test(connectionString);
     const pool = new Pool({
       connectionString,
+      ...(isNeonHost ? { ssl: { rejectUnauthorized: false } } : {}),
       max: 10,
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 12_000,

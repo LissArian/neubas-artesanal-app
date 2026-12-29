@@ -27,15 +27,15 @@ import type {
   ShippingConfig,
 } from "../types/neubas";
 import {
-  DECEMBER_LUNCH_MIN_ORDER,
   DELIVERY_ETA_LABEL,
   formatDateYmdPtBr,
   getAvailableTimeWindows,
+  getDeliveryScheduleSummaryText,
+  getNewYearOrderPhase,
   getQuickScheduleDates,
-  getTodayYmd,
-  isBeforeChristmasDeadline,
-  isChristmasTargetDate,
+  getTomorrowYmd,
   isFutureScheduledDate,
+  isNewYearTargetDate,
 } from "../utils/deliverySchedule";
 import {
   createCajazeirasPresetLocation,
@@ -158,9 +158,10 @@ export function CheckoutModal({
   onClose,
   onOrderCompleted,
 }: CheckoutModalProps) {
-  const minDateYmd = useMemo(() => getTodayYmd(), []);
+  const minDateYmd = useMemo(() => getTomorrowYmd(), []);
   const quickDates = useMemo(() => getQuickScheduleDates(), []);
-  const showChristmasDeadline = useMemo(() => isBeforeChristmasDeadline(), []);
+  const newYearPhase = useMemo(() => getNewYearOrderPhase(), []);
+  const defaultScheduledDate = quickDates[0]?.ymd || minDateYmd;
 
   const [form, setForm] = useState<CheckoutFormData>({
     name: savedCustomer?.name ?? "",
@@ -170,7 +171,7 @@ export function CheckoutModal({
     number: savedCustomer?.number ?? "",
     address: savedCustomer?.address ?? "",
     payment: "InfinitePay (Pix ou Cartão online)",
-    scheduledDate: minDateYmd,
+    scheduledDate: defaultScheduledDate,
     scheduledWindow: "",
   });
   const [eventNote, setEventNote] = useState("");
@@ -906,23 +907,12 @@ export function CheckoutModal({
                 <div className="space-y-3 rounded-2xl border border-[#C89B3C]/45 bg-[#FDFBF8] p-3.5">
                   <div className="space-y-1">
                     <p className="text-sm font-extrabold text-[#432724] inline-flex items-center gap-1.5">
-                      <Calendar className="w-4 h-4 text-[#B81D38] shrink-0" />
-                      <span>Quando você quer receber ou retirar?</span>
+                      <Calendar className="w-4 h-4 text-[#8F6514] shrink-0" />
+                      <span>Para qual data você quer agendar?</span>
                     </p>
-                    <p className="text-xs text-[#432724]/80 leading-relaxed">
-                      <strong>Retirada na loja é grátis</strong> (Seg–Sex à noite após 18h; Sábado após 13h30; Domingo o dia todo).{" "}
-                      <strong>Entrega em Pinheiros: R$ 5</strong> liberada apenas para pedidos a partir de{" "}
-                      <strong>{formatBRL(MIN_ORDER_FOR_DELIVERY)}</strong> (prazo de{" "}
-                      <strong>{DELIVERY_ETA_LABEL}</strong>).{" "}
-                      Especial de dezembro: retirada no almoço também a partir de{" "}
-                      <strong>{formatBRL(DECEMBER_LUNCH_MIN_ORDER)}</strong>.
-                      {showChristmasDeadline && (
-                        <>
-                          {" "}
-                          <strong className="text-[#B81D38]">
-                            Encomendas de Natal (24 e 25/12) aceitas até 23/12.
-                          </strong>
-                        </>
+                    <p className="text-xs text-[#432724]/85 leading-relaxed">
+                      {getDeliveryScheduleSummaryText(
+                        formatBRL(shippingConfig?.pinheirosFee ?? 5)
                       )}
                     </p>
                   </div>
@@ -944,10 +934,12 @@ export function CheckoutModal({
                           aria-pressed={active}
                           className={`min-h-[46px] px-3 py-2 rounded-xl border-2 text-left transition-colors ${
                             active
-                              ? preset.isChristmas
-                                ? "border-[#B81D38] bg-[#B81D38] text-white shadow-neubas-sm"
-                                : "border-[#1E5631] bg-[#1E5631] text-white shadow-neubas-sm"
-                              : "border-[#E7DCD6] bg-white text-[#432724] hover:border-[#B81D38]/50"
+                              ? preset.isNewYear
+                                ? "border-[#1B2A4A] bg-[#1B2A4A] text-white shadow-neubas-sm"
+                                : "border-[#8F6514] bg-[#8F6514] text-white shadow-neubas-sm"
+                              : preset.isNewYear
+                                ? "border-[#C89B3C]/70 bg-[#FFFDF7] text-[#1B2A4A] hover:border-[#1B2A4A]"
+                                : "border-[#E7DCD6] bg-white text-[#432724] hover:border-[#C89B3C]"
                           }`}
                         >
                           <div className="text-xs font-extrabold leading-tight">
@@ -965,7 +957,7 @@ export function CheckoutModal({
                     })}
                   </div>
 
-                  {/* Custom Date Picker (supports future scheduled dates like Feb 25) */}
+                  {/* Custom Date Picker (supports future scheduled dates) */}
                   <div>
                     <label
                       htmlFor="neubas-scheduled-date"
@@ -978,7 +970,7 @@ export function CheckoutModal({
                       type="date"
                       required
                       min={minDateYmd}
-                      value={form.scheduledDate || minDateYmd}
+                      value={form.scheduledDate || defaultScheduledDate}
                       onChange={(e) =>
                         setForm((prev) => ({
                           ...prev,
@@ -987,21 +979,23 @@ export function CheckoutModal({
                       }
                       className="w-full min-h-[46px] rounded-xl border border-[#D8C9C1] bg-white px-3.5 text-sm font-bold text-[#432724] tabular-nums"
                     />
-                    {isChristmasTargetDate(form.scheduledDate) ? (
-                      <p className="text-[11px] font-bold text-[#B81D38] mt-1">
-                        Data especial de Natal — garanta seu pedido com pagamento antecipado até 23/12.
+                    {isNewYearTargetDate(form.scheduledDate) ? (
+                      <p className="text-[11px] font-bold text-[#1B2A4A] mt-1">
+                        {newYearPhase === "open"
+                          ? "✨ Encomenda de Ano Novo — agendamento até 30/12 às 8h da manhã, com retirada dia 31/12 das 9h às 19h30 em Pinheiros - ES."
+                          : "Encomendas de Ano Novo encerradas. Retiradas já agendadas acontecem dia 31/12, das 9h às 19h30."}
                       </p>
                     ) : isFutureScheduledDate(form.scheduledDate) ? (
-                      <p className="text-[11px] font-bold text-[#1E5631] mt-1">
+                      <p className="text-[11px] font-bold text-[#1B2A4A] mt-1">
                         Pedido agendado para {formatDateYmdPtBr(form.scheduledDate)} — o pagamento antecipado reserva sua data.
                       </p>
                     ) : null}
                   </div>
 
-                  {/* Dynamic Time Windows matching Day of Week + December R$50 rule */}
+                  {/* Dynamic Time Windows matching Day of Week + Ano Novo 31/12 pickup */}
                   <div className="space-y-1.5">
                     <span className="block text-xs font-bold text-[#432724] inline-flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5 text-[#1E5631]" />
+                      <Clock className="w-3.5 h-3.5 text-[#8F6514]" />
                       <span>Horário disponível para o dia escolhido</span>
                     </span>
                     <div className="grid grid-cols-1 gap-1.5">

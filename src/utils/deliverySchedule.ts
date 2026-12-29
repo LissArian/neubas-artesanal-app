@@ -10,10 +10,111 @@ export interface DeliveryWindowOption {
 }
 
 export const DECEMBER_LUNCH_MIN_ORDER = 50;
-export const DELIVERY_ETA_LABEL = "40 min a 1 hora";
+export const DELIVERY_ETA_LABEL = "40 min a 1h";
+
+export type NewYearOrderPhase = "open" | "closed_pickup" | "normal";
 
 function pad2(n: number): string {
   return String(n).padStart(2, "0");
+}
+
+function getBrasiliaDateParts(now = new Date()): {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+} {
+  try {
+    const formatter = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Sao_Paulo",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+    const parts = formatter.formatToParts(now);
+    const get = (type: string) =>
+      Number(parts.find((p) => p.type === type)?.value || 0);
+    const hour = get("hour");
+    return {
+      year: get("year"),
+      month: get("month"),
+      day: get("day"),
+      hour: hour === 24 ? 0 : hour,
+      minute: get("minute"),
+    };
+  } catch {
+    return {
+      year: now.getFullYear(),
+      month: now.getMonth() + 1,
+      day: now.getDate(),
+      hour: now.getHours(),
+      minute: now.getMinutes(),
+    };
+  }
+}
+
+/**
+ * Automatic Brasília-time (America/Sao_Paulo) Ano Novo schedule phases:
+ * - "open": until 30/12/2026 at 08:00 BRT
+ * - "closed_pickup": from 30/12/2026 08:00 BRT through 31/12/2026 23:59 BRT
+ * - "normal": starting 01/01/2027 00:00 BRT (and any other non-Reveillon date)
+ */
+export function getNewYearOrderPhase(now = new Date()): NewYearOrderPhase {
+  const { year, month, day, hour } = getBrasiliaDateParts(now);
+  if (year === 2026 && month === 12) {
+    if (day < 30 || (day === 30 && hour < 8)) {
+      return "open";
+    }
+    if ((day === 30 && hour >= 8) || day === 31) {
+      return "closed_pickup";
+    }
+  }
+  return "normal";
+}
+
+export function getHomeAnnouncementBanner(now = new Date()): {
+  phase: NewYearOrderPhase;
+  text: string;
+  compactText: string;
+} {
+  const phase = getNewYearOrderPhase(now);
+  if (phase === "open") {
+    return {
+      phase,
+      text: "✨ Encomendas de Ano Novo por agendamento até 30/12, às 8h da manhã. Retiradas dia 31/12, das 9h às 19h30, em Pinheiros - ES.",
+      compactText: "Ano Novo por agendamento até 30/12 (8h) · Retiradas 31/12 (9h–19h30)",
+    };
+  }
+  if (phase === "closed_pickup") {
+    return {
+      phase,
+      text: "Encomendas de Ano Novo encerradas. Retiradas dia 31/12, das 9h às 19h30. Obrigada, Pinheiros! 💛",
+      compactText: "Encomendas de Ano Novo encerradas · Retiradas 31/12 (9h–19h30)",
+    };
+  }
+  return {
+    phase,
+    text: "Encomendas artesanais por agendamento pelo link em Pinheiros - ES · Retirada grátis na loja ou entrega por R$ 5,00 (pedidos a partir de R$ 50,00).",
+    compactText: "Encomendas por agendamento · Retirada grátis · Entrega R$ 5 (a partir de R$ 50)",
+  };
+}
+
+export function getDeliveryScheduleSummaryText(
+  pinheirosFeeLabel = "R$ 5,00",
+  now = new Date()
+): string {
+  const phase = getNewYearOrderPhase(now);
+  if (phase === "open") {
+    return `Encomendas de Ano Novo por agendamento até 30/12, às 8h da manhã. Retiradas dia 31/12, das 9h às 19h30. Entrega em Pinheiros por ${pinheirosFeeLabel}, para pedidos a partir de R$ 50,00, à noite ou no fim de semana (40 min a 1h).`;
+  }
+  if (phase === "closed_pickup") {
+    return `Encomendas de Ano Novo encerradas. Retiradas dia 31/12, das 9h às 19h30. Entrega em Pinheiros por ${pinheirosFeeLabel}, para pedidos a partir de R$ 50,00, à noite ou no fim de semana (40 min a 1h).`;
+  }
+  return `Encomendas por agendamento pelo site ou WhatsApp em Pinheiros - ES. Retirada grátis na loja (Seg–Sex após 18h, Sábado após 13h30 e Domingo o dia todo). Entrega em Pinheiros por ${pinheirosFeeLabel}, para pedidos a partir de R$ 50,00, à noite ou no fim de semana (40 min a 1h).`;
 }
 
 export function toLocalDateYmd(date: Date): string {
@@ -94,10 +195,15 @@ export function isChristmasTargetDate(ymd?: string): boolean {
   return ymd.endsWith("-12-24") || ymd.endsWith("-12-25");
 }
 
+export function isNewYearTargetDate(ymd?: string): boolean {
+  if (!ymd) return false;
+  return ymd.endsWith("-12-31");
+}
+
 /**
- * Real-world Neubas delivery & pickup time windows:
- * - Weekdays (Mon–Fri): Night only (after 18h).
- *   Special December exception: Lunch pickup (11h30–12h45) ONLY for store pickup & orders >= R$ 50.
+ * Real-world Neubas appointment-only delivery & pickup time windows:
+ * - New Year's Eve (31/12): Special pickup from 9h to 19h30 in Pinheiros - ES.
+ * - Weekdays (Mon–Fri): Night only (after 18h). No lunch or same-day delivery advertised.
  * - Saturday: After 13h30 (pickup or delivery, 40 min to 1h ETA).
  * - Sunday: All day (pickup or delivery, 40 min to 1h ETA).
  */
@@ -106,9 +212,45 @@ export function getAvailableTimeWindows(params: {
   isPickup: boolean;
   subtotal: number;
 }): DeliveryWindowOption[] {
-  const { dateYmd, isPickup, subtotal } = params;
+  const { dateYmd, isPickup } = params;
+
+  if (isNewYearTargetDate(dateYmd)) {
+    const nyOptions: DeliveryWindowOption[] = [
+      {
+        id: "retirada_ano_novo",
+        label: "Retirada de Ano Novo · Dia 31/12, das 9h às 19h30",
+        shortLabel: "31/12 (9h às 19h30)",
+        startHour: 9,
+        startMinute: 0,
+        durationMinutes: 60,
+        helper: isPickup
+          ? "Retirada grátis em Pinheiros - ES · Encomendas por agendamento"
+          : `Retirada dia 31/12 (9h às 19h30) ou entrega agendada à noite (${DELIVERY_ETA_LABEL})`,
+      },
+    ];
+    if (!isPickup) {
+      nyOptions.push({
+        id: "noite_semana",
+        label: "À noite (após as 18h) · Entrega em Pinheiros (R$ 5,00)",
+        shortLabel: "À noite (após 18h)",
+        startHour: 18,
+        startMinute: 15,
+        durationMinutes: 60,
+        helper: `Entrega agendada para pedidos a partir de R$ 50,00 · prazo de ${DELIVERY_ETA_LABEL}`,
+      });
+    }
+    nyOptions.push({
+      id: "combinar",
+      label: "Combinar melhor horário no WhatsApp",
+      shortLabel: "Combinar no WhatsApp",
+      startHour: 10,
+      startMinute: 0,
+      durationMinutes: 60,
+    });
+    return nyOptions;
+  }
+
   const dow = getDayOfWeekFromYmd(dateYmd); // 0 = Sun, 6 = Sat
-  const inDecember = isDecemberDate(dateYmd);
 
   if (dow === 6) {
     return [
@@ -121,7 +263,7 @@ export function getAvailableTimeWindows(params: {
         durationMinutes: 60,
         helper: isPickup
           ? "Retirada grátis agendada no sábado à tarde/noite"
-          : `Entrega em Pinheiros · prazo estimado de ${DELIVERY_ETA_LABEL}`,
+          : `Entrega agendada em Pinheiros · prazo estimado de ${DELIVERY_ETA_LABEL}`,
       },
       {
         id: "combinar",
@@ -144,8 +286,8 @@ export function getAvailableTimeWindows(params: {
         startMinute: 0,
         durationMinutes: 60,
         helper: isPickup
-          ? "Retirada grátis disponível o dia inteiro no domingo"
-          : `Entrega em Pinheiros o dia inteiro · prazo de ${DELIVERY_ETA_LABEL}`,
+          ? "Retirada grátis agendada no domingo"
+          : `Entrega agendada em Pinheiros no fim de semana · prazo de ${DELIVERY_ETA_LABEL}`,
       },
       {
         id: "domingo_noite",
@@ -166,50 +308,30 @@ export function getAvailableTimeWindows(params: {
     ];
   }
 
-  // Weekdays (Mon–Fri)
-  const options: DeliveryWindowOption[] = [
+  // Weekdays (Mon–Fri): Night only (appointment-based, no lunch slot)
+  return [
     {
       id: "noite_semana",
       label: isPickup
         ? "À noite (após as 18h) · Retirada na loja"
-        : "À noite (após as 18h) · Entrega (taxa R$ 5)",
+        : "À noite (após as 18h) · Entrega (taxa R$ 5,00)",
       shortLabel: "À noite (após 18h)",
       startHour: 18,
       startMinute: 15,
       durationMinutes: 60,
       helper: isPickup
-        ? "Retirada grátis na loja durante a semana"
-        : `Entregas durante a semana somente à noite · prazo de ${DELIVERY_ETA_LABEL}`,
+        ? "Retirada grátis agendada na loja durante a semana"
+        : `Entrega agendada à noite (pedidos a partir de R$ 50,00) · prazo de ${DELIVERY_ETA_LABEL}`,
+    },
+    {
+      id: "combinar",
+      label: "Combinar melhor horário no WhatsApp",
+      shortLabel: "Combinar no WhatsApp",
+      startHour: 18,
+      startMinute: 30,
+      durationMinutes: 60,
     },
   ];
-
-  // Special December lunch pickup rule: ONLY for pickup AND orders >= R$ 50
-  if (inDecember && isPickup) {
-    const eligible = subtotal >= DECEMBER_LUNCH_MIN_ORDER;
-    options.push({
-      id: "almoco_dezembro",
-      label: "Almoço (11h30 às 12h45) · Especial Dezembro",
-      shortLabel: "Almoço Dez (11h30–12h45)",
-      startHour: 11,
-      startMinute: 30,
-      durationMinutes: 75,
-      disabled: !eligible,
-      helper: eligible
-        ? "Retirada grátis liberada para pedidos a partir de R$ 50 em dezembro"
-        : "Disponível apenas para retirada em dezembro em compras a partir de R$ 50,00",
-    });
-  }
-
-  options.push({
-    id: "combinar",
-    label: "Combinar melhor horário no WhatsApp",
-    shortLabel: "Combinar no WhatsApp",
-    startHour: 18,
-    startMinute: 30,
-    durationMinutes: 60,
-  });
-
-  return options;
 }
 
 export const DELIVERY_TIME_WINDOWS: DeliveryWindowOption[] = [
@@ -238,12 +360,12 @@ export const DELIVERY_TIME_WINDOWS: DeliveryWindowOption[] = [
     durationMinutes: 60,
   },
   {
-    id: "almoco_dezembro",
-    label: "Almoço (11h30 às 12h45) · Especial Dezembro",
-    shortLabel: "Almoço Dez (11h30–12h45)",
-    startHour: 11,
-    startMinute: 30,
-    durationMinutes: 75,
+    id: "retirada_ano_novo",
+    label: "Retirada de Ano Novo · Dia 31/12, das 9h às 19h30",
+    shortLabel: "31/12 (9h às 19h30)",
+    startHour: 9,
+    startMinute: 0,
+    durationMinutes: 60,
   },
   {
     id: "combinar",
@@ -260,11 +382,12 @@ export interface QuickDatePreset {
   label: string;
   sublabel: string;
   isChristmas?: boolean;
+  isNewYear?: boolean;
 }
 
 function getNextWeekendDateYmd(baseDate: Date, targetDow: 0 | 6): string {
   const diff = (targetDow - baseDate.getDay() + 7) % 7;
-  return addDaysYmd(baseDate, diff === 0 ? 0 : diff);
+  return addDaysYmd(baseDate, diff === 0 ? 7 : diff);
 }
 
 export function getQuickScheduleDates(now = new Date()): QuickDatePreset[] {
@@ -276,55 +399,50 @@ export function getQuickScheduleDates(now = new Date()): QuickDatePreset[] {
     presets.push(item);
   };
 
-  const today = getTodayYmd(now);
+  const nyPhase = getNewYearOrderPhase(now);
+  if (nyPhase === "open") {
+    pushUnique({
+      ymd: "2026-12-31",
+      label: "Ano Novo (31/12)",
+      sublabel: "Retirada 9h às 19h30",
+      isNewYear: true,
+    });
+  }
+
   const tomorrow = getTomorrowYmd(now);
+  const inTwoDays = addDaysYmd(now, 2);
   const nextSat = getNextWeekendDateYmd(now, 6);
   const nextSun = getNextWeekendDateYmd(now, 0);
 
-  pushUnique({
-    ymd: today,
-    label: "Hoje",
-    sublabel: formatDateYmdPtBr(today).split(", ")[1]?.slice(0, 5) || "",
-  });
-
+  // Appointment-only scheduling: start quick presets from tomorrow / scheduled future dates (never advertise same-day)
   pushUnique({
     ymd: tomorrow,
     label: "Amanhã",
     sublabel: formatDateYmdPtBr(tomorrow).split(", ")[1]?.slice(0, 5) || "",
   });
 
-  if (nextSat !== today && nextSat !== tomorrow) {
+  if (nextSat !== tomorrow) {
     pushUnique({
       ymd: nextSat,
-      label: "Sábado",
+      label: "Próximo Sábado",
       sublabel: `${formatDateYmdPtBr(nextSat).split(", ")[1]?.slice(0, 5) || ""} · após 13h30`,
     });
-  } else if (nextSun !== today && nextSun !== tomorrow) {
+  }
+
+  if (nextSun !== tomorrow) {
     pushUnique({
       ymd: nextSun,
-      label: "Domingo",
+      label: "Próximo Domingo",
       sublabel: `${formatDateYmdPtBr(nextSun).split(", ")[1]?.slice(0, 5) || ""} · dia todo`,
     });
   }
 
-  if (isBeforeChristmasDeadline(now)) {
-    const year = now.getFullYear();
-    const dec24 = `${year}-12-24`;
-    const dec25 = `${year}-12-25`;
+  if (presets.length < 4) {
     pushUnique({
-      ymd: dec24,
-      label: "Véspera de Natal",
-      sublabel: "24/12",
-      isChristmas: true,
+      ymd: inTwoDays,
+      label: formatDateYmdPtBr(inTwoDays).split(", ")[0] || "Em 2 dias",
+      sublabel: formatDateYmdPtBr(inTwoDays).split(", ")[1]?.slice(0, 5) || "",
     });
-    if (presets.length < 4) {
-      pushUnique({
-        ymd: dec25,
-        label: "Natal",
-        sublabel: "25/12",
-        isChristmas: true,
-      });
-    }
   }
 
   return presets.slice(0, 4);
@@ -333,7 +451,7 @@ export function getQuickScheduleDates(now = new Date()): QuickDatePreset[] {
 export function getWindowMeta(windowLabel?: string): DeliveryWindowOption {
   if (!windowLabel) return DELIVERY_TIME_WINDOWS[0];
   const lower = windowLabel.toLowerCase();
-  if (lower.includes("almoço") || lower.includes("11h30")) {
+  if (lower.includes("31/12") || lower.includes("ano novo") || lower.includes("9h")) {
     return DELIVERY_TIME_WINDOWS[3];
   }
   if (lower.includes("13h30") || lower.includes("sábado")) {

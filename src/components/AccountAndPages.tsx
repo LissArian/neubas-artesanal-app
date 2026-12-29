@@ -46,9 +46,10 @@ import type {
   ShippingConfig,
 } from "../types/neubas";
 import {
-  DECEMBER_LUNCH_MIN_ORDER,
   DELIVERY_ETA_LABEL,
   formatDateYmdPtBr,
+  getDeliveryScheduleSummaryText,
+  getNewYearOrderPhase,
 } from "../utils/deliverySchedule";
 import {
   MIN_ORDER_FOR_DELIVERY,
@@ -379,24 +380,34 @@ export function AccountAndPages({
             <h3 className="font-display font-extrabold text-base text-[#432724]">
               Retirada grátis &amp; Entregas em Pinheiros - ES
             </h3>
-            <p className="leading-relaxed">
-              Na semana (segunda a sexta), atendemos com <strong>retirada grátis à noite (após 18h)</strong>. As entregas acontecem nos <strong>fins de semana</strong> (sábado após 13h30 e domingo o dia inteiro) ou à noite durante a semana por <strong>{formatBRL(resolvedShipping.pinheirosFee)}</strong>, <strong>liberadas apenas para pedidos a partir de {formatBRL(MIN_ORDER_FOR_DELIVERY)}</strong>, com prazo estimado de <strong>{DELIVERY_ETA_LABEL}</strong>.
+            <p className="leading-relaxed font-semibold text-[#1B2A4A]">
+              {getDeliveryScheduleSummaryText(
+                formatBRL(resolvedShipping.pinheirosFee)
+              )}
             </p>
-            <p className="leading-relaxed font-bold text-[#B81D38]">
-              Horário especial de dezembro: retirada no almoço (11h30 às 12h45) disponível apenas para compras a partir de {formatBRL(DECEMBER_LUNCH_MIN_ORDER)}. Encomendas de Natal (24 e 25/12) aceitas até 23/12.
+            <p className="leading-relaxed">
+              Todas as encomendas são feitas <strong>por agendamento</strong>. Na semana (segunda a sexta), a retirada grátis acontece à noite (após 18h); nos fins de semana, sábado após 13h30 e domingo o dia inteiro.
             </p>
           </section>
 
-          <section className="rounded-2xl border border-[#1E5631]/25 bg-[#F2F8F4] p-4 shadow-neubas-sm space-y-2.5">
-            <h3 className="font-display font-extrabold text-base text-[#1E5631]">
+          <section className="rounded-2xl border border-[#C89B3C]/40 bg-[#FBF9F4] p-4 shadow-neubas-sm space-y-2.5">
+            <h3 className="font-display font-extrabold text-base text-[#1B2A4A]">
               Resumo dos horários e taxas
             </h3>
             <ul className="space-y-2 text-sm text-[#432724]/90">
+              {getNewYearOrderPhase() !== "normal" && (
+                <li>
+                  <strong>Retirada especial de Ano Novo (Grátis):</strong> Dia <strong>31/12, das 9h às 19h30</strong>, em Pinheiros - ES{" "}
+                  {getNewYearOrderPhase() === "open"
+                    ? "(encomendas por agendamento até 30/12, às 8h da manhã)."
+                    : "(encomendas de Ano Novo encerradas)."}
+                </li>
+              )}
               <li>
-                <strong>Retirada na loja (Grátis):</strong> Seg–Sex após as 18h (em dezembro, também no almoço para pedidos acima de {formatBRL(DECEMBER_LUNCH_MIN_ORDER)}), Sábado após as 13h30 e Domingo o dia todo.
+                <strong>Retirada na loja (Grátis):</strong> Seg–Sex após as 18h, Sábado após as 13h30 e Domingo o dia todo (sempre por agendamento).
               </li>
               <li>
-                <strong>Entrega em Pinheiros ({formatBRL(resolvedShipping.pinheirosFee)}):</strong> Liberada apenas para pedidos a partir de <strong>{formatBRL(MIN_ORDER_FOR_DELIVERY)}</strong> · Prazo de <strong>{DELIVERY_ETA_LABEL}</strong> (Sábado após 13h30, Domingo o dia inteiro, ou à noite na semana).
+                <strong>Entrega em Pinheiros ({formatBRL(resolvedShipping.pinheirosFee)}):</strong> Liberada apenas para pedidos a partir de <strong>{formatBRL(MIN_ORDER_FOR_DELIVERY)}</strong>, à noite ou no fim de semana · Prazo de <strong>{DELIVERY_ETA_LABEL}</strong>.
               </li>
               <li>
                 <strong>Compra presencial (Grátis):</strong> Na semana geralmente à noite e no fim de semana o dia todo — confira o mapa em <strong>Onde estaremos na próxima vez</strong> na página inicial.

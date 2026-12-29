@@ -14,6 +14,7 @@ import {
   type BrandRow,
   classifyNeonError,
   ensureSchema,
+  getDatabaseUrlDiagnostics,
   getPool,
   isDatabaseConfigured,
   mapBrandRow,
@@ -1557,24 +1558,25 @@ export function createApiRouter(): Router {
     }
 
     try {
-      await ensureSchema();
-      const pool = getPool();
-
-      const [productsRes, brandRes] = await Promise.all([
-        pool.query<ProductRow>(
-          `
-          SELECT id, pid, name, category, price, weight, unit_label, availability,
-                 tag, dietary_info, local_only_pinheiros, description, image_url,
-                 video_url, illustration, accent_color, featured_reel, visible
-          FROM products
-          WHERE visible = true
-          ORDER BY sort_order ASC, created_at DESC
-          `
-        ),
-        pool.query<BrandRow>(
-          `SELECT logo_url, app_icon_url, brand_name, infinite_pay_handle, store_config_json FROM brand_settings WHERE id = 'default'`
-        ),
-      ]);
+      const { productsRes, brandRes } = await withNeonPoolRetry(async () => {
+        const pool = getPool();
+        const [pRes, bRes] = await Promise.all([
+          pool.query<ProductRow>(
+            `
+            SELECT id, pid, name, category, price, weight, unit_label, availability,
+                   tag, dietary_info, local_only_pinheiros, description, image_url,
+                   video_url, illustration, accent_color, featured_reel, visible
+            FROM products
+            WHERE visible = true
+            ORDER BY sort_order ASC, created_at DESC
+            `
+          ),
+          pool.query<BrandRow>(
+            `SELECT logo_url, app_icon_url, brand_name, infinite_pay_handle, store_config_json FROM brand_settings WHERE id = 'default'`
+          ),
+        ]);
+        return { productsRes: pRes, brandRes: bRes };
+      });
 
       const brand = mapBrandRow(brandRes.rows[0]);
       res.json({
@@ -1586,7 +1588,12 @@ export function createApiRouter(): Router {
       });
     } catch (err) {
       console.error("GET /api/bootstrap failed:", err);
-      res.status(500).json({ error: "Não foi possível carregar os dados do banco Neon." });
+      const diag = classifyNeonError(err);
+      res.status(500).json({
+        error: diag.title,
+        hint: diag.hint,
+        code: diag.code,
+      });
     }
   });
 
@@ -4722,53 +4729,60 @@ export function createApiRouter(): Router {
     "/admin/neon-diagnostics",
     requireAdmin,
     async (_req: Request, res: Response) => {
-      if (!isDatabaseConfigured()) {
+      const dbEnv = getDatabaseUrlDiagnostics();
+      if (!dbEnv.configured) {
         res.status(503).json({
           ok: false,
           configured: false,
-          code: "unconfigured",
-          title: "DATABASE_URL não configurada",
-          hint: "Configure a variável DATABASE_URL com a string do Neon nas variáveis de ambiente da Vercel.",
+          sourceEnv: dbEnv.sourceEnv,
+          host: null,
+          code: dbEnv.sourceEnv ? "invalid_url" : "unconfigured",
+          title: dbEnv.sourceEnv
+            ? `Variável ${dbEnv.sourceEnv} está com formato inválido`
+            : "DATABASE_URL não encontrada no ambiente de Produção",
+          hint: dbEnv.sourceEnv
+            ? `A variável ${dbEnv.sourceEnv} existe na Vercel, mas não contém um endereço postgresql:// válido. Copie a Connection String inteira no Neon e salve novamente na Vercel (marque Production) e clique em Redeploy.`
+            : "A variável DATABASE_URL não chegou neste ambiente. Na Vercel (Settings → Environment Variables), confira se DATABASE_URL está marcada para Production e faça Redeploy sem cache.",
         });
         return;
       }
 
       const started = Date.now();
       try {
-        await ensureSchema();
-        const pool = getPool();
-        const [
-          sizeRes,
-          countsRes,
-          mediaRes,
-        ] = await Promise.all([
-          pool.query<{ db_bytes: string }>(
-            `SELECT pg_database_size(current_database())::text AS db_bytes`
-          ),
-          pool.query<{
-            products_cnt: string;
-            orders_cnt: string;
-            customers_cnt: string;
-            carts_cnt: string;
-          }>(
-            `
-            SELECT
-              (SELECT COUNT(*) FROM products)::text AS products_cnt,
-              (SELECT COUNT(*) FROM orders)::text AS orders_cnt,
-              (SELECT COUNT(*) FROM customer_profiles)::text AS customers_cnt,
-              (SELECT COUNT(*) FROM abandoned_carts)::text AS carts_cnt
-            `
-          ),
-          pool.query<{ media_cnt: string; media_bytes: string }>(
-            `
-            SELECT
-              COUNT(*)::text AS media_cnt,
-              COALESCE(SUM(byte_size), 0)::text AS media_bytes
-            FROM media_assets
-            WHERE ready = true
-            `
-          ),
-        ]);
+        const { sizeRes, countsRes, mediaRes } = await withNeonPoolRetry(
+          async () => {
+            const pool = getPool();
+            const [sRes, cRes, mRes] = await Promise.all([
+              pool.query<{ db_bytes: string }>(
+                `SELECT pg_database_size(current_database())::text AS db_bytes`
+              ),
+              pool.query<{
+                products_cnt: string;
+                orders_cnt: string;
+                customers_cnt: string;
+                carts_cnt: string;
+              }>(
+                `
+                SELECT
+                  (SELECT COUNT(*) FROM products)::text AS products_cnt,
+                  (SELECT COUNT(*) FROM orders)::text AS orders_cnt,
+                  (SELECT COUNT(*) FROM customer_profiles)::text AS customers_cnt,
+                  (SELECT COUNT(*) FROM abandoned_carts)::text AS carts_cnt
+                `
+              ),
+              pool.query<{ media_cnt: string; media_bytes: string }>(
+                `
+                SELECT
+                  COUNT(*)::text AS media_cnt,
+                  COALESCE(SUM(byte_size), 0)::text AS media_bytes
+                FROM media_assets
+                WHERE ready = true
+                `
+              ),
+            ]);
+            return { sizeRes: sRes, countsRes: cRes, mediaRes: mRes };
+          }
+        );
 
         const latencyMs = Date.now() - started;
         const dbBytes = Number(sizeRes.rows[0]?.db_bytes || 0);
@@ -4778,6 +4792,8 @@ export function createApiRouter(): Router {
         res.json({
           ok: true,
           configured: true,
+          sourceEnv: dbEnv.sourceEnv,
+          host: dbEnv.host,
           latencyMs,
           dbSizeMb: Math.round((dbBytes / (1024 * 1024)) * 10) / 10,
           freeLimitMb: 512,
@@ -4797,6 +4813,9 @@ export function createApiRouter(): Router {
         res.status(503).json({
           ok: false,
           configured: true,
+          sourceEnv: dbEnv.sourceEnv,
+          host: dbEnv.host,
+          pgCode: diag.pgCode,
           latencyMs: Date.now() - started,
           code: diag.code,
           title: diag.title,

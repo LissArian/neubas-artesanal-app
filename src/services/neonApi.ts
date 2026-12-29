@@ -1830,6 +1830,10 @@ export interface NeonDiagnosticsResult {
     abandonedCarts: number;
     mediaAssets: number;
   };
+  authExpired?: boolean;
+  sourceEnv?: string | null;
+  host?: string | null;
+  pgCode?: string;
   code?: string;
   title?: string;
   hint?: string;
@@ -1837,31 +1841,34 @@ export interface NeonDiagnosticsResult {
 }
 
 export async function fetchAdminNeonDiagnostics(): Promise<NeonDiagnosticsResult> {
-  const token = await resolveAdminBearerToken();
-  if (!token) {
-    return {
-      ok: false,
-      title: "Sessão expirada",
-      hint: "Entre novamente no painel de admin para verificar a saúde do banco Neon.",
-    };
-  }
-
   try {
-    const res = await fetch("/api/admin/neon-diagnostics", {
-      headers: { Authorization: `Bearer ${token}` },
-      cache: "no-store",
-    });
+    const { res, authExpired } = await adminAuthFetch(
+      "/api/admin/neon-diagnostics",
+      { cache: "no-store" }
+    );
+    if (!res || authExpired) {
+      return {
+        ok: false,
+        authExpired: true,
+        title: "Sessão da administradora desconectada",
+        hint: "O banco Neon pode estar normal — sua conta Google só precisa entrar novamente para validar o acesso.",
+      };
+    }
+
     const data = (await res.json().catch(() => ({}))) as NeonDiagnosticsResult;
     if (!res.ok) {
       return {
         ok: false,
         configured: data.configured,
+        sourceEnv: data.sourceEnv,
+        host: data.host,
+        pgCode: data.pgCode,
         latencyMs: data.latencyMs,
         code: data.code,
         title: data.title || "Falha ao conectar no banco Neon",
         hint:
           data.hint ||
-          "Confira o status do projeto no painel do Neon (console.neon.tech) e a variável DATABASE_URL na Vercel.",
+          "Confira o status do projeto no painel do Neon (console.neon.tech) e se DATABASE_URL está marcada para Production na Vercel.",
         checkedAt: data.checkedAt,
       };
     }
