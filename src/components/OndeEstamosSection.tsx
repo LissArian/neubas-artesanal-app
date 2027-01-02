@@ -33,17 +33,17 @@ export function OndeEstamosSection({ events }: OndeEstamosSectionProps) {
     <section
       id="onde-vamos-estar"
       aria-label="Onde estaremos na próxima vez"
-      className="rounded-3xl border border-[#1E5631]/25 bg-[#F2F8F4] p-4 sm:p-6 shadow-neubas-sm space-y-5"
+      className="rounded-3xl border border-[#4B2E22]/15 bg-[#FAF6F0] p-4 sm:p-6 shadow-neubas-sm space-y-5"
     >
       <div className="space-y-1.5">
-        <p className="text-xs font-bold text-[#1E5631] inline-flex items-center gap-1.5">
+        <p className="text-xs font-bold text-[#B3122F] inline-flex items-center gap-1.5">
           <MapPin className="w-4 h-4 shrink-0" />
           <span>Venha nos encontrar pessoalmente · Pinheiros - ES &amp; feiras</span>
         </p>
-        <h2 className="font-display font-extrabold text-2xl sm:text-[28px] leading-tight text-[#432724]">
+        <h2 className="font-display font-extrabold text-2xl sm:text-[28px] leading-tight text-[#4B2E22]">
           Onde estaremos na próxima vez
         </h2>
-        <p className="text-xs sm:text-sm text-[#432724]/80 leading-relaxed max-w-2xl">
+        <p className="text-xs sm:text-sm text-[#1F1916]/80 leading-relaxed max-w-2xl">
           Passe na nossa banca para escolher cookies quentinhos na hora, garantir doces frescos e participar dos nossos sorteios presenciais.
         </p>
       </div>
@@ -61,8 +61,8 @@ export function OndeEstamosSection({ events }: OndeEstamosSectionProps) {
                 onClick={() => setSelectedId(ev.id)}
                 className={`rounded-2xl border-2 bg-white p-4 shadow-neubas-sm transition-colors cursor-pointer space-y-3 ${
                   isSelected
-                    ? "border-[#1E5631]"
-                    : "border-[#E7DCD6] hover:border-[#1E5631]/45"
+                    ? "border-[#4B2E22]"
+                    : "border-[#E7DCD6] hover:border-[#4B2E22]/45"
                 }`}
               >
                 <div className="space-y-2">

@@ -223,13 +223,16 @@ export function NeubasBenefitsSection({ config }: NeubasBenefitsSectionProps) {
       aria-label={config.heading}
       className="rounded-3xl border border-[#432724]/15 bg-white shadow-neubas overflow-hidden"
     >
-      {/* Signature Bold Brand Band (Unmistakably Neubas) */}
+      {/* Signature Coffee-Brown Editorial Band (30% Marrom Café · blocos e títulos) */}
       <div
-        className="px-5 py-6 sm:px-8 sm:py-7 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-        style={{ backgroundColor: "var(--neubas-primary, #B81D38)" }}
+        className="px-5 py-6 sm:px-8 sm:py-7 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b-2"
+        style={{
+          backgroundColor: "var(--neubas-secondary, #4B2E22)",
+          borderBottomColor: "var(--neubas-primary, #B3122F)",
+        }}
       >
         <div className="space-y-1 max-w-2xl">
-          <p className="text-[11px] font-bold tracking-[0.16em] uppercase text-white/80">
+          <p className="text-[11px] font-bold tracking-[0.16em] uppercase text-[#FAF6F0]/80">
             Assinatura Neubas · Pinheiros - ES
           </p>
           <h2 className="font-display font-extrabold text-2xl sm:text-[30px] leading-tight text-white text-balance">
@@ -237,10 +240,11 @@ export function NeubasBenefitsSection({ config }: NeubasBenefitsSectionProps) {
           </h2>
         </div>
 
-        {/* Crisp Neubas Monogram Seal */}
+        {/* Crisp Neubas Monogram Seal with 10% Cherry Red accent */}
         <div
           aria-hidden="true"
-          className="hidden sm:flex items-center justify-center w-14 h-14 rounded-2xl border border-white/30 bg-white/10 shrink-0"
+          className="hidden sm:flex items-center justify-center w-14 h-14 rounded-2xl border border-white/20 shrink-0 shadow-neubas-sm"
+          style={{ backgroundColor: "var(--neubas-primary, #B3122F)" }}
         >
           <span className="font-display font-extrabold text-2xl tracking-tight text-white">
             N
@@ -253,7 +257,7 @@ export function NeubasBenefitsSection({ config }: NeubasBenefitsSectionProps) {
         role="list"
         className={`grid grid-cols-1 sm:grid-cols-2 ${
           config.items.length === 3 ? "lg:grid-cols-3" : "lg:grid-cols-4"
-        } divide-y sm:divide-y-0 sm:divide-x divide-[#432724]/10 bg-white`}
+        } divide-y sm:divide-y-0 sm:divide-x divide-[#4B2E22]/10 bg-white`}
       >
         {config.items.map((item, idx) => (
           <li

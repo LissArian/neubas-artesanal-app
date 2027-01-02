@@ -100,44 +100,47 @@ export const BASKET_TIERS: BasketTier[] = [
 export const CLUB_PLANS: ClubPlan[] = [
   {
     id: "club-docinho",
-    name: "Club Docinho",
+    name: "Doce Todo Mês",
     price: 59,
     frequencyLabel: "mês",
-    accentColor: "#C89B3C",
-    summary: "Para adoçar a semana com a fornada fresquinha da Neubas.",
+    accentColor: "#4B2E22",
+    summary:
+      "4 cookies + 2 brownies ou potes da semana, todo mês, com frete grátis. Cancele quando quiser.",
     perks: [
-      "4 pacotes de cookies ou biscoitos artesanais todo mês",
-      "Acesso antecipado aos sabores sazonais",
+      "4 cookies + 2 brownies ou potes da semana, todo mês",
       "Frete grátis em todas as entregas do Club",
+      "Cancele quando quiser, sem fidelidade",
     ],
   },
   {
     id: "club-confeiteira",
-    name: "Club Confeiteira",
+    name: "Fornada Família",
     price: 119,
     frequencyLabel: "mês",
     highlight: "Mais escolhido",
-    accentColor: "#B81D38",
-    summary: "Nossa curadoria completa de biscoitos, bolos, geleias e sobremesas.",
+    accentColor: "#B3122F",
+    summary:
+      "10 cookies + 4 doces da semana, todo mês, com frete grátis. Cancele quando quiser.",
     perks: [
-      "8 pacotes ou potes selecionados pela confeiteira",
-      "Cartão ilustrado com dica de harmonização",
-      "5% extra em cestas avulsas",
+      "10 cookies + 4 doces da semana, todo mês",
+      "Curadoria da confeiteira com sabores artesanais",
       "Frete grátis garantido em toda a assinatura",
+      "Cancele quando quiser, sem fidelidade",
     ],
   },
   {
     id: "club-vovo",
-    name: "Club Vovó",
+    name: "Clube Premium",
     price: 189,
     frequencyLabel: "mês",
-    accentColor: "#1E5631",
-    summary: "Mesa farta para compartilhar em família, no café ou no escritório.",
+    accentColor: "#4B2E22",
+    summary:
+      "20 cookies + 8 doces premium, todo mês, com frete grátis. Cancele quando quiser.",
     perks: [
-      "12 itens artesanais entre biscoitos, bolos, geleias e sobremesas",
-      "1 salada de fruta fresca da estação incluída (Pinheiros - ES)",
-      "Embalagem presente com laço sem custo",
-      "Frete grátis prioritário na entrega",
+      "20 cookies + 8 doces premium, todo mês",
+      "Seleção completa para compartilhar em família ou no café",
+      "Frete grátis prioritário em toda a assinatura",
+      "Cancele quando quiser, sem fidelidade",
     ],
   },
 ];
@@ -292,16 +295,17 @@ export const THEME_PALETTE_PRESETS: Record<
     },
   },
   oficial: {
-    label: "Paleta Oficial Neubas",
-    description: "Identidade fixa da Neubas: framboesa/vinho artesanal, cacau profundo e detalhe ameixa.",
+    label: "Paleta Oficial Neubas (60·30·10)",
+    description:
+      "60% branco (#FFFFFF) nos fundos e respiro, 30% marrom café (#4B2E22) em blocos e títulos e 10% vermelho cereja (#B3122F) nos destaques.",
     palette: {
       preset: "oficial",
-      primary: "#B3243F",
-      secondary: "#5A2A45",
-      accent: "#C98A4B",
-      ink: "#3B1F1C",
+      primary: "#B3122F",
+      secondary: "#4B2E22",
+      accent: "#4B2E22",
+      ink: "#4B2E22",
       surface: "#FFFFFF",
-      softSurface: "#FAF7F7",
+      softSurface: "#FAF6F0",
     },
   },
   pascoa: {
@@ -320,7 +324,7 @@ export const THEME_PALETTE_PRESETS: Record<
 };
 
 export const DEFAULT_THEME_PALETTE: ThemePaletteConfig =
-  THEME_PALETTE_PRESETS.ano_novo.palette;
+  THEME_PALETTE_PRESETS.oficial.palette;
 
 export function resolveThemePalette(
   override?: ThemePaletteConfig
@@ -337,7 +341,7 @@ export function resolveThemePalette(
     override.preset === "pascoa" ||
     override.preset === "personalizada"
       ? override.preset
-      : "ano_novo";
+      : "oficial";
   return {
     preset,
     primary: hex(override.primary, DEFAULT_THEME_PALETTE.primary),
@@ -364,6 +368,6 @@ export function resolveSeasonalDecor(
   if (brand?.themePalette?.preset === "oficial" || brand?.themePalette?.preset === "pascoa") {
     return "nenhum";
   }
-  if (brand?.christmasTheme === false) return "nenhum";
-  return "ano_novo";
+  if (brand?.christmasTheme === true) return "natal";
+  return "nenhum";
 }

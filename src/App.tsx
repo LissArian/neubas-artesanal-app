@@ -1523,12 +1523,22 @@ export default function App() {
         </div>
       )}
 
-      {/* Slim Festive Seasonal Garland Strip (Ano Novo or Natal, hidden in standalone mobile app) */}
+      {/* Slim Top Brand Strip (Oficial Neubas 60·30·10 or Seasonal, hidden in standalone mobile app) */}
       {!isAdminRoute && !isStandalonePwa && activeSeasonalDecor === "ano_novo" && (
         <NewYearGarlandStrip />
       )}
       {!isAdminRoute && !isStandalonePwa && activeSeasonalDecor === "natal" && (
         <ChristmasGarlandStrip />
+      )}
+      {!isAdminRoute && !isStandalonePwa && activeSeasonalDecor === "nenhum" && (
+        <div
+          aria-label="Neubas Confeitaria Artesanal em Pinheiros - ES"
+          className="w-full h-7 sm:h-8 bg-[#4B2E22] border-b border-[#B3122F]/70 flex items-center justify-center px-3"
+        >
+          <span className="text-[10px] sm:text-[11px] font-display font-bold tracking-[0.14em] uppercase text-[#FAF6F0] whitespace-nowrap truncate">
+            ✦ Doces Artesanais da Roça · Pinheiros - ES ✦
+          </span>
+        </div>
       )}
 
       {/* Unified Full-Width Sticky Top Bar (compact native app bar on mobile/PWA, editorial storefront header on desktop) */}
@@ -1954,11 +1964,11 @@ export default function App() {
                               {product.name}
                             </h3>
                             {cardNote ? (
-                              <p className="text-xs text-[#432724]/75 leading-snug line-clamp-2 pt-0.5">
+                              <p className="text-xs text-[#1F1916]/75 leading-snug line-clamp-2 pt-0.5">
                                 {cardNote}
                               </p>
-                            ) : (product.unitLabel || product.weight) ? (
-                              <p className="text-xs text-[#5A2A45] font-medium truncate">
+                            ) : (product.unitLabel || (product.category !== "Cookies" && product.weight)) ? (
+                              <p className="text-xs text-[#4B2E22]/80 font-medium truncate">
                                 {product.unitLabel || product.weight}
                               </p>
                             ) : null}
@@ -2115,38 +2125,38 @@ export default function App() {
               </section>
             </div>
 
-            {/* Perguntas Frequentes (FAQ) — Encomendas de Ano Novo, Retirada e Entrega */}
+            {/* Perguntas Frequentes (FAQ) — Encomendas por agendamento, Retirada e Entrega */}
             <section
               id="faq"
               aria-label="Perguntas frequentes"
-              className="rounded-2xl border border-[#E7DCD6] bg-white p-5 sm:p-6 shadow-neubas-sm space-y-4"
+              className="rounded-2xl border border-[#4B2E22]/15 bg-white p-5 sm:p-6 shadow-neubas-sm space-y-4"
             >
               <div className="space-y-1">
-                <p className="text-xs font-bold text-[#8F6514]">
+                <p className="text-xs font-bold text-[#B3122F]">
                   Tire suas dúvidas
                 </p>
-                <h2 className="font-display font-extrabold text-xl sm:text-2xl text-[#432724]">
+                <h2 className="font-display font-extrabold text-xl sm:text-2xl text-[#4B2E22]">
                   Perguntas frequentes
                 </h2>
               </div>
 
-              <div className="divide-y divide-[#E7DCD6]">
+              <div className="divide-y divide-[#4B2E22]/12">
                 <details open className="py-3 first:pt-0">
-                  <summary className="cursor-pointer list-none font-display font-extrabold text-sm sm:text-base text-[#432724] flex items-center justify-between gap-3">
-                    <span>Como funcionam as encomendas de Ano Novo da Neubas?</span>
-                    <span className="text-[#8F6514] text-lg leading-none shrink-0">+</span>
+                  <summary className="cursor-pointer list-none font-display font-extrabold text-sm sm:text-base text-[#4B2E22] flex items-center justify-between gap-3">
+                    <span>Como funcionam as encomendas da Neubas?</span>
+                    <span className="text-[#B3122F] text-lg leading-none shrink-0">+</span>
                   </summary>
-                  <p className="mt-2 text-xs sm:text-sm text-[#432724]/85 leading-relaxed">
-                    As encomendas de Ano Novo são por agendamento até 30/12, às 8h da manhã, pelo site, direct do Instagram ou WhatsApp. As retiradas acontecem dia 31/12, das 9h às 19h30, em Pinheiros - ES. Torta holandesa, pudim artesanal da roça, bolos retrô, cookies e tortinhas, tudo feito à mão.
+                  <p className="mt-2 text-xs sm:text-sm text-[#1F1916]/85 leading-relaxed">
+                    As encomendas são por agendamento pelo site, direct do Instagram ou WhatsApp. Retirada grátis em Pinheiros - ES ou entrega por {formatBRL(activeShippingConfig.pinheirosFee)} em pedidos a partir de R$ 50,00.
                   </p>
                 </details>
 
                 <details className="py-3">
-                  <summary className="cursor-pointer list-none font-display font-extrabold text-sm sm:text-base text-[#432724] flex items-center justify-between gap-3">
+                  <summary className="cursor-pointer list-none font-display font-extrabold text-sm sm:text-base text-[#4B2E22] flex items-center justify-between gap-3">
                     <span>Como funcionam a retirada e a entrega em Pinheiros - ES?</span>
-                    <span className="text-[#8F6514] text-lg leading-none shrink-0">+</span>
+                    <span className="text-[#B3122F] text-lg leading-none shrink-0">+</span>
                   </summary>
-                  <p className="mt-2 text-xs sm:text-sm text-[#432724]/85 leading-relaxed">
+                  <p className="mt-2 text-xs sm:text-sm text-[#1F1916]/85 leading-relaxed">
                     {getDeliveryScheduleSummaryText(
                       formatBRL(activeShippingConfig.pinheirosFee)
                     )}
@@ -2154,12 +2164,12 @@ export default function App() {
                 </details>
 
                 <details className="py-3 last:pb-0">
-                  <summary className="cursor-pointer list-none font-display font-extrabold text-sm sm:text-base text-[#432724] flex items-center justify-between gap-3">
+                  <summary className="cursor-pointer list-none font-display font-extrabold text-sm sm:text-base text-[#4B2E22] flex items-center justify-between gap-3">
                     <span>Quais doces artesanais a Neubas prepara sob encomenda?</span>
-                    <span className="text-[#8F6514] text-lg leading-none shrink-0">+</span>
+                    <span className="text-[#B3122F] text-lg leading-none shrink-0">+</span>
                   </summary>
-                  <p className="mt-2 text-xs sm:text-sm text-[#432724]/85 leading-relaxed">
-                    Preparamos torta holandesa, pudim artesanal da roça, bolos retrô e caseiros, cookies recheados, tortinhas, brownies, geleias de tacho, Linha Fitness sem açúcar e sem glúten e cestas presenteáveis personalizadas.
+                  <p className="mt-2 text-xs sm:text-sm text-[#1F1916]/85 leading-relaxed">
+                    Preparamos torta holandesa, pudim artesanal da roça, bolos retrô e caseiros, cookies artesanais, tortinhas, brownies, geleias de tacho, Linha Fitness sem açúcar e sem glúten e cestas presenteáveis personalizadas.
                   </p>
                 </details>
               </div>

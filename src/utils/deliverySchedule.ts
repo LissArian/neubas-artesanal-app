@@ -98,7 +98,7 @@ export function getHomeAnnouncementBanner(now = new Date()): {
   }
   return {
     phase,
-    text: "Encomendas artesanais por agendamento pelo link em Pinheiros - ES · Retirada grátis na loja ou entrega por R$ 5,00 (pedidos a partir de R$ 50,00).",
+    text: "Encomendas por agendamento pelo site, direct do Instagram ou WhatsApp · Retirada grátis em Pinheiros - ES ou entrega por R$ 5,00 em pedidos a partir de R$ 50,00.",
     compactText: "Encomendas por agendamento · Retirada grátis · Entrega R$ 5 (a partir de R$ 50)",
   };
 }
@@ -114,7 +114,7 @@ export function getDeliveryScheduleSummaryText(
   if (phase === "closed_pickup") {
     return `Encomendas de Ano Novo encerradas. Retiradas dia 31/12, das 9h às 19h30. Entrega em Pinheiros por ${pinheirosFeeLabel}, para pedidos a partir de R$ 50,00, à noite ou no fim de semana (40 min a 1h).`;
   }
-  return `Encomendas por agendamento pelo site ou WhatsApp em Pinheiros - ES. Retirada grátis na loja (Seg–Sex após 18h, Sábado após 13h30 e Domingo o dia todo). Entrega em Pinheiros por ${pinheirosFeeLabel}, para pedidos a partir de R$ 50,00, à noite ou no fim de semana (40 min a 1h).`;
+  return `As encomendas são por agendamento pelo site, direct do Instagram ou WhatsApp. Retirada grátis em Pinheiros - ES (Seg–Sex após 18h, Sábado após 13h30 e Domingo o dia todo) ou entrega por ${pinheirosFeeLabel} em pedidos a partir de R$ 50,00, à noite ou no fim de semana (40 min a 1h).`;
 }
 
 export function toLocalDateYmd(date: Date): string {

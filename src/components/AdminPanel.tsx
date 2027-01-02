@@ -157,15 +157,15 @@ const EMPTY_DRAFT: ProductDraft = {
   name: "",
   category: "Cookies",
   price: "18",
-  weight: "180g",
-  unitLabel: "Pacote artesanal",
+  weight: "",
+  unitLabel: "Cookies artesanais",
   availability: "semanal",
   dietaryInfo: "",
   localOnlyPinheiros: false,
   description: "",
   image: "",
   videoUrl: "",
-  accentColor: "#B81D38",
+  accentColor: "#B3122F",
   featuredReel: false,
   visible: true,
 };
@@ -384,12 +384,12 @@ function InlineProductEditor({
         </div>
 
         <div>
-          <label className="block text-xs font-bold mb-1">Peso / volume</label>
+          <label className="block text-xs font-bold mb-1">Peso / volume (opcional)</label>
           <input
             type="text"
             value={draft.weight}
             onChange={(e) => onChange({ ...draft, weight: e.target.value })}
-            placeholder="180g"
+            placeholder="Deixe vazio para cookies e biscoitos"
             className="w-full min-h-[44px] rounded-xl border border-[#D8C9C1] bg-[#FDFBF8] px-3 text-sm"
           />
         </div>

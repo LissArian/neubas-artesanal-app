@@ -1269,6 +1269,11 @@ export function ShippingAndThemeManager({
           {(
             [
               {
+                id: "nenhum" as const,
+                label: "Oficial Neubas (60·30·10)",
+                hint: "Branco, marrom café (#4B2E22) e vermelho cereja (#B3122F)",
+              },
+              {
                 id: "ano_novo" as const,
                 label: "Ano Novo · Réveillon",
                 hint: "Dourado champanhe, azul meia-noite e fogos",
@@ -1277,11 +1282,6 @@ export function ShippingAndThemeManager({
                 id: "natal" as const,
                 label: "Natal · Guirlanda",
                 hint: "Vermelho, pinheiro e detalhes natalinos",
-              },
-              {
-                id: "nenhum" as const,
-                label: "Oficial Neubas",
-                hint: "Identidade fixa sem enfeites sazonais",
               },
             ]
           ).map((opt) => {
@@ -1294,8 +1294,8 @@ export function ShippingAndThemeManager({
                 onClick={() => void handleSelectSeasonalTheme(opt.id)}
                 className={`min-h-[54px] px-3.5 py-2.5 rounded-xl text-left transition-all active-press border-2 ${
                   active
-                    ? "bg-[#1B2A4A] text-white border-[#D4AF37] shadow-neubas-sm"
-                    : "bg-white text-[#432724] border-[#E7DCD6] hover:border-[#8F6514]/50"
+                    ? "bg-[#4B2E22] text-white border-[#B3122F] shadow-neubas-sm"
+                    : "bg-white text-[#4B2E22] border-[#E7DCD6] hover:border-[#4B2E22]/50"
                 }`}
               >
                 <span className="block font-display font-extrabold text-xs">

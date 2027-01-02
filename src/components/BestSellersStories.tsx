@@ -181,11 +181,20 @@ function StoryProductCard({
       {/* Bottom Product Info & Direct Add-to-Basket Action */}
       <div className="relative z-10 p-3 sm:p-3.5 space-y-2 text-white">
         <div className="space-y-0.5">
-          <p className="text-[11px] font-bold tracking-wide text-[#F6DA8B] truncate">
-            {product.category}
-            {product.unitLabel || product.weight
-              ? ` · ${product.unitLabel || product.weight}`
-              : ""}
+          <p className="text-[11px] font-bold tracking-wide text-[#FAF6F0]/90 truncate">
+            {(() => {
+              const label = product.unitLabel?.trim();
+              if (label) {
+                if (
+                  product.category === "Cookies" ||
+                  label.toLowerCase().includes(product.category.toLowerCase())
+                ) {
+                  return label;
+                }
+                return `${product.category} · ${label}`;
+              }
+              return product.category;
+            })()}
           </p>
           <h3 className="font-display font-extrabold text-[15px] lg:text-base leading-snug text-white line-clamp-2 drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]">
             {product.name}

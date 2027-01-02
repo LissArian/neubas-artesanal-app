@@ -371,7 +371,7 @@ export function getPool(): Pool {
   return globalThis.__neubasPgPool;
 }
 
-const SCHEMA_READY_MIGRATION_ID = "2026_12_schema_fast_v6_ano_novo";
+const SCHEMA_READY_MIGRATION_ID = "2027_01_schema_fast_v7_oficial";
 
 async function runSchemaAndSeed(): Promise<void> {
   const pool = getPool();
@@ -734,6 +734,362 @@ async function runSchemaAndSeed(): Promise<void> {
     await pool.query(
       `INSERT INTO schema_migrations (id) VALUES ($1) ON CONFLICT (id) DO NOTHING`,
       [newYearMigKey]
+    );
+  }
+
+  // One-time 2027-01 transition: Official Neubas 60·30·10 palette, clean cookie/biscoito descriptions
+  // (without sizes/weights/quantities and WITHOUT changing any product prices), ensure Cookie de Maracujá
+  // is in catalog, and remove weights from Club Neubas plans.
+  const oficialCleanMigKey = "2027_01_oficial_palette_and_clean_copy_v1";
+  const oficialCleanMigCheck = await pool.query<{ id: string }>(
+    `SELECT id FROM schema_migrations WHERE id = $1`,
+    [oficialCleanMigKey]
+  );
+
+  if (oficialCleanMigCheck.rows.length === 0) {
+    const norm = (s: string) =>
+      s
+        .trim()
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "");
+
+    const stripWeightText = (text: string) =>
+      text
+        .replace(/\b(?:de\s+)?(?:180|200|160|80|85)\s*g\b/gi, "")
+        .replace(/\b2\s*unidades?\b/gi, "")
+        .replace(/pacote\s+(?:fechado\s+)?com\s+v[aá]rios\s+cookies[^.]*\.?/gi, "")
+        .replace(/\s*·\s*$/g, "")
+        .replace(/^\s*·\s*/g, "")
+        .replace(/\s{2,}/g, " ")
+        .trim();
+
+    // 1. Transition brand_settings to Official Neubas 60·30·10 palette and clean Club plans (preserving prices)
+    const brandRes = await pool.query<{ store_config_json: StoreConfigJson | null }>(
+      `SELECT store_config_json FROM brand_settings WHERE id = 'default' LIMIT 1`
+    );
+    const existingCfg: StoreConfigJson =
+      brandRes.rows[0]?.store_config_json &&
+      typeof brandRes.rows[0].store_config_json === "object"
+        ? { ...brandRes.rows[0].store_config_json }
+        : {};
+
+    const updatedClubPlans = Array.isArray(existingCfg.clubPlans)
+      ? existingCfg.clubPlans.map((plan) => {
+          const n = norm(plan.name || "");
+          if (n.includes("doce todo") || plan.id === "club-docinho" || plan.price === 59) {
+            return {
+              ...plan,
+              accentColor: "#4B2E22",
+              summary:
+                "4 cookies + 2 brownies ou potes da semana, todo mês, com frete grátis. Cancele quando quiser.",
+              perks: Array.isArray(plan.perks)
+                ? plan.perks
+                    .map((pk) =>
+                      stripWeightText(
+                        pk.replace(/4\s+cookies\s+de\s+\d+\s*g/gi, "4 cookies")
+                      )
+                    )
+                    .filter(Boolean)
+                : [
+                    "4 cookies + 2 brownies ou potes da semana, todo mês",
+                    "Frete grátis em todas as entregas do Club",
+                    "Cancele quando quiser, sem fidelidade",
+                  ],
+            };
+          }
+          if (
+            n.includes("fornada") ||
+            n.includes("confeiteira") ||
+            plan.id === "club-confeiteira" ||
+            plan.price === 119
+          ) {
+            return {
+              ...plan,
+              accentColor: "#B3122F",
+              summary:
+                "10 cookies + 4 doces da semana, todo mês, com frete grátis. Cancele quando quiser.",
+              perks: Array.isArray(plan.perks)
+                ? plan.perks
+                    .map((pk) =>
+                      stripWeightText(
+                        pk.replace(/10\s+cookies\s+de\s+\d+\s*g/gi, "10 cookies")
+                      )
+                    )
+                    .filter(Boolean)
+                : [
+                    "10 cookies + 4 doces da semana, todo mês",
+                    "Frete grátis garantido em toda a assinatura",
+                    "Cancele quando quiser, sem fidelidade",
+                  ],
+            };
+          }
+          if (
+            n.includes("premium") ||
+            n.includes("vovo") ||
+            plan.id === "club-vovo" ||
+            plan.price === 189
+          ) {
+            return {
+              ...plan,
+              accentColor: "#4B2E22",
+              summary:
+                "20 cookies + 8 doces premium, todo mês, com frete grátis. Cancele quando quiser.",
+              perks: Array.isArray(plan.perks)
+                ? plan.perks
+                    .map((pk) =>
+                      stripWeightText(
+                        pk.replace(/20\s+cookies\s+de\s+\d+\s*g/gi, "20 cookies")
+                      )
+                    )
+                    .filter(Boolean)
+                : [
+                    "20 cookies + 8 doces premium, todo mês",
+                    "Frete grátis prioritário em toda a assinatura",
+                    "Cancele quando quiser, sem fidelidade",
+                  ],
+            };
+          }
+          return {
+            ...plan,
+            summary: stripWeightText(plan.summary || ""),
+            perks: Array.isArray(plan.perks)
+              ? plan.perks.map((pk) => stripWeightText(pk)).filter(Boolean)
+              : [],
+          };
+        })
+      : undefined;
+
+    const cleanNotesMap = (notes?: Record<string, string>) => {
+      if (!notes || typeof notes !== "object") return notes;
+      const out: Record<string, string> = {};
+      for (const [k, v] of Object.entries(notes)) {
+        if (typeof v === "string") {
+          out[k] = stripWeightText(v);
+        }
+      }
+      return out;
+    };
+
+    const updatedHomeShowcase: HomeShowcaseConfig | undefined =
+      existingCfg.homeShowcase
+        ? {
+            ...existingCfg.homeShowcase,
+            ...(existingCfg.homeShowcase.favorites
+              ? {
+                  favorites: {
+                    ...existingCfg.homeShowcase.favorites,
+                    cardNotes: cleanNotesMap(
+                      existingCfg.homeShowcase.favorites.cardNotes
+                    ),
+                  },
+                }
+              : {}),
+            ...(existingCfg.homeShowcase.seasonal
+              ? {
+                  seasonal: {
+                    ...existingCfg.homeShowcase.seasonal,
+                    cardNotes: cleanNotesMap(
+                      existingCfg.homeShowcase.seasonal.cardNotes
+                    ),
+                  },
+                }
+              : {}),
+          }
+        : undefined;
+
+    const oficialPatch: StoreConfigJson = {
+      seasonalDecor: "nenhum",
+      christmasTheme: false,
+      themePalette: {
+        preset: "oficial",
+        primary: "#B3122F",
+        secondary: "#4B2E22",
+        accent: "#4B2E22",
+        ink: "#4B2E22",
+        surface: "#FFFFFF",
+        softSurface: "#FAF6F0",
+      },
+      ...(updatedClubPlans ? { clubPlans: updatedClubPlans } : {}),
+      ...(updatedHomeShowcase ? { homeShowcase: updatedHomeShowcase } : {}),
+    };
+
+    await pool.query(
+      `
+      UPDATE brand_settings
+      SET store_config_json = COALESCE(store_config_json, '{}'::jsonb) || $1::jsonb,
+          updated_at = now()
+      WHERE id = 'default'
+      `,
+      [JSON.stringify(oficialPatch)]
+    );
+
+    // 2. Clean product subtitles, weights, and descriptions WITHOUT touching prices
+    const prodRows = await pool.query<{
+      id: string;
+      name: string;
+      category: string;
+      weight: string | null;
+      unit_label: string | null;
+      description: string;
+      availability: string | null;
+      visible: boolean;
+      local_only_pinheiros: boolean | null;
+    }>(
+      `SELECT id, name, category, weight, unit_label, description, availability, visible, local_only_pinheiros FROM products`
+    );
+
+    for (const row of prodRows.rows) {
+      const n = norm(row.name || "");
+      let nextWeight: string | null = row.weight;
+      let nextUnitLabel: string | null = row.unit_label;
+      let nextDesc: string = row.description || "";
+      let nextCategory: string = row.category;
+      let nextAvailability: string = row.availability || "semanal";
+      let nextVisible: boolean = Boolean(row.visible);
+      let nextLocalOnly: boolean = Boolean(row.local_only_pinheiros);
+      let changed = false;
+
+      if (
+        row.id === "nb-biscoito-cafe-choc" ||
+        (n.includes("cafe") && n.includes("chocolate") && (n.includes("biscoito") || n.includes("cookie")))
+      ) {
+        nextWeight = null;
+        nextUnitLabel = "Cookies artesanais";
+        nextDesc =
+          "Biscoito artesanal de café com chocolate, crocante por fora e com sabor de café de verdade. Feito à mão na Neubas, em Pinheiros - ES, com ingredientes da roça.";
+        changed = true;
+      } else if (
+        row.id === "nb-cookie-belga" ||
+        (n.includes("cookie") && n.includes("tradicional") && n.includes("70%"))
+      ) {
+        nextWeight = null;
+        nextUnitLabel = "Cookies artesanais";
+        nextDesc =
+          "Cookie artesanal com gotas de chocolate 70%, macio por dentro e douradinho por fora. O clássico da fornada Neubas, feito à mão em Pinheiros - ES.";
+        changed = true;
+      } else if (
+        row.id === "nb-cookie-limao-puro" ||
+        (n.includes("cookie") && n.includes("limao") && !n.includes("goiabada"))
+      ) {
+        nextWeight = null;
+        nextUnitLabel = "Cookies artesanais";
+        nextDesc =
+          "Cookie artesanal de limão, fresquinho e perfumado, com aquele azedinho na medida. Feito à mão na Neubas, em Pinheiros - ES.";
+        changed = true;
+      } else if (
+        row.id === "nb-cookie-amanteigado" ||
+        n === "cookie amanteigado"
+      ) {
+        nextWeight = null;
+        nextUnitLabel = "Cookies artesanais";
+        nextDesc =
+          "Cookie amanteigado artesanal, que derrete na boca. Receita simples, bem feita, do jeitinho da roça. Feito à mão em Pinheiros - ES.";
+        changed = true;
+      } else if (
+        row.id === "nb-sequilhos-leite-coco" ||
+        n.includes("sequilho")
+      ) {
+        nextWeight = null;
+        nextUnitLabel = "Biscoitos artesanais";
+        nextDesc =
+          "Sequilhos artesanais de leite condensado ou coco, levinhos e que derretem na boca. Feitos à mão na Neubas, em Pinheiros - ES.";
+        changed = true;
+      } else if (
+        row.id === "nb-cookie-maracuja" ||
+        (n.includes("cookie") && n.includes("maracuja"))
+      ) {
+        nextWeight = null;
+        nextUnitLabel = "Cookies artesanais";
+        nextDesc =
+          "Cookie artesanal de maracujá, com o azedinho da fruta de verdade equilibrando o doce. Feito à mão na Neubas, em Pinheiros - ES.";
+        nextCategory = "Cookies";
+        nextAvailability = "semanal";
+        nextVisible = true;
+        nextLocalOnly = false;
+        changed = true;
+      } else {
+        const isCookieOrBiscuit =
+          row.category === "Cookies" ||
+          n.includes("cookie") ||
+          n.includes("biscoito") ||
+          n.includes("casadinho") ||
+          n.includes("suspiro") ||
+          n.includes("cueca virada");
+
+        if (isCookieOrBiscuit) {
+          if (nextWeight) {
+            nextWeight = null;
+            changed = true;
+          }
+          if (
+            !nextUnitLabel ||
+            /pacote|pote|\d+\s*g|\d+\s*unid|unidades/i.test(nextUnitLabel)
+          ) {
+            nextUnitLabel =
+              n.includes("biscoito") ||
+              n.includes("casadinho") ||
+              n.includes("suspiro") ||
+              n.includes("cueca")
+                ? "Biscoitos artesanais"
+                : "Cookies artesanais";
+            changed = true;
+          }
+          const cleaned = stripWeightText(nextDesc);
+          if (cleaned && cleaned !== nextDesc) {
+            nextDesc = cleaned;
+            changed = true;
+          }
+        } else {
+          if (nextWeight && /^(?:180|200|160|80|85)\s*g$/i.test(nextWeight.trim())) {
+            nextWeight = null;
+            changed = true;
+          }
+          if (nextUnitLabel && /(?:180|200|160|80|85)\s*g|2\s*unidades?/i.test(nextUnitLabel)) {
+            nextUnitLabel = stripWeightText(nextUnitLabel) || null;
+            changed = true;
+          }
+          if (/(?:180|200|160|80|85)\s*g|2\s*unidades?|pacote\s+(?:fechado\s+)?com\s+v[aá]rios/i.test(nextDesc)) {
+            const cleaned = stripWeightText(nextDesc);
+            if (cleaned && cleaned !== nextDesc) {
+              nextDesc = cleaned;
+              changed = true;
+            }
+          }
+        }
+      }
+
+      if (changed) {
+        await pool.query(
+          `
+          UPDATE products
+          SET weight = $2,
+              unit_label = $3,
+              description = $4,
+              category = $5,
+              availability = $6,
+              visible = $7,
+              local_only_pinheiros = $8,
+              updated_at = now()
+          WHERE id = $1
+          `,
+          [
+            row.id,
+            nextWeight,
+            nextUnitLabel,
+            nextDesc,
+            nextCategory,
+            nextAvailability,
+            nextVisible,
+            nextLocalOnly,
+          ]
+        );
+      }
+    }
+
+    await pool.query(
+      `INSERT INTO schema_migrations (id) VALUES ($1) ON CONFLICT (id) DO NOTHING`,
+      [oficialCleanMigKey]
     );
   }
 

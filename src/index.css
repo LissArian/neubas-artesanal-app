@@ -4,33 +4,37 @@
   --font-display: "Fraunces", Georgia, serif;
   --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
 
-  --color-morango: #B81D38;
+  --color-morango: #B3122F;
+  --color-cereja: #B3122F;
   --color-natal: #B81D38;
-  --color-pinheiro: #1E5631;
+  --color-pinheiro: #4B2E22;
   --color-dourado: #C89B3C;
-  --color-neve: #FDFBF8;
-  --color-creme: #FBF1DE;
-  --color-ameixa: #5A2A45;
+  --color-neve: #FFFFFF;
+  --color-creme: #FAF6F0;
+  --color-ameixa: #4B2E22;
   --color-laranja: #F28C28;
   --color-limao: #A9C93A;
   --color-goiaba: #E98A7B;
   --color-doce: #C98A4B;
-  --color-cacau: #432724;
+  --color-cacau: #4B2E22;
+  --color-cafe: #4B2E22;
 }
 
 :root {
-  --neubas-primary: #8F6514;
-  --neubas-secondary: #1B2A4A;
-  --neubas-accent: #D4AF37;
-  --neubas-ink: #2B2118;
+  /* Paleta Oficial Neubas (Regra 60·30·10): 60% Branco, 30% Marrom Café, 10% Vermelho Cereja */
+  --neubas-primary: #B3122F;
+  --neubas-secondary: #4B2E22;
+  --neubas-accent: #4B2E22;
+  --neubas-ink: #4B2E22;
+  --neubas-text: #1F1916;
   --neubas-surface: #FFFFFF;
-  --neubas-soft: #FAF8F3;
+  --neubas-soft: #FAF6F0;
 }
 
 @layer base {
   html, body {
     font-family: var(--font-sans);
-    color: var(--neubas-ink, #432724);
+    color: var(--neubas-text, #1F1916);
     background-color: var(--neubas-surface, #FFFFFF);
     -webkit-tap-highlight-color: transparent;
     overscroll-behavior-y: none;
@@ -38,32 +42,38 @@
   }
 
   /* Live Palette Overrides so Admin Palette Selector re-themes the entire storefront & PWA */
-  .bg-\[\#B81D38\], .bg-\[\#B3243F\] {
-    background-color: var(--neubas-primary, #8F6514) !important;
+  .bg-\[\#B81D38\], .bg-\[\#B3243F\], .bg-\[\#B3122F\] {
+    background-color: var(--neubas-primary, #B3122F) !important;
   }
-  .hover\:bg-\[\#9E172F\]:hover {
-    background-color: color-mix(in srgb, var(--neubas-primary, #8F6514) 84%, black) !important;
+  .hover\:bg-\[\#9E172F\]:hover, .hover\:bg-\[\#960F27\]:hover {
+    background-color: color-mix(in srgb, var(--neubas-primary, #B3122F) 84%, black) !important;
   }
-  .text-\[\#B81D38\], .text-\[\#B3243F\] {
-    color: var(--neubas-primary, #8F6514) !important;
+  .text-\[\#B81D38\], .text-\[\#B3243F\], .text-\[\#B3122F\] {
+    color: var(--neubas-primary, #B3122F) !important;
   }
-  .border-\[\#B81D38\], .border-\[\#B3243F\] {
-    border-color: var(--neubas-primary, #8F6514) !important;
+  .border-\[\#B81D38\], .border-\[\#B3243F\], .border-\[\#B3122F\] {
+    border-color: var(--neubas-primary, #B3122F) !important;
   }
-  .bg-\[\#1E5631\] {
-    background-color: var(--neubas-secondary, #1B2A4A) !important;
+  .bg-\[\#1E5631\], .bg-\[\#4B2E22\] {
+    background-color: var(--neubas-secondary, #4B2E22) !important;
   }
-  .text-\[\#1E5631\] {
-    color: var(--neubas-secondary, #1B2A4A) !important;
+  .hover\:bg-\[\#174627\]:hover, .hover\:bg-\[\#3A231A\]:hover {
+    background-color: color-mix(in srgb, var(--neubas-secondary, #4B2E22) 84%, black) !important;
   }
-  .border-\[\#1E5631\] {
-    border-color: var(--neubas-secondary, #1B2A4A) !important;
+  .text-\[\#1E5631\], .text-\[\#4B2E22\] {
+    color: var(--neubas-secondary, #4B2E22) !important;
+  }
+  .border-\[\#1E5631\], .border-\[\#4B2E22\] {
+    border-color: var(--neubas-secondary, #4B2E22) !important;
   }
   .bg-\[\#C89B3C\] {
-    background-color: var(--neubas-accent, #D4AF37) !important;
+    background-color: var(--neubas-accent, #4B2E22) !important;
   }
   .text-\[\#432724\], .text-\[\#3b1f1c\] {
-    color: var(--neubas-ink, #2B2118);
+    color: var(--neubas-ink, #4B2E22);
+  }
+  .bg-\[\#F2F8F4\], .bg-\[\#FDFBF8\], .bg-\[\#FAF7F5\] {
+    background-color: var(--neubas-soft, #FAF6F0);
   }
 
   button, a, [role="button"], [role="tab"] {
@@ -79,7 +89,7 @@
 
   button, a, input, textarea, select {
     &:focus-visible {
-      outline: 2.5px solid var(--neubas-primary, #8F6514);
+      outline: 2.5px solid var(--neubas-primary, #B3122F);
       outline-offset: 2px;
     }
   }
@@ -99,7 +109,7 @@
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-/* Crisp pure white canvas */
+/* Crisp pure white canvas (60% Branco) */
 .bg-gingham {
   background-color: #FFFFFF;
 }
@@ -108,17 +118,17 @@
   background-color: #FFFFFF;
 }
 
-/* Luminous warm editorial shadows (light, airy, zero somber heaviness) */
+/* Clean warm editorial shadows anchored in coffee brown */
 .shadow-neubas {
-  box-shadow: 0 6px 20px rgba(67, 39, 36, 0.08), 0 1px 3px rgba(184, 29, 56, 0.06);
+  box-shadow: 0 6px 20px rgba(75, 46, 34, 0.08), 0 1px 3px rgba(75, 46, 34, 0.05);
 }
 
 .shadow-neubas-lg {
-  box-shadow: 0 12px 32px rgba(67, 39, 36, 0.11), 0 2px 6px rgba(184, 29, 56, 0.07);
+  box-shadow: 0 12px 32px rgba(75, 46, 34, 0.11), 0 2px 6px rgba(75, 46, 34, 0.06);
 }
 
 .shadow-neubas-sm {
-  box-shadow: 0 3px 10px rgba(67, 39, 36, 0.07), 0 1px 2px rgba(184, 29, 56, 0.05);
+  box-shadow: 0 3px 10px rgba(75, 46, 34, 0.07), 0 1px 2px rgba(75, 46, 34, 0.04);
 }
 
 .active-press {

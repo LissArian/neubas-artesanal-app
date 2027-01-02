@@ -453,18 +453,10 @@ export function MesaBuilder({
               })}
             </div>
 
-            {/* Pack vs Single-Unit Clarity Strip */}
-            <div className="rounded-xl bg-[#FDFBF8] border border-[#E7DCD6] px-3.5 py-2.5 text-xs text-[#432724]/80 leading-relaxed">
-              <strong className="text-[#432724]">Como são vendidos:</strong>{" "}
-              Cookies, biscoitos, brownies e doces vêm em{" "}
-              <strong>pacotinhos, potes ou bolos inteiros</strong> (sempre mais de uma porção por embalagem).
-              {isPinheirosOrUnset && (
-                <>
-                  {" "}
-                  Apenas o <strong>leite de vaca fresco</strong> e as{" "}
-                  <strong>saladas de fruta</strong> são unitários.
-                </>
-              )}
+            {/* Artisanal Preparation Strip */}
+            <div className="rounded-xl bg-[#FAF6F0] border border-[#4B2E22]/15 px-3.5 py-2.5 text-xs text-[#1F1916]/80 leading-relaxed">
+              <strong className="text-[#4B2E22]">Produção artesanal Neubas:</strong>{" "}
+              Cookies, biscoitos, bolos e sobremesas feitos à mão em pequenos lotes em Pinheiros - ES. Escolha seus favoritos para montar sua cesta com desconto.
             </div>
           </section>
 
@@ -601,10 +593,11 @@ export function MesaBuilder({
                             {product.name}
                           </h3>
 
-                          {(product.unitLabel || product.weight) && (
-                            <p className="text-xs font-semibold text-[#5A2A45]">
+                          {(product.unitLabel || (product.category !== "Cookies" && product.weight)) && (
+                            <p className="text-xs font-semibold text-[#4B2E22]/80">
                               {product.unitLabel || product.weight}
-                              {product.unitLabel &&
+                              {product.category !== "Cookies" &&
+                              product.unitLabel &&
                               product.weight &&
                               !product.unitLabel.includes(product.weight)
                                 ? ` · ${product.weight}`

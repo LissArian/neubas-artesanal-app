@@ -278,7 +278,10 @@ function ReelCard({
           {packLine && (
             <p className="text-xs font-medium text-white/90 mt-0.5">
               {packLine}
-              {product.weight && product.unitLabel && !product.unitLabel.includes(product.weight)
+              {product.category !== "Cookies" &&
+              product.weight &&
+              product.unitLabel &&
+              !product.unitLabel.includes(product.weight)
                 ? ` · ${product.weight}`
                 : ""}
             </p>
